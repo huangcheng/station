@@ -1,23 +1,308 @@
 %%%-------------------------------------------------------------------
-%% @doc Server statistics. Counters and per-source stats; Task 3 fills in
-%% the icestats tree. Task 1 only needs the process to exist.
+%% @doc Server statistics: cumulative counters, live gauges, and one stat
+%% map per connected source. Reads are lock-free (public ETS); writes go
+%% through a gen_server so increments never race. Renders the <icestats>
+%% tree from the documentation's "Server Statistics" page.
 %% @end
 %%%-------------------------------------------------------------------
 -module(ice_stats).
 
 -behaviour(gen_server).
 
--export([start_link/0]).
+-compile({no_auto_import, [get/1, get/2]}).
 
--export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+-export([start_link/0, stop/0]).
+-export([bump/1, bump/2, set/2, get/1, get/2]).
+-export([source_up/2, source_down/1, source_set/3, source_ip/2]).
+-export([icestats/0, sources/0, listenurl/1]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
+
+-define(TABLE, ?MODULE).
+-define(SERVER, ?MODULE).
+
+%% ETS layout:
+%%   {counter, Key, N}            cumulative or gauge, atom Key
+%%   {source, Mount, Props}       Props :: #{binary() => binary() | integer()}
+%%   {started, StartIso}          server start, ISO 8601
+
+-type key() :: atom() | {atom(), binary()}.
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
-    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+    gen_server:start_link({local, ?SERVER}, ?MODULE, [], []).
+
+-spec stop() -> ok.
+stop() ->
+    gen_server:stop(?SERVER).
+
+%% ------------------------------------------------------------------
+%% Counter and gauge API
+%% ------------------------------------------------------------------
+
+-spec bump(key()) -> ok.
+bump(Key) ->
+    bump(Key, 1).
+
+-spec bump(key(), integer()) -> ok.
+bump(Key, N) ->
+    gen_server:call(?SERVER, {bump, Key, N}).
+
+-spec set(key(), term()) -> ok.
+set(Key, Value) ->
+    gen_server:call(?SERVER, {set, Key, Value}).
+
+-spec get(key()) -> term().
+get(Key) ->
+    case ets:lookup(?TABLE, Key) of
+        [{counter, _, N}] -> N;
+        [] -> 0
+    end.
+
+-spec get({source, binary()}, binary()) -> binary() | integer() | undefined.
+get({source, Mount}, Prop) ->
+    case ets:lookup(?TABLE, Mount) of
+        [{source, _, Props}] -> maps:get(Prop, Props, undefined);
+        [] -> undefined
+    end.
+
+%% ------------------------------------------------------------------
+%% Source lifecycle
+%% ------------------------------------------------------------------
+
+%% A source connected. Props are its ice-* headers (binary keys and values).
+-spec source_up(binary(), #{binary() => binary()}) -> ok.
+source_up(Mount, Props) ->
+    gen_server:call(?SERVER, {source_up, Mount, Props}).
+
+-spec source_down(binary()) -> ok.
+source_down(Mount) ->
+    gen_server:call(?SERVER, {source_down, Mount}).
+
+-spec source_set(binary(), binary(), binary() | integer()) -> ok.
+source_set(Mount, Key, Value) ->
+    gen_server:call(?SERVER, {source_set, Mount, Key, Value}).
+
+-spec source_ip(binary(), binary()) -> ok.
+source_ip(Mount, Ip) ->
+    source_set(Mount, <<"source_ip">>, Ip).
+
+-spec sources() -> [binary()].
+sources() ->
+    [Mount || {source, Mount, _} <- ets:tab2list(?TABLE)].
+
+%% ------------------------------------------------------------------
+%% The stats tree
+%% ------------------------------------------------------------------
+
+%% URL a listener would open for Mount, from <hostname> and the first
+%% listen socket's port and tls flag.
+-spec listenurl(binary()) -> binary().
+listenurl(Mount) ->
+    L = case ice_config:get(listen_sockets) of
+        [] -> #{port => 8000};
+        [S | _] -> S
+    end,
+    Scheme = case maps:get(tls, L, "0") of
+        "1" -> <<"https">>;
+        1 -> <<"https">>;
+        _ -> <<"http">>
+    end,
+    Port = maps:get(port, L, 8000),
+    Host = unicode:characters_to_binary(ice_config:get(hostname)),
+    Default = case Scheme of <<"http">> -> 80; <<"https">> -> 443 end,
+    Suffix = case Port =:= Default of
+        true -> <<>>;
+        false -> <<":", (integer_to_binary(Port))/binary>>
+    end,
+    <<Scheme/binary, "://", Host/binary, Suffix/binary, Mount/binary>>.
+
+-spec icestats() -> iodata().
+icestats() ->
+    Start = server_start(),
+    Sources = lists:sort([{M, P} || {source, M, P} <- ets:tab2list(?TABLE)]),
+    [
+        "<icestats>\n",
+        elem(admin, text(ice_config:get(admin))),
+        elem(client_connections, get(client_connections)),
+        elem(clients, get(clients)),
+        elem(connections, get(connections)),
+        elem(file_connections, get(file_connections)),
+        elem(host, text(ice_config:get(hostname))),
+        elem(listener_connections, get(listener_connections)),
+        elem(listeners, get(listeners)),
+        elem(location, text(ice_config:get(location))),
+        elem(server_id, text(ice_config:get(server_id))),
+        elem(server_start_iso8601, Start),
+        elem(source_client_connections, get(source_client_connections)),
+        elem(source_relay_connections, get(source_relay_connections)),
+        elem(source_total_connections, get(source_total_connections)),
+        elem(sources, length(Sources)),
+        elem(stats, get(stats)),
+        elem(stats_connections, get(stats_connections)),
+        [source_xml(M, P) || {M, P} <- Sources],
+        "</icestats>\n"
+    ].
+
+server_start() ->
+    case ets:lookup(?TABLE, started) of
+        [{meta, started, S}] -> S;
+        [] -> <<"">>
+    end.
+
+%% Stats whose value comes from a gauge counter rather than the props map.
+source_xml(Mount, Props) ->
+    Listeners = get({listeners, Mount}),
+    Peak = get({listener_peak, Mount}),
+    Slow = get({slow_listeners, Mount}),
+    Read = get({bytes_read, Mount}),
+    Sent = get({bytes_sent, Mount}),
+    Started = get({stream_start, Mount}),
+    MaxListeners = case ice_config:mount(Mount) of
+        {ok, #{max_listeners := N}} -> integer_to_binary(to_int(N));
+        _ -> <<"unlimited">>
+    end,
+    [
+        "  <source mount=\"", quote(Mount), "\">\n",
+        source_elems(Props),
+        elem(audio_info, text(maps:get(<<"audio-info">>, Props, maps:get(<<"audio_info">>, Props, <<>>)))),
+        elem(ice_bitrate, text(maps:get(<<"ice-bitrate">>, Props, <<>>))),
+        elem(listener_peak, Peak),
+        elem(listeners, Listeners),
+        elem(listenurl, listenurl(Mount)),
+        elem(max_listeners, MaxListeners),
+        elem(public, text(maps:get(<<"ice-public">>, Props, <<"-1">>))),
+        elem(server_description, text(maps:get(<<"ice-description">>, Props, <<>>))),
+        elem(server_name, text(maps:get(<<"ice-name">>, Props, <<>>))),
+        elem(server_type, text(maps:get(<<"content-type">>, Props, <<>>))),
+        elem(slow_listeners, Slow),
+        elem(source_ip, text(maps:get(<<"source_ip">>, Props, <<>>))),
+        elem(stream_start_iso8601, Started),
+        elem(total_bytes_read, Read),
+        elem(total_bytes_sent, Sent),
+        elem(user_agent, text(maps:get(<<"user_agent">>, Props, <<>>))),
+        "  </source>\n"
+    ].
+
+%% Every other source-provided stat, under its own tag (title, genre,
+%% ice-bitrate, ice-url, subtype, ...). Keys that are rendered above are
+%% skipped here so they appear once.
+source_elems(Props) ->
+    Skip = [<<"audio-info">>, <<"audio_info">>, <<"ice-bitrate">>, <<"ice-public">>,
+            <<"ice-description">>, <<"ice-name">>, <<"content-type">>, <<"source_ip">>,
+            <<"user_agent">>, <<"ice-url">>],
+    maps:fold(fun(K, V, Acc) ->
+                case lists:member(K, Skip) of
+                    true -> Acc;
+                    false -> [Acc, elem(binary_to_atom(K, utf8), text(V))]
+                end
+            end, [], Props).
+
+elem(_Tag, <<>>) -> [];
+elem(Tag, Value) when is_integer(Value) ->
+    ["    <", atom_to_list(Tag), ">", integer_to_list(Value), "</", atom_to_list(Tag), ">\n"];
+elem(Tag, Value) when is_binary(Value) ->
+    ["    <", atom_to_list(Tag), ">", escape(Value), "</", atom_to_list(Tag), ">\n"];
+elem(Tag, Value) when is_list(Value) ->
+    elem(Tag, unicode:characters_to_binary(Value)).
+
+text(undefined) -> <<>>;
+text(V) when is_binary(V) -> V;
+text(V) when is_list(V) -> unicode:characters_to_binary(V);
+text(V) when is_integer(V) -> integer_to_binary(V);
+text(true) -> <<"1">>;
+text(false) -> <<"0">>.
+
+escape(Bin) ->
+    << <<(case C of $& -> "&amp;"; $< -> "&lt;"; $> -> "&gt;"; $" -> "&quot;";
+              _ -> <<C>> end)/binary>> || <<C>> <= Bin >>.
+
+quote(Bin) -> escape(Bin).
+
+to_int(N) when is_integer(N) -> N;
+to_int(S) -> case string:to_integer(S) of {I, _} -> I; _ -> 0 end.
+
+%% ------------------------------------------------------------------
 
 init([]) ->
+    Owner = case whereis(ice_sup) of
+        undefined -> self();
+        Pid -> Pid
+    end,
+    case ets:info(?TABLE) of
+        undefined ->
+            ets:new(?TABLE, [named_table, public, set, {keypos, 2}, {read_concurrency, true},
+                            {heir, Owner, none}]);
+        _ ->
+            ok
+    end,
+    ets:insert(?TABLE, {meta, started, iso8601(now_ms())}),
     {ok, #{}}.
 
-handle_call(_Request, _From, State) -> {reply, ok, State}.
-handle_cast(_Msg, State) -> {noreply, State}.
-handle_info(_Info, State) -> {noreply, State}.
+handle_call({source_up, Mount, Props}, _From, State) ->
+    ets:insert(?TABLE, source(Mount, maps:merge(Props, #{
+        <<"server_type">> => maps:get(<<"content-type">>, Props, <<"application/ogg">>)
+    }))),
+    %% Per-source counters reset on every (re)connect.
+    [ets:delete(?TABLE, {K, Mount}) || K <- [listeners, listener_peak, slow_listeners,
+                                                     bytes_read, bytes_sent]],
+    ets:insert(?TABLE, counter_value(stream_start, Mount, iso8601(now_ms()))),
+    incr(source_client_connections),
+    incr(source_total_connections),
+    {reply, ok, State};
+handle_call({source_down, Mount}, _From, State) ->
+    ets:delete(?TABLE, Mount),
+    [ets:delete(?TABLE, {K, Mount}) || K <- [listeners, listener_peak, slow_listeners,
+                                                     bytes_read, bytes_sent, stream_start]],
+    {reply, ok, State};
+handle_call({source_set, Mount, Key, Value}, _From, State) ->
+    case ets:lookup(?TABLE, Mount) of
+        [{source, Mount, Props}] -> ets:insert(?TABLE, source(Mount, Props#{Key => to_bin(Value)}));
+        [] -> ok
+    end,
+    {reply, ok, State};
+handle_call({bump, Key, N}, _From, State) ->
+    ets:update_counter(?TABLE, Key, {3, N}, {counter, Key, 0}),
+    maybe_track_peak(Key, N),
+    {reply, ok, State};
+handle_call({set, Key, Value}, _From, State) ->
+    ets:insert(?TABLE, {counter, Key, Value}),
+    {reply, ok, State};
+handle_call(_Request, _From, State) ->
+    {reply, ok, State}.
+
+handle_cast(_Msg, State) ->
+    {noreply, State}.
+
+handle_info(_Info, State) ->
+    {noreply, State}.
+
+terminate(_Reason, _State) ->
+    ok.
+
+%% listener_peak follows listeners up, never down.
+maybe_track_peak({listeners, Mount}, N) when N > 0 ->
+    L = get({listeners, Mount}),
+    P = get({listener_peak, Mount}),
+    case L > P of
+        true -> ets:insert(?TABLE, counter_value(listener_peak, Mount, L));
+        false -> ok
+    end;
+maybe_track_peak(_, _) ->
+    ok.
+
+to_bin(V) when is_binary(V) -> V;
+to_bin(V) when is_list(V) -> unicode:characters_to_binary(V);
+to_bin(V) when is_integer(V) -> integer_to_binary(V).
+
+counter_value(Key, Mount, V) -> {counter, {Key, Mount}, V}.
+
+incr(Key) ->
+    ets:update_counter(?TABLE, Key, {3, 1}, {counter, Key, 0}).
+source(Mount, Props) -> {source, Mount, Props}.
+
+now_ms() ->
+    erlang:system_time(millisecond).
+
+iso8601(Ms) ->
+    {{Y, Mo, D}, {H, Mi, S}} = calendar:system_time_to_universal_time(Ms, millisecond),
+    list_to_binary(io_lib:format("~4..0B-~2..0B-~2..0BT~2..0B:~2..0B:~2..0BZ", [Y, Mo, D, H, Mi, S])).
