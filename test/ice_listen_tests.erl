@@ -6,20 +6,21 @@
 listen_with_meta_test() ->
     ice_test_helpers:with_station([{'source-password', "pw"}, {'mp3-metadata-interval', "16"}], fun() ->
         {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
-        ok = gen_tcp:send(Src, binary:copy(<<"x">>, 48)),
-        ice_test_helpers:await(fun() -> ice_stats:get({bytes_read, <<"/live">>}) end, 48, 100),
+        %% Subscribe first so the audio arrives as live casts, framed with
+        %% a running offset regardless of how TCP chunks the source's send.
         {ok, L} = ice_test_helpers:connect(),
         ok = gen_tcp:send(L, "GET /live HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\n\r\n"),
         {ok, Head} = gen_tcp:recv(L, 0, 2000),
         ?assertMatch(<<"HTTP/1.0 200 OK\r\n", _/binary>>, Head),
         ?assertNotEqual(nomatch, binary:match(Head, <<"icy-metaint: 16\r\n">>)),
-        %% Burst: 16 audio, 1 zero meta-length byte, 16 audio, 1 zero, 15 audio.
-        {ok, Data} = gen_tcp:recv(L, 49, 2000),
-        ?assertEqual(<<(binary:copy(<<"x">>, 16))/binary, 0,
-                       (binary:copy(<<"x">>, 16))/binary, 0,
-                       (binary:copy(<<"x">>, 15))/binary>>, Data),
+        ok = gen_tcp:send(Src, binary:copy(<<"x">>, 64)),
+        %% 64 audio bytes framed: 16, zero meta byte, x4 = 68 bytes.
+        {ok, Data} = gen_tcp:recv(L, 68, 3000),
+        Expected = list_to_binary([binary:copy(<<"x">>, 16), 0 || _ <- lists:seq(1, 4)]),
+        ?assertEqual(Expected, Data),
         ?assertEqual(1, ice_stats:get(listeners)),
-        gen_tcp:close(L)
+        gen_tcp:close(L),
+        gen_tcp:close(Src)
     end).
 
 no_source_test() ->

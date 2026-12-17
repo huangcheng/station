@@ -169,9 +169,12 @@ handle_call(_Request, _From, State) ->
 
 handle_cast({audio, Bytes}, State) ->
     M = State#state.mount,
-    ok = ice_stats:bump({bytes_read, M}, byte_size(Bytes)),
+    %% Ring first: a listener that subscribes after seeing bytes_read
+    %% increment must find those bytes in the burst.
+    State1 = ring_push(Bytes, State),
     lists:foreach(fun(P) -> P ! {audio, Bytes} end, maps:keys(State#state.subscribers)),
-    {noreply, ring_push(Bytes, State)};
+    ok = ice_stats:bump({bytes_read, M}, byte_size(Bytes)),
+    {noreply, State1};
 handle_cast({title, Title}, State) ->
     ok = ice_stats:source_set(State#state.mount, <<"title">>, Title),
     lists:foreach(fun(P) -> P ! {title, Title} end, maps:keys(State#state.subscribers)),

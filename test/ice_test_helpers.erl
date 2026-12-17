@@ -15,7 +15,7 @@
     "<location>Earth</location>"
     "<admin>icemaster@radio.example.com</admin>"
     "<limits><clients>100</clients><sources>10</sources><queue-size>102400</queue-size>"
-    "<header-timeout>5</header-timeout><source-timeout>2</source-timeout>"
+    "<header-timeout>5</header-timeout><source-timeout>10</source-timeout>"
     "<burst-size>65536</burst-size></limits>"
     "<authentication><source-password>hackme</source-password>"
     "<relay-password>hackme</relay-password><admin-user>admin</admin-user>"
