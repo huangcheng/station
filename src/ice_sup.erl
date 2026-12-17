@@ -1,0 +1,35 @@
+%%%-------------------------------------------------------------------
+%% @doc Top-level supervisor: logging, stats, then the mount supervisor and
+%% one listener per configured listen socket.
+%% @end
+%%%-------------------------------------------------------------------
+-module(ice_sup).
+
+-behaviour(supervisor).
+
+-export([start_link/0]).
+-export([init/1]).
+
+-define(SERVER, ?MODULE).
+
+start_link() ->
+    supervisor:start_link({local, ?SERVER}, ?MODULE, []).
+
+init([]) ->
+    process_flag(trap_exit, true),
+    SupFlags = #{
+        strategy => one_for_one,
+        intensity => 10,
+        period => 10
+    },
+    Children = [
+        #{id => ice_log, start => {ice_log, start_link, [logging_config()]}},
+        #{id => ice_stats, start => {ice_stats, start_link, []}}
+    ],
+    {ok, {SupFlags, Children}}.
+
+%% Merge <logging> with the logdir from <paths> for the logger.
+logging_config() ->
+    L = ice_config:get(logging),
+    P = ice_config:get(paths),
+    L#{logdir => maps:get(logdir, P, "./logs")}.

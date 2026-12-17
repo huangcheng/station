@@ -1,0 +1,151 @@
+%%% Test harness: boots the station on an ephemeral port with a temp logdir.
+%%% Not a test module. Later tasks add connection helpers here as needed.
+-module(ice_test_helpers).
+
+-export([with_station/2, port/0, logdir/0, tmpdir/0, config_path/0, write_config/1,
+         render/1, basic/2, await/3]).
+-export([connect/0, recv_all/2]).
+
+-define(STATION, ice_test_station).
+
+-define(BASE_CONFIG,
+    "<icecast>"
+    "<hostname>radio.example.com</hostname>"
+    "<location>Earth</location>"
+    "<admin>icemaster@radio.example.com</admin>"
+    "<limits><clients>100</clients><sources>10</sources><queue-size>102400</queue-size>"
+    "<header-timeout>5</header-timeout><source-timeout>2</source-timeout>"
+    "<burst-size>65536</burst-size></limits>"
+    "<authentication><source-password>hackme</source-password>"
+    "<relay-password>hackme</relay-password><admin-user>admin</admin-user>"
+    "<admin-password>hackme</admin-password></authentication>"
+    "<listen-socket><port>0</port><bind-address>127.0.0.1</bind-address></listen-socket>"
+    "<paths><logdir>__LOGDIR__</logdir><webroot>__WEBROOT__</webroot>"
+    "<adminroot>__ADMINROOT__</adminroot></paths>"
+    "<logging><accesslog>access.log</accesslog><errorlog>error.log</errorlog>"
+    "<loglevel>4</loglevel></logging>"
+    "__OVERRIDES__"
+    "</icecast>").
+
+%% Run Fun with the station up. Each override is {Tag, Value}: Value is a
+%% string (text content) or a list of child {Tag, Value} pairs for a block.
+-spec with_station([{atom() | string(), string() | [{atom() | string(), string()}]}],
+                   fun(() -> term())) -> term().
+with_station(Overrides, Fun) ->
+    process_flag(trap_exit, true),
+    Root = tmp_root(),
+    ok = file:make_dir(Root),
+    LogDir = filename:join(Root, "log"),
+    Web = filename:join(Root, "web"),
+    Admin = filename:join(Root, "admin"),
+    lists:foreach(fun(D) -> ok = file:make_dir(D) end, [LogDir, Web, Admin]),
+    Path = filename:join(Root, "icecast.xml"),
+    ok = file:write_file(Path, render(Overrides, LogDir, Web, Admin)),
+    Old = os:getenv("ICE_CONFIG"),
+    true = os:putenv("ICE_CONFIG", Path),
+    put(?STATION, #{root => Root, logdir => LogDir, webroot => Web}),
+    try
+        application:load(ice),
+        {ok, _} = application:ensure_all_started(ice),
+        Fun()
+    after
+        application:stop(ice),
+        application:unload(ice),
+        case Old of
+            false -> os:unsetenv("ICE_CONFIG");
+            _ -> os:putenv("ICE_CONFIG", Old)
+        end,
+        erase(?STATION),
+        file:del_dir_r(Root)
+    end.
+
+-spec port() -> inet:port_number().
+port() ->
+    ice_listener:port().
+
+-spec logdir() -> file:filename().
+logdir() ->
+    maps:get(logdir, get(?STATION)).
+
+-spec tmpdir() -> file:filename().
+tmpdir() ->
+    maps:get(root, get(?STATION)).
+
+-spec config_path() -> file:filename().
+config_path() ->
+    filename:join(tmpdir(), "icecast.xml").
+
+%% Write a config outside a running station (for ice_config tests).
+-spec write_config([{atom() | string(), string() | [{atom() | string(), string()}]}]) ->
+    file:filename().
+write_config(Overrides) ->
+    Root = tmp_root(),
+    ok = file:make_dir(Root),
+    Path = filename:join(Root, "icecast.xml"),
+    ok = file:write_file(Path, render(Overrides, Root, Root, Root)),
+    Path.
+
+-spec render([{atom() | string(), string() | [{atom() | string(), string()}]}]) -> string().
+render(Overrides) ->
+    render(Overrides, "./log", "./web", "./admin").
+
+render(Overrides, LogDir, Web, Admin) ->
+    %% <logging> children given at the top level are nested into <logging>.
+    {Logging, Rest} = lists:partition(fun({T, _}) -> lists:member(tag(T), ["loglevel", "logsize", "logarchive", "accesslog", "errorlog", "playlistlog"]) end, Overrides),
+    Xml = lists:flatten([element_xml(O) || O <- Rest] ++
+                        [["<logging>", children_xml(Logging), "</logging>"] || Logging =/= []]),
+    Vars = [{"__LOGDIR__", LogDir}, {"__WEBROOT__", Web}, {"__ADMINROOT__", Admin},
+            {"__OVERRIDES__", Xml}],
+    lists:foldl(fun({K, V}, Acc) -> replace(Acc, K, V) end, ?BASE_CONFIG, Vars).
+
+replace(S, K, V) ->
+    binary_to_list(binary:replace(list_to_binary(S), list_to_binary(K), list_to_binary(V),
+                                  [global])).
+
+tag(T) when is_atom(T) -> atom_to_list(T);
+tag(T) when is_list(T) -> T.
+
+element_xml({Tag, Value}) when is_atom(Tag) ->
+    element_xml({atom_to_list(Tag), Value});
+element_xml({Tag, Value}) when is_list(Value) ->
+    case io_lib:printable_list(Value) andalso not lists:member(${, Value) of
+        true -> ["<", Tag, ">", Value, "</", Tag, ">"];
+        false -> ["<", Tag, ">", children_xml(Value), "</", Tag, ">"]
+    end.
+
+children_xml(Children) ->
+    lists:flatten([element_xml(C) || C <- Children]).
+
+%% Connect to the station's listener.
+-spec connect() -> {ok, gen_tcp:socket()} | {error, term()}.
+connect() ->
+    gen_tcp:connect({127, 0, 0, 1}, port(), [binary, {packet, raw}, {active, false}], 2000).
+
+%% Read until the peer closes or Timeout passes with no data.
+-spec recv_all(gen_tcp:socket(), timeout()) -> {ok, binary()} | {error, term()}.
+recv_all(Sock, Timeout) ->
+    recv_all(Sock, Timeout, <<>>).
+
+recv_all(Sock, Timeout, Acc) ->
+    case gen_tcp:recv(Sock, 0, Timeout) of
+        {ok, Data} -> recv_all(Sock, Timeout, <<Acc/binary, Data/binary>>);
+        {error, closed} -> {ok, Acc};
+        {error, Reason} -> {error, Reason}
+    end.
+
+-spec basic(string(), string()) -> {string(), string()}.
+basic(User, Pass) ->
+    {"Authorization", "Basic " ++ binary_to_list(base64:encode(User ++ ":" ++ Pass))}.
+
+%% Poll F until it returns Expected, up to Tries times, 20 ms apart.
+-spec await(fun(() -> term()), term(), non_neg_integer()) -> ok | no_return().
+await(F, Expected, Tries) ->
+    case F() of
+        Expected -> ok;
+        _ when Tries > 0 -> receive after 20 -> await(F, Expected, Tries - 1) end;
+        Other -> erlang:error({await_failed, Expected, Other})
+    end.
+
+tmp_root() ->
+    Root = os:getenv("TMPDIR", "/tmp"),
+    filename:join(Root, "ice-test-" ++ integer_to_list(erlang:system_time(nanosecond))).

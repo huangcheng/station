@@ -1,0 +1,15 @@
+.rebar3/
+_build/
+_checkouts/
+.eunit/
+*.beam
+*.plt
+erl_crash.dump
+rebar3.crashdump
+log/
+log*/
+*.log
+*.log.old
+.superpowers/
+priv/web/*.mp3
+priv/web/*.ogg

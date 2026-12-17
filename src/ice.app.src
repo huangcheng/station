@@ -1,0 +1,20 @@
+{application, ice, [
+    {description, "Icecast 2 streaming server"},
+    {vsn, "0.1.0"},
+    {registered, [ice_sup, ice_config, ice_stats]},
+    {mod, {ice_app, []}},
+    {applications, [
+        kernel,
+        stdlib,
+        xmerl,
+        crypto,
+        inets,
+        ssl
+    ]},
+    {env, [
+        {config_file, "config/icecast.xml"}
+    ]},
+    {modules, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+]}.
