@@ -1,33 +1,43 @@
 %%%-------------------------------------------------------------------
 %% @doc icecast.xml configuration. Parsed once into a record and held in a
 %% public ETS table so every connection process reads without a call.
-%% Task 2 grows this into the full config; Task 1 only needs it to boot.
+%% A reload that fails to parse leaves the previous config in place.
 %% @end
 %%%-------------------------------------------------------------------
 -module(ice_config).
 
+-compile({no_auto_import, [get/0, get/1]}).
+
 -include_lib("xmerl/include/xmerl.hrl").
 
-
-
--export([load/1, reload/0, get/0, get/1, get/2]).
+-export([load/1, reload/0, get/0, get/1, get/2, mount/1, path/0]).
 -export_type([config/0]).
+
 -type key() :: atom().
+-type mount() :: #{atom() => string() | atom()}.
 
 -record(ice_config, {
     path :: file:filename(),
     hostname = "localhost" :: string(),
     location = "Earth" :: string(),
     admin = "" :: string(),
+    fileserve = "1" :: string(),
+    server_id = "Icecast 2.4.1" :: string(),
     limits = #{} :: map(),
     auth = #{} :: map(),
+    directories = [] :: [map()],
+    listen_sockets = [] :: [map()],
+    http_headers = [] :: [map()],
+    mounts = [] :: [mount()],
+    paths = #{} :: map(),
     logging = #{} :: map(),
-    paths = #{} :: map()
+    security = #{} :: map(),
+    master = #{} :: map(),
+    relays = [] :: [map()],
+    aliases = [] :: [{string(), string()}]
 }).
 
 -type config() :: #ice_config{}.
-
-
 
 -define(TABLE, ice_config).
 
@@ -40,13 +50,17 @@ load(Path) ->
             ok
     catch
         throw:Reason -> {error, Reason};
+        exit:Reason -> {error, {parse_failed, Reason}};
         error:Reason -> {error, {parse_failed, Reason}}
     end.
 
 -spec reload() -> ok | {error, term()}.
 reload() ->
-    #ice_config{path = Path} = get(),
-    load(Path).
+    load(path()).
+
+-spec path() -> file:filename().
+path() ->
+    get(path).
 
 -spec get() -> config().
 get() ->
@@ -55,11 +69,29 @@ get() ->
 
 -spec get(key()) -> term().
 get(Key) when is_atom(Key) ->
-    element(record_index(Key), get()).
+    case ets:member(?TABLE, config) of
+        true -> element(record_index(Key), get());
+        false -> default(Key)
+    end.
 
 -spec get(key(), term()) -> term().
 get(Key, Default) ->
     try get(Key) catch _:_ -> Default end.
+
+%% Settings for a mount: the matching type="normal" block, else the
+%% type="default" block, else default.
+-spec mount(binary() | string()) -> {ok, mount()} | default.
+mount(MountName) when is_binary(MountName) ->
+    mount(binary_to_list(MountName));
+mount(MountName) ->
+    case [M || #{type := normal, mount_name := N} = M <- get(mounts), N =:= MountName] of
+        [M | _] -> {ok, M};
+        [] ->
+            case [M || #{type := default} = M <- get(mounts)] of
+                [M | _] -> {ok, M};
+                [] -> default
+            end
+    end.
 
 %% ------------------------------------------------------------------
 
@@ -67,10 +99,21 @@ parse(Path) ->
     case file:read_file(Path) of
         {ok, Bin} ->
             {Root, _} = xmerl_scan:string(binary_to_list(Bin), [{space, normalize}]),
-            Config = lists:foldl(fun fold_root/2, #ice_config{path = Path}, children(Root)),
-            paths_defaults(logging_defaults(limits_defaults(Config)));
+            Config = lists:foldl(fun fold_root/2, #ice_config{path = Path}, elements(Root)),
+            validate(paths_defaults(logging_defaults(limits_defaults(Config))));
         {error, Reason} ->
-            throw({read_failed, Reason})
+            throw({read_failed, Path, Reason})
+    end.
+
+validate(#ice_config{limits = L} = S) ->
+    #{burst_size := Burst, queue_size := Queue} = L,
+    case Burst >= Queue of
+        true ->
+            ice_log:warning("config: burst-size (~B) must be smaller than queue-size (~B); "
+                            "raising queue-size", [Burst, Queue]),
+            S#ice_config{limits = L#{queue_size := Burst + 1}};
+        false ->
+            S
     end.
 
 fold_root(#xmlElement{name = hostname, content = C}, S) ->
@@ -79,25 +122,36 @@ fold_root(#xmlElement{name = location, content = C}, S) ->
     S#ice_config{location = text(C)};
 fold_root(#xmlElement{name = admin, content = C}, S) ->
     S#ice_config{admin = text(C)};
-fold_root(#xmlElement{name = 'source-password', content = C}, S) ->
-    auth(S, source_password, text(C));
-fold_root(#xmlElement{name = 'relay-password', content = C}, S) ->
-    auth(S, relay_password, text(C));
-fold_root(#xmlElement{name = 'admin-password', content = C}, S) ->
-    auth(S, admin_password, text(C));
-fold_root(#xmlElement{name = 'admin-user', content = C}, S) ->
-    auth(S, admin_user, text(C));
+fold_root(#xmlElement{name = fileserve, content = C}, S) ->
+    S#ice_config{fileserve = text(C)};
+fold_root(#xmlElement{name = 'server-id', content = C}, S) ->
+    S#ice_config{server_id = text(C)};
 fold_root(#xmlElement{name = authentication, content = C}, S) ->
     lists:foldl(fun fold_auth/2, S, elements(C));
 fold_root(#xmlElement{name = limits, content = C}, S) ->
-    S#ice_config{limits = kv(C)};
-fold_root(#xmlElement{name = logging, content = C}, S) ->
-    S#ice_config{logging = kv(C)};
+    S#ice_config{limits = integers(kv(C))};
+fold_root(#xmlElement{name = directory, content = C}, S) ->
+    S#ice_config{directories = S#ice_config.directories ++ [integers(kv(C))]};
+fold_root(#xmlElement{name = 'listen-socket', content = C}, S) ->
+    S#ice_config{listen_sockets = S#ice_config.listen_sockets ++ [listen_socket(kv(C))]};
+fold_root(#xmlElement{name = 'http-headers', content = C}, S) ->
+    S#ice_config{http_headers = S#ice_config.http_headers ++ headers(C)};
+fold_root(#xmlElement{name = mount, attributes = A, content = C}, S) ->
+    S#ice_config{mounts = S#ice_config.mounts ++ [mount_block(A, C)]};
 fold_root(#xmlElement{name = paths, content = C}, S) ->
-    S#ice_config{paths = kv(C)};
+    S#ice_config{paths = kv(C), aliases = aliases(C)};
+fold_root(#xmlElement{name = logging, content = C}, S) ->
+    S#ice_config{logging = integers(kv(C))};
+fold_root(#xmlElement{name = security, content = C}, S) ->
+    S#ice_config{security = security(C)};
+fold_root(#xmlElement{name = relay, content = C}, S) ->
+    S#ice_config{relays = S#ice_config.relays ++ [integers(kv(C))]};
+fold_root(#xmlElement{name = Name, content = C}, S) when
+      Name =:= 'master-server'; Name =:= 'master-server-port'; Name =:= 'master-update-interval';
+      Name =:= 'master-username'; Name =:= 'master-password'; Name =:= 'relays-on-demand' ->
+    S#ice_config{master = maps:put(tag_to_atom(Name), text(C), S#ice_config.master)};
 fold_root(#xmlElement{name = Name}, S) ->
-    %% Task 2 covers the remaining elements; until then tolerate them.
-    ice_log:warning("config: ignoring element ~ts until Task 2", [Name]),
+    ice_log:warning("config: unknown element ~ts ignored", [atom_to_list(Name)]),
     S.
 
 fold_auth(#xmlElement{name = 'source-password', content = C}, S) ->
@@ -108,61 +162,160 @@ fold_auth(#xmlElement{name = 'admin-user', content = C}, S) ->
     auth(S, admin_user, text(C));
 fold_auth(#xmlElement{name = 'admin-password', content = C}, S) ->
     auth(S, admin_password, text(C));
-fold_auth(#xmlElement{}, S) ->
+fold_auth(#xmlElement{name = Name}, S) ->
+    ice_log:warning("config: unknown authentication element ~ts ignored", [atom_to_list(Name)]),
     S.
 
 auth(S, Key, Value) ->
     S#ice_config{auth = maps:put(Key, Value, S#ice_config.auth)}.
 
+%% <listen-socket>: port must be an integer; tls and shoutcast-mount are kept.
+listen_socket(M) ->
+    M#{port => to_int(maps:get(port, M, "8000"))}.
+
+%% <mount>: type attribute (default "normal"); <authentication> becomes a
+%% map #{type => string(), options => #{name => value}}; <http-headers> a list.
+mount_block(Attrs, Content) ->
+    Type = case attr(Attrs, type, "normal") of
+        "default" -> default;
+        _ -> normal
+    end,
+    lists:foldl(fun fold_mount/2, #{type => Type}, elements(Content)).
+
+fold_mount(#xmlElement{name = authentication, attributes = A, content = C}, M) ->
+    Options = maps:from_list([{list_to_atom(attr(O, name, "")), attr(O, value, "")}
+                              || #xmlElement{name = option, attributes = O} <- elements(C)]),
+    M#{authentication => #{type => attr(A, type, ""), options => Options}};
+fold_mount(#xmlElement{name = 'http-headers', content = C}, M) ->
+    M#{http_headers => headers(C)};
+fold_mount(#xmlElement{name = Name, content = C}, M) ->
+    M#{tag_to_atom(Name) => text(C)}.
+
+security(C) ->
+    Change = [kv(E#xmlElement.content) || #xmlElement{name = 'changeowner', content = _} = E <- elements(C)],
+    Base = kv([E || #xmlElement{name = N} = E <- elements(C), N =/= 'changeowner']),
+    case Change of
+        [Owner | _] -> Base#{changeowner => Owner};
+        [] -> Base
+    end.
+
+headers(C) ->
+    [#{name => attr(A, name, ""), value => attr(A, value, ""), status => attr(A, status, "*")}
+     || #xmlElement{name = header, attributes = A} <- elements(C)].
+
+aliases(C) ->
+    [{attr(A, source, ""), attr(A, dest, "")}
+     || #xmlElement{name = alias, attributes = A} <- elements(C)].
+
 limits_defaults(S) ->
     Defaults = #{clients => 100, sources => 2, queue_size => 102400, client_timeout => 30,
-                 header_timeout => 15, source_timeout => 10, burst_size => 65536},
+                 header_timeout => 15, source_timeout => 10, burst_on_connect => 1,
+                 burst_size => 65536},
     S#ice_config{limits = maps:merge(Defaults, S#ice_config.limits)}.
 
 logging_defaults(S) ->
-    Defaults = #{accesslog => "access.log", errorlog => "error.log", loglevel => 4,
-                 logsize => 0, logarchive => false},
+    Defaults = #{accesslog => "access.log", errorlog => "error.log", playlistlog => undefined,
+                 loglevel => 4, logsize => 0, logarchive => 0},
     S#ice_config{logging = maps:merge(Defaults, S#ice_config.logging)}.
 
 paths_defaults(S) ->
-    Defaults = #{logdir => "./logs", webroot => "./web", adminroot => "./admin"},
+    Defaults = #{basedir => "./", logdir => "./logs", pidfile => "./icecast.pid",
+                 webroot => "./web", adminroot => "./admin"},
     S#ice_config{paths = maps:merge(Defaults, S#ice_config.paths)}.
 
+default(Key) ->
+    element(record_index(Key), paths_defaults(logging_defaults(limits_defaults(#ice_config{})))).
+
+%% The table is public so any process can read. When created outside the
+%% application (tests), a heir keeps it alive across the creator's exit.
 store(Config) ->
-    case ets:info(?TABLE) of
-        undefined ->
-            ets:new(?TABLE, [named_table, public, {read_concurrency, true}]);
-        _ ->
-            ok
-    end,
+    ensure_table(),
     ets:insert(?TABLE, {config, Config}).
 
+ensure_table() ->
+    case ets:info(?TABLE) of
+        undefined ->
+            Owner = case whereis(ice_sup) of
+                undefined -> self();
+                Pid -> Pid
+            end,
+            Heir = case Owner =:= self() of
+                true -> [{heir, spawn(fun heir_loop/0), none}];
+                false -> [{heir, Owner, none}]
+            end,
+            ets:new(?TABLE, [named_table, public, {read_concurrency, true} | Heir]),
+            ok;
+        _ ->
+            ok
+    end.
+
+%% A table with no owner dies with its creator; tests create configs from
+%% short-lived processes, so park ownership on a tiny long-lived process.
+heir_loop() ->
+    receive stop -> ok end.
+
+record_index(path) -> 2;
 record_index(hostname) -> 3;
 record_index(location) -> 4;
 record_index(admin) -> 5;
-record_index(limits) -> 6;
-record_index(auth) -> 7;
-record_index(logging) -> 8;
-record_index(paths) -> 9;
+record_index(fileserve) -> 6;
+record_index(server_id) -> 7;
+record_index(limits) -> 8;
+record_index(auth) -> 9;
+record_index(directories) -> 10;
+record_index(listen_sockets) -> 11;
+record_index(http_headers) -> 12;
+record_index(mounts) -> 13;
+record_index(paths) -> 14;
+record_index(logging) -> 15;
+record_index(security) -> 16;
+record_index(master) -> 17;
+record_index(relays) -> 18;
+record_index(aliases) -> 19;
 record_index(Key) -> error({unknown_config_key, Key}).
 
 %% ------------------------------------------------------------------
 %% XML helpers
 %% ------------------------------------------------------------------
 
-children(#xmlElement{content = C}) -> C.
+%% Attribute lookup on xmerl's #xmlAttribute{} records.
+attr(Attrs, Name, Default) ->
+    case [V || #xmlAttribute{name = N, value = V} <- Attrs, N =:= Name] of
+        [V | _] -> V;
+        [] -> Default
+    end.
 
 %% Child elements only, dropping whitespace text nodes.
-elements(C) ->
+elements(#xmlElement{content = C}) ->
+    [E || #xmlElement{} = E <- C];
+elements(C) when is_list(C) ->
     [E || #xmlElement{} = E <- C].
 
 text([#xmlText{value = V} | _]) -> V;
+text([#xmlElement{} | _]) -> "";
 text(_) -> "".
 
 %% Tag -> value pairs for a block's children. Hyphens become underscores.
 kv(C) ->
     maps:from_list([{tag_to_atom(N), text(Content)}
-                    || #xmlElement{name = N, content = Content} <- C]).
+                    || #xmlElement{name = N, content = Content} <- elements(C)]).
+
+%% Numeric-looking values become integers; everything else stays a string.
+integers(M) ->
+    maps:map(fun(_K, V) when is_list(V) ->
+                case string:to_integer(V) of
+                    {I, ""} -> I;
+                    _ -> V
+                end;
+               (_, V) -> V
+            end, M).
+
+to_int(S) when is_list(S) ->
+    case string:to_integer(S) of
+        {I, ""} -> I;
+        _ -> error({invalid_integer, S})
+    end;
+to_int(I) when is_integer(I) -> I.
 
 tag_to_atom(Name) ->
     list_to_atom(lists:flatten(string:replace(atom_to_list(Name), "-", "_", all))).

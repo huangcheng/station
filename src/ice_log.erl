@@ -216,14 +216,13 @@ level_tag(?INFO) -> "INFO ";
 level_tag(?WARNING) -> "WARN ";
 level_tag(?ERROR) -> "ERROR".
 
-level("1") -> ?ERROR;
-level("2") -> ?WARNING;
-level("3") -> ?INFO;
+level(N) when is_integer(N), N >= ?ERROR, N =< ?DEBUG -> N;
 level(_) -> ?DEBUG.
 
 to_int(S) when is_list(S) -> try list_to_integer(S) catch _:_ -> 0 end;
 to_int(N) when is_integer(N) -> N.
 
+flag(1) -> true;
 flag("1") -> true;
 flag("true") -> true;
 flag(true) -> true;

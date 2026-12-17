@@ -89,11 +89,18 @@ write_config(Overrides) ->
 render(Overrides) ->
     render(Overrides, "./log", "./web", "./admin").
 
+%% Children of these blocks may be given at the top level; they are nested.
+-define(BLOCKS,
+    [{"logging", ["loglevel", "logsize", "logarchive", "accesslog", "errorlog", "playlistlog"]},
+     {"authentication", ["source-password", "relay-password", "admin-user", "admin-password"]},
+     {"limits", ["clients", "sources", "queue-size", "client-timeout", "header-timeout",
+                 "source-timeout", "burst-on-connect", "burst-size"]},
+     {"paths", ["basedir", "logdir", "pidfile", "webroot", "adminroot", "allow-ip", "deny-ip",
+                "tls-certificate", "tls-allowed-ciphers"]}]).
+
 render(Overrides, LogDir, Web, Admin) ->
-    %% <logging> children given at the top level are nested into <logging>.
-    {Logging, Rest} = lists:partition(fun({T, _}) -> lists:member(tag(T), ["loglevel", "logsize", "logarchive", "accesslog", "errorlog", "playlistlog"]) end, Overrides),
-    Xml = lists:flatten([element_xml(O) || O <- Rest] ++
-                        [["<logging>", children_xml(Logging), "</logging>"] || Logging =/= []]),
+    {Nested, Rest} = nest(Overrides),
+    Xml = lists:flatten([element_xml(O) || O <- Rest] ++ Nested),
     Vars = [{"__LOGDIR__", LogDir}, {"__WEBROOT__", Web}, {"__ADMINROOT__", Admin},
             {"__OVERRIDES__", Xml}],
     lists:foldl(fun({K, V}, Acc) -> replace(Acc, K, V) end, ?BASE_CONFIG, Vars).
@@ -105,8 +112,29 @@ replace(S, K, V) ->
 tag(T) when is_atom(T) -> atom_to_list(T);
 tag(T) when is_list(T) -> T.
 
+%% Move top-level children into their parent block. Returns {BlocksXml, Rest}.
+nest(Overrides) ->
+    Belongs = fun(T) -> [B || {B, Kids} <- ?BLOCKS, lists:member(tag(T), Kids)] end,
+    {Nested, Rest} = lists:foldl(
+        fun(O = {T, _}, {N, R}) ->
+            case Belongs(T) of
+                [B | _] -> {maps:update_with(B, fun(L) -> L ++ [O] end, [O], N), R};
+                [] -> {N, R ++ [O]}
+            end
+        end, {#{}, []}, Overrides),
+    Xml = [["<", B, ">", children_xml(Kids), "</", B, ">"] || {B, Kids} <- maps:to_list(Nested)],
+    {Xml, Rest}.
+
 element_xml({Tag, Value}) when is_atom(Tag) ->
     element_xml({atom_to_list(Tag), Value});
+element_xml({"mount", Value}) when is_list(Value) ->
+    %% {type, "..."} becomes the type= attribute; the rest are children.
+    Type = case proplists:get_value("type", Value, proplists:get_value(type, Value, undefined)) of
+        undefined -> [];
+        T -> [" type=\"", T, "\""]
+    end,
+    Body = [V || {K, _} = V <- Value, tag(K) =/= "type"],
+    ["<mount", Type, ">", children_xml(Body), "</mount>"];
 element_xml({Tag, Value}) when is_list(Value) ->
     case io_lib:printable_list(Value) andalso not lists:member(${, Value) of
         true -> ["<", Tag, ">", Value, "</", Tag, ">"];
