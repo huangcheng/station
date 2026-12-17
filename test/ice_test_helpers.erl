@@ -4,7 +4,7 @@
 
 -export([with_station/2, port/0, logdir/0, tmpdir/0, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
--export([connect/0, recv_all/2]).
+-export([connect/0, recv_all/2, b64/1]).
 
 -define(STATION, ice_test_station).
 
@@ -160,6 +160,10 @@ recv_all(Sock, Timeout, Acc) ->
         {error, closed} -> {ok, Acc};
         {error, Reason} -> {error, Reason}
     end.
+
+-spec b64(string()) -> binary().
+b64(S) ->
+    base64:encode(S).
 
 -spec basic(string(), string()) -> {string(), string()}.
 basic(User, Pass) ->
