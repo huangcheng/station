@@ -7,7 +7,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_source).
 
--export([handle/4, check_auth/2]).
+-export([handle/4, check_auth/2, shoutcast/4, admin_cgi/5]).
 
 %% Handle a SOURCE or PUT request on Socket. Returns when the source ends.
 -spec handle(ice_http:socket(), binary(), [{binary(), binary()}], binary()) -> ok.
@@ -100,6 +100,80 @@ pump(Socket, Mount) ->
         {error, Reason} ->
             ice_log:info("source: ~ts error ~p", [Mount, Reason]),
             ok
+    end.
+
+%% Shoutcast v1 source. FirstLine is the password line already read by
+%% the client peek. Answer ICY 200 OK, read icy-* headers to a blank
+%% line, then audio on the same socket.
+-spec shoutcast(ice_http:socket(), binary(), binary(), binary()) -> ok.
+shoutcast(Socket, Mount, FirstLine, Peer) ->
+    Pass = string:trim(FirstLine),
+    Expected = unicode:characters_to_binary(maps:get(source_password, ice_config:get(auth), "")),
+    case Pass =:= Expected of
+        true ->
+            ok = ice_http:send(Socket, <<"ICY 200 OK\r\n">>),
+            shoutcast_headers(Socket, Mount, Peer, #{<<"source_ip">> => Peer,
+                                                      <<"user_agent">> => <<"Shoutcast DSP">>});
+        false ->
+            ice_log:warning("shoutcast: bad password for ~ts", [Mount]),
+            ice_http:send(Socket, <<"ICY 401 Unauthorized\r\n">>)
+    end.
+
+shoutcast_headers(Socket, Mount, _Peer, Props) ->
+    shoutcast_lines(Socket, Mount, Props, <<>>).
+
+%% Read headers line by line from a raw socket: buffer until a blank line.
+shoutcast_lines(Socket, Mount, Props, Buf) ->
+    case binary:split(Buf, <<"\r\n">>) of
+        [Line, Rest] ->
+            case Line of
+                <<>> -> shoutcast_attach(Socket, Mount, Props);
+                _ ->
+                    Props1 = case binary:split(Line, <<":">>) of
+                        [K, V] ->
+                            Lower = string:lowercase(string:trim(K)),
+                            %% Shoutcast DSP sends icy-* already prefixed; other
+                            %% headers (e.g. "bitrate") get the prefix.
+                            Key = case Lower of
+                                <<"content-type">> -> <<"content-type">>;
+                                <<"icy-", _/binary>> -> Lower;
+                                Other -> <<"icy-", Other/binary>>
+                            end,
+                            Props#{Key => string:trim(V)};
+                        _ ->
+                            Props
+                    end,
+                    shoutcast_lines(Socket, Mount, Props1, Rest)
+            end;
+        _ ->
+            case ice_http:recv(Socket, 0, timer:seconds(10)) of
+                {ok, Data} -> shoutcast_lines(Socket, Mount, Props, <<Buf/binary, Data/binary>>);
+                {error, _} -> ok
+            end
+    end.
+
+shoutcast_attach(Socket, Mount, Props) ->
+    case ice_mount:attach(Mount, self(), Props) of
+        {ok, _} -> pump(Socket, Mount);
+        {error, mount_in_use} -> ice_http:send(Socket, <<"ICY 403 Forbidden\r\n">>)
+    end.
+
+%% Shoutcast metadata update: POST /admin.cgi?pass=X&mode=updinfo&song=Y
+-spec admin_cgi(ice_http:socket(), binary(), [{binary(), binary()}], binary(), binary()) -> ok.
+admin_cgi(Socket, Path, _Headers, _Peer, Mount) ->
+    Q = case binary:split(Path, <<"?">>) of
+        [_, Qs] -> ice_http:parse_query(Qs);
+        [_] -> []
+    end,
+    Pass = proplists:get_value(<<"pass">>, Q, <<>>),
+    Expected = unicode:characters_to_binary(maps:get(source_password, ice_config:get(auth), "")),
+    case Pass =:= Expected of
+        true ->
+            Song = proplists:get_value(<<"song">>, Q, <<>>),
+            ice_mount:set_title(Mount, Song),
+            ice_http:respond(Socket, <<"200 OK">>, [], <<"OK">>);
+        false ->
+            ice_http:respond(Socket, <<"401 Unauthorized">>, [], <<>>)
     end.
 
 split_path(Path) ->

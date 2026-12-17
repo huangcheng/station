@@ -134,7 +134,6 @@ init([Mount, Source, Props]) ->
     process_flag(trap_exit, true),
     #{burst_size := Burst, queue_size := _} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props),
-    ok = ice_stats:source_ip(Mount, source_ip(Source)),
     erlang:monitor(process, Source),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,
                 title = maps:get(<<"title">>, Props, <<>>)}}.
@@ -242,6 +241,3 @@ source_props(Mount) ->
         [{source, _, Props}] -> Props;
         [] -> #{}
     end.
-
-%% The source's IP is recorded by ice_source; until then, unknown.
-source_ip(_Source) -> <<>>.

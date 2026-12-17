@@ -11,6 +11,8 @@
 -export([start_link/1, port/0, ports/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
+-define(TABLE, ice_listener_ports).
+
 -record(state, {
     props :: map(),
     listen :: inet:socket() | ssl:sslsocket() | undefined,
@@ -33,32 +35,52 @@ port() ->
 
 -spec ports() -> [inet:port_number()].
 ports() ->
-    lists:sort([P || {_, P} <- listeners()]).
-
-listeners() ->
-    Len = length("ice_listener_"),
-    [{N, list_to_integer(lists:nthtail(Len, atom_to_list(N)))}
-     || N <- registered(), lists:prefix("ice_listener_", atom_to_list(N))].
+    case ets:info(?TABLE) of
+        undefined -> [];
+        _ -> lists:sort([P || {P, _} <- ets:tab2list(?TABLE)])
+    end.
 
 init(Props) ->
     process_flag(trap_exit, true),
     Port = maps:get(port, Props, 8000),
     case listen(Port, Props) of
         {ok, Listen} ->
-            {ok, Bound} = inet:port(Listen),
-            true = register(listener_name(Bound), self()),
+            {ok, Bound} = bound_port(Listen),
+            ok = record(Bound),
             ice_log:info("listener: bound ~s:~B", [maps:get(bind_address, Props, "0.0.0.0"), Bound]),
             {ok, #state{props = Props, listen = Listen, acceptor = acceptor(Listen), port = Bound}};
         {error, Reason} ->
             {stop, {listen_failed, Port, Reason}}
     end.
 
-listener_name(Port) ->
-    list_to_atom("ice_listener_" ++ integer_to_list(Port)).
+%% Listeners record {Port, Pid} in a public ETS table owned by ice_sup's
+%% ancestor so every listener can add itself; ports() reads it.
+record(Port) ->
+    ensure_table(),
+    true = ets:insert(?TABLE, {Port, self()}),
+    ok.
+
+
+ensure_table() ->
+    case ets:info(?TABLE) of
+        undefined ->
+            Owner = case whereis(ice_sup) of undefined -> self(); P -> P end,
+            ets:new(?TABLE, [named_table, public, bag, {read_concurrency, true}, {heir, Owner, none}]),
+            ok;
+        _ ->
+            ok
+    end,
+    ets:select_delete(?TABLE, [{{'$1', '_'}, [{'=<', '$1', {const, 0}}], [true]}]),
+    ok.
 
 listen(Port, #{tls := Tls} = Props) when Tls =:= "1"; Tls =:= 1 ->
-    Opts = tls_opts(Props),
-    ssl:listen(Port, Opts);
+    case bind_opt(maps:get(bind_address, Props, undefined)) of
+        {ok, BindOpts} ->
+            %% ssl:listen takes no family atom, only {ip, Address}.
+            ssl:listen(Port, [O || O <- BindOpts, O =/= inet, O =/= inet6] ++ tls_opts(Props));
+        Err ->
+            Err
+    end;
 listen(Port, Props) ->
     case bind_opt(maps:get(bind_address, Props, undefined)) of
         {ok, BindOpts} ->
@@ -83,30 +105,65 @@ bind_opt(Str) ->
 tls_opts(_Props) ->
     Paths = ice_config:get(paths),
     Cert = maps:get(tls_certificate, Paths, undefined),
-    [binary, {packet, raw}, {active, false}, {reuseaddr, true}, {backlog, 1024},
-     {certfile, unicode:characters_to_list(Cert)}].
+    Ciphers = maps:get(tls_allowed_ciphers, Paths, undefined),
+    Base = [binary, {packet, raw}, {active, false}, {reuseaddr, true}, {backlog, 1024},
+            {certfile, unicode:characters_to_list(Cert)}],
+    case Ciphers of
+        undefined -> Base;
+        _ -> [{ciphers, unicode:characters_to_list(Ciphers)} | Base]
+    end.
 
 acceptor(Listen) ->
     Parent = self(),
     spawn_link(fun() -> accept(Listen, Parent) end).
 
 accept(Listen, Parent) ->
-    T = transport(Listen),
-    case T:accept(Listen) of
-        {ok, Sock} ->
-            {ok, Props} = gen_server:call(Parent, props),
-            %% Each connection gets its own process so the acceptor keeps
-            %% accepting. Not linked: a client crash must not kill the listener.
-            spawn(fun() -> ice_client:serve(Sock, Props) end),
-            accept(Listen, Parent);
-        {error, closed} ->
-            ok;
-        {error, Reason} ->
-            exit(Reason)
+    case transport(Listen) of
+        ssl ->
+            %% TLS: accept the TCP connection, then do the handshake in the
+            %% connection's own process so a slow client cannot stall accepts.
+            case ssl:transport_accept(Listen) of
+                {ok, Sock} ->
+                    {ok, Props} = gen_server:call(Parent, props),
+                    Pid = spawn(fun() ->
+                        case ssl:handshake(Sock, timer:seconds(10)) of
+                            {ok, Tls} -> ice_client:serve(Tls, Props);
+                            {error, _} -> ssl:close(Sock)
+                        end
+                    end),
+                    %% The handshake must run in the owning process.
+                    case ssl:controlling_process(Sock, Pid) of
+                        ok -> ok;
+                        {error, _} -> ssl:close(Sock)
+                    end,
+                    accept(Listen, Parent);
+                {error, closed} -> ok;
+                {error, Reason} -> exit(Reason)
+            end;
+        gen_tcp ->
+            case gen_tcp:accept(Listen) of
+                {ok, Sock} ->
+                    {ok, Props} = gen_server:call(Parent, props),
+                    %% The connection process must own the socket to recv/send.
+                    Pid = spawn(fun() -> ice_client:serve(Sock, Props) end),
+                    case gen_tcp:controlling_process(Sock, Pid) of
+                        ok -> ok;
+                        {error, _} -> gen_tcp:close(Sock)
+                    end,
+                    accept(Listen, Parent);
+                {error, closed} -> ok;
+                {error, Reason} -> exit(Reason)
+            end
     end.
 
-transport({_sslsocket, _, _, _}) -> ssl;
+transport(S) when is_tuple(S), tuple_size(S) >= 1, element(1, S) =:= sslsocket -> ssl;
 transport(_) -> gen_tcp.
+
+bound_port(Listen) ->
+    case transport(Listen) of
+        ssl -> case ssl:sockname(Listen) of {ok, {_, P}} -> {ok, P}; E -> E end;
+        gen_tcp -> inet:port(Listen)
+    end.
 
 handle_call(props, _From, #state{props = P} = State) -> {reply, {ok, P}, State};
 handle_call(port, _From, #state{port = P} = State) -> {reply, P, State};
@@ -125,7 +182,8 @@ handle_info(accept, #state{acceptor = undefined, listen = Listen} = State) ->
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, #state{listen = Listen, acceptor = Acc}) ->
+terminate(_Reason, #state{listen = Listen, acceptor = Acc, port = Port}) ->
+    try ets:delete_object(?TABLE, {Port, self()}) catch _:_ -> ok end,
     case Listen of
         undefined -> ok;
         _ -> (transport(Listen)):close(Listen)

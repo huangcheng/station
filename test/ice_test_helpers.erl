@@ -4,7 +4,8 @@
 
 -export([with_station/2, port/0, logdir/0, tmpdir/0, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
--export([connect/0, recv_all/2, b64/1, source/2, listen/1]).
+-export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1,
+         self_signed_cert/0, port/1]).
 
 -define(STATION, ice_test_station).
 
@@ -100,10 +101,21 @@ render(Overrides) ->
 
 render(Overrides, LogDir, Web, Admin) ->
     {Nested, Rest} = nest(Overrides),
-    Xml = lists:flatten([element_xml(O) || O <- Rest] ++ Nested),
+    Xml = lists:flatten([element_xml(O) || O <- Rest]),
     Vars = [{"__LOGDIR__", LogDir}, {"__WEBROOT__", Web}, {"__ADMINROOT__", Admin},
             {"__OVERRIDES__", Xml}],
-    lists:foldl(fun({K, V}, Acc) -> replace(Acc, K, V) end, ?BASE_CONFIG, Vars).
+    Base0 = lists:foldl(fun({K, V}, Acc) -> replace(Acc, K, V) end, ?BASE_CONFIG, Vars),
+    %% A test that supplies its own <listen-socket> replaces the base one.
+    Base = case lists:any(fun({T, _}) -> tag(T) =:= "listen_socket" end, Rest) of
+        true -> replace(Base0, "<listen-socket><port>0</port><bind-address>127.0.0.1</bind-address></listen-socket>", "");
+        false -> Base0
+    end,
+    %% Overrides for a block's children are appended inside that block, so
+    %% they replace only the keys they name (xmerl's fold takes the last).
+    lists:foldl(fun({B, Kids}, Acc) ->
+                        Inside = ["</", B, ">"],
+                        replace(Acc, Inside, [children_xml(Kids), Inside])
+                end, Base, maps:to_list(Nested)).
 
 replace(S, K, V) ->
     binary_to_list(binary:replace(list_to_binary(S), list_to_binary(K), list_to_binary(V),
@@ -122,11 +134,14 @@ nest(Overrides) ->
                 [] -> {N, R ++ [O]}
             end
         end, {#{}, []}, Overrides),
-    Xml = [["<", B, ">", children_xml(Kids), "</", B, ">"] || {B, Kids} <- maps:to_list(Nested)],
-    {Xml, Rest}.
+    {Nested, Rest}.
 
 element_xml({Tag, Value}) when is_atom(Tag) ->
     element_xml({atom_to_list(Tag), Value});
+element_xml({Tag, Value}) when is_integer(Value) ->
+    ["<", tag(Tag), ">", integer_to_list(Value), "</", tag(Tag), ">"];
+element_xml({"listen_socket", Value}) when is_list(Value) ->
+    ["<listen-socket>", children_xml(Value), "</listen-socket>"];
 element_xml({"mount", Value}) when is_list(Value) ->
     %% {type, "..."} becomes the type= attribute; the rest are children.
     Type = case proplists:get_value("type", Value, proplists:get_value(type, Value, undefined)) of
@@ -183,7 +198,37 @@ listen(Mount) ->
     ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
     case gen_tcp:recv(S, 0, 2000) of
         {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, S};
+        {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
         Other -> gen_tcp:close(S), Other
+    end.
+
+%% Complete the Shoutcast v1 handshake: password line, ICY 200 OK, headers.
+-spec shoutcast_source(binary()) -> {ok, gen_tcp:socket()} | {error, term()}.
+shoutcast_source(_Mount) ->
+    {ok, S} = connect(),
+    ok = gen_tcp:send(S, <<"hackme\r\n">>),
+    {ok, <<"ICY 200 OK\r\n">>} = gen_tcp:recv(S, 12, 2000),
+    ok = gen_tcp:send(S, "icy-name: SC\r\nicy-br: 128\r\ncontent-type: audio/mpeg\r\n\r\n"),
+    {ok, S}.
+
+%% Port of the Nth listener socket (1-based).
+-spec port(pos_integer()) -> inet:port_number().
+port(N) ->
+    lists:nth(N, ice_listener:ports()).
+
+%% A throwaway self-signed certificate for TLS tests; returns the PEM path.
+-spec self_signed_cert() -> file:filename().
+self_signed_cert() ->
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
+                        "ice-cert-" ++ integer_to_list(erlang:system_time(nanosecond))),
+    ok = file:make_dir(Dir),
+    Path = filename:join(Dir, "cert.pem"),
+    Cmd = lists:flatten(io_lib:format(
+        "openssl req -x509 -newkey rsa:2048 -nodes -keyout ~s -out ~s -days 2 "
+        "-subj '/CN=localhost' >/dev/null 2>&1", [Path, Path])),
+    case os:cmd(Cmd) of
+        "" -> Path;
+        Err -> erlang:error({openssl_failed, Err})
     end.
 
 -spec b64(string()) -> binary().

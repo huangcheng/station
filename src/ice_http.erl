@@ -5,7 +5,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_http).
 
--export([read_request/2, respond/3, respond/4, recv/3, send/2, close/1, peer/1,
+-export([read_request/2, read_request/3, respond/3, respond/4, recv/3, send/2, close/1, peer/1,
          headers_to_map/1, header/2, basic_auth/1, parse_query/1, urldecode/1]).
 -export_type([socket/0, request/0]).
 
@@ -19,24 +19,37 @@
 %% Read one request head (and any body already received) from Socket.
 -spec read_request(socket(), timeout()) -> {ok, request()} | {error, closed | timeout | too_large | bad_request}.
 read_request(Socket, Timeout) ->
+    read_request(Socket, Timeout, <<>>).
+
+%% Prefix is data already read from the socket (e.g. a method peek).
+read_request(Socket, Timeout, Prefix) ->
     Deadline = erlang:monotonic_time(millisecond) + Timeout,
-    read_head(Socket, <<>>, Deadline).
+    read_head(Socket, Prefix, Deadline).
 
 read_head(Socket, Acc, Deadline) ->
-    Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
-    case recv(Socket, 0, Left) of
-        {ok, Data} ->
-            Buf = <<Acc/binary, Data/binary>>,
-            case binary:match(Buf, <<"\r\n\r\n">>) of
-                {Pos, 4} when Pos + 4 =< ?HEADER_LIMIT ->
-                    parse_head(binary:part(Buf, 0, Pos + 4), binary:part(Buf, Pos + 4, byte_size(Buf) - Pos - 4));
-                _ when byte_size(Buf) >= ?HEADER_LIMIT ->
-                    {error, too_large};
-                nomatch ->
-                    read_head(Socket, Buf, Deadline)
-            end;
-        {error, Reason} ->
-            {error, Reason}
+    %% Check what we already have before waiting on the socket: a prefix
+    %% from a method peek often holds the whole request.
+    case head_end(Acc) of
+        {ok, Head, Rest} ->
+            parse_head(Head, Rest);
+        too_large ->
+            {error, too_large};
+        nomatch ->
+            Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+            case recv(Socket, 0, Left) of
+                {ok, Data} ->
+                    read_head(Socket, <<Acc/binary, Data/binary>>, Deadline);
+                {error, Reason} ->
+                    {error, Reason}
+            end
+    end.
+
+head_end(Buf) ->
+    case binary:match(Buf, <<"\r\n\r\n">>) of
+        {Pos, 4} when Pos + 4 =< ?HEADER_LIMIT ->
+            {ok, binary:part(Buf, 0, Pos + 4), binary:part(Buf, Pos + 4, byte_size(Buf) - Pos - 4)};
+        _ when byte_size(Buf) >= ?HEADER_LIMIT -> too_large;
+        nomatch -> nomatch
     end.
 
 parse_head(Head, Rest) ->
@@ -88,12 +101,17 @@ close(Socket) ->
     transport(Socket):close(Socket).
 
 %% Same socket module for TLS and plain TCP; decided per listener.
-transport({_sslsocket, _, _, _}) -> ssl;
+transport(S) when is_tuple(S), tuple_size(S) >= 1, element(1, S) =:= sslsocket -> ssl;
 transport(_) -> gen_tcp.
 
 -spec peer(socket()) -> {ok, binary()} | {error, term()}.
 peer(Socket) ->
-    case inet:peername(Socket) of
+    %% TCP sockets use inet:peername; SSL sockets only ssl:peername.
+    Result = case transport(Socket) of
+        ssl -> ssl:peername(Socket);
+        gen_tcp -> inet:peername(Socket)
+    end,
+    case Result of
         {ok, {Addr, _}} -> {ok, list_to_binary(inet:ntoa(Addr))};
         Err -> Err
     end.
