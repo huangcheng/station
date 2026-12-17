@@ -4,7 +4,7 @@
 
 -export([with_station/2, port/0, logdir/0, tmpdir/0, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
--export([connect/0, recv_all/2, b64/1]).
+-export([connect/0, recv_all/2, b64/1, source/2, listen/1]).
 
 -define(STATION, ice_test_station).
 
@@ -159,6 +159,31 @@ recv_all(Sock, Timeout, Acc) ->
         {ok, Data} -> recv_all(Sock, Timeout, <<Acc/binary, Data/binary>>);
         {error, closed} -> {ok, Acc};
         {error, Reason} -> {error, Reason}
+    end.
+
+%% Open a source connection and complete the handshake.
+-spec source(binary(), #{binary() => binary()}) -> {ok, gen_tcp:socket()} | {error, term()}.
+source(Mount, Headers) ->
+    {ok, S} = connect(),
+    Hdr = [["ice-", K, ": ", V, "\r\n"] || {K, V} <- maps:to_list(Headers)],
+    Pass = maps:get(source_password, ice_config:get(auth), "hackme"),
+    ok = gen_tcp:send(S, ["SOURCE ", Mount, " ICE/1.0\r\n",
+                          "Authorization: Basic ", b64("source:" ++ Pass), "\r\n",
+                          "Content-Type: audio/mpeg\r\n", Hdr, "\r\n"]),
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, S};
+        {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
+        Other -> gen_tcp:close(S), Other
+    end.
+
+%% Open a listener connection and read the response head.
+-spec listen(binary()) -> {ok, gen_tcp:socket()} | {error, term()}.
+listen(Mount) ->
+    {ok, S} = connect(),
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, S};
+        Other -> gen_tcp:close(S), Other
     end.
 
 -spec b64(string()) -> binary().

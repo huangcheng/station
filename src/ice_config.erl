@@ -34,7 +34,8 @@
     security = #{} :: map(),
     master = #{} :: map(),
     relays = [] :: [map()],
-    aliases = [] :: [{string(), string()}]
+    aliases = [] :: [{string(), string()}],
+    mp3_metadata_interval = 16000 :: pos_integer()
 }).
 
 -type config() :: #ice_config{}.
@@ -127,6 +128,8 @@ fold_root(#xmlElement{name = admin, content = C}, S) ->
     S#ice_config{admin = text(C)};
 fold_root(#xmlElement{name = fileserve, content = C}, S) ->
     S#ice_config{fileserve = text(C)};
+fold_root(#xmlElement{name = 'mp3-metadata-interval', content = C}, S) ->
+    S#ice_config{mp3_metadata_interval = to_int(text(C))};
 fold_root(#xmlElement{name = 'server-id', content = C}, S) ->
     S#ice_config{server_id = text(C)};
 fold_root(#xmlElement{name = authentication, content = C}, S) ->
@@ -283,6 +286,7 @@ record_index(security) -> 16;
 record_index(master) -> 17;
 record_index(relays) -> 18;
 record_index(aliases) -> 19;
+record_index(mp3_metadata_interval) -> 20;
 record_index(Key) -> error({unknown_config_key, Key}).
 
 %% ------------------------------------------------------------------

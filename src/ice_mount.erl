@@ -161,6 +161,7 @@ handle_call({subscribe, Pid}, _From, State) ->
             end,
             State1 = State#state{subscribers = Subs, next_id = max(State#state.next_id, Id + 1)},
             ok = ice_stats:bump({listeners, State#state.mount}),
+            ok = ice_stats:bump(listeners),
             ok = ice_stats:bump(listener_connections),
             {reply, {ok, Id, burst(State1), source_props(State#state.mount)}, State1}
     end;
@@ -203,21 +204,21 @@ terminate(_Reason, #state{mount = M, subscribers = Subs}) ->
 
 full(State) ->
     case ice_config:mount(State#state.mount) of
-        {ok, #{max_listeners := N}} when is_integer(N), N > 0 ->
-            map_size(State#state.subscribers) >= N;
         {ok, #{max_listeners := N}} ->
-            case catch list_to_integer(N) of
-                Max when is_integer(Max), Max > 0 -> map_size(State#state.subscribers) >= Max;
-                _ -> false
-            end;
+            Max = to_int(N),
+            Max > 0 andalso map_size(State#state.subscribers) >= Max;
         _ ->
             false
     end.
+
+to_int(N) when is_integer(N) -> N;
+to_int(S) -> case string:to_integer(S) of {I, _} -> I; _ -> 0 end.
 
 drop(Pid, #state{subscribers = Subs} = State) ->
     case maps:take(Pid, Subs) of
         {_, Rest} ->
             ok = ice_stats:bump({listeners, State#state.mount}, -1),
+            ok = ice_stats:bump(listeners, -1),
             demonitor(element(2, maps:get(Pid, Subs)), [flush]),
             State#state{subscribers = Rest};
         error ->

@@ -1,0 +1,65 @@
+%%% Listener side: ICY metadata framing, burst, 404, max-listeners, .m3u.
+-module(ice_listen_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+listen_with_meta_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}, {'mp3-metadata-interval', "16"}], fun() ->
+        {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
+        ok = gen_tcp:send(Src, binary:copy(<<"x">>, 48)),
+        ice_test_helpers:await(fun() -> ice_stats:get({bytes_read, <<"/live">>}) end, 48, 100),
+        {ok, L} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(L, "GET /live HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\n\r\n"),
+        {ok, Head} = gen_tcp:recv(L, 0, 2000),
+        ?assertMatch(<<"HTTP/1.0 200 OK\r\n", _/binary>>, Head),
+        ?assertNotEqual(nomatch, binary:match(Head, <<"icy-metaint: 16\r\n">>)),
+        %% Burst: 16 audio, 1 zero meta-length byte, 16 audio, 1 zero, 15 audio.
+        {ok, Data} = gen_tcp:recv(L, 49, 2000),
+        ?assertEqual(<<(binary:copy(<<"x">>, 16))/binary, 0,
+                       (binary:copy(<<"x">>, 16))/binary, 0,
+                       (binary:copy(<<"x">>, 15))/binary>>, Data),
+        ?assertEqual(1, ice_stats:get(listeners)),
+        gen_tcp:close(L)
+    end).
+
+no_source_test() ->
+    ice_test_helpers:with_station([], fun() ->
+        {ok, L} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(L, "GET /nothing HTTP/1.1\r\nHost: x\r\n\r\n"),
+        ?assertMatch({ok, <<"HTTP/1.0 404", _/binary>>}, gen_tcp:recv(L, 0, 2000))
+    end).
+
+max_listeners_test() ->
+    M = [{'mount-name', "/live"}, {'max-listeners', "1"}],
+    ice_test_helpers:with_station([{'source-password', "pw"}, {mount, M}], fun() ->
+        {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
+        {ok, A} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(A, "GET /live HTTP/1.1\r\n\r\n"),
+        {ok, <<"HTTP/1.0 200 OK", _/binary>>} = gen_tcp:recv(A, 0, 2000),
+        {ok, B} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(B, "GET /live HTTP/1.1\r\n\r\n"),
+        ?assertMatch({ok, <<"HTTP/1.0 503", _/binary>>}, gen_tcp:recv(B, 0, 2000))
+    end).
+
+m3u_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}], fun() ->
+        {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
+        {ok, L} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(L, "GET /live.m3u HTTP/1.1\r\nHost: x\r\n\r\n"),
+        {ok, Bin} = ice_test_helpers:recv_all(L, 2000),
+        ?assertNotEqual(nomatch, binary:match(Bin, <<"Content-Type: audio/x-mpegurl">>)),
+        ?assertNotEqual(nomatch, binary:match(Bin, <<"/live\r\n">>))
+    end).
+
+slow_listener_evicted_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}, {'queue-size', "1024"}], fun() ->
+        {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
+        {ok, L} = ice_test_helpers:listen(<<"/live">>),
+        %% Never read from L. Push far past the kernel socket buffer so the
+        %% driver blocks and audio piles up in the listener's mailbox.
+        [ok = gen_tcp:send(Src, binary:copy(<<"y">>, 65536)) || _ <- lists:seq(1, 16)],
+        ?assertEqual(pong, ice_mount:ping(<<"/live">>)),
+        ice_test_helpers:await(fun() -> ice_stats:get(listeners) end, 0, 500),
+        ?assertEqual(1, ice_stats:get({slow_listeners, <<"/live">>})),
+        gen_tcp:close(L)
+    end).
