@@ -11,8 +11,11 @@
 start(_StartType, _StartArgs) ->
     Path = config_path(),
     case ice_config:load(Path) of
-        ok ->
-            start_supervisor();
+        {ok, Warnings} ->
+            case start_supervisor() of
+                {ok, Pid} -> lists:foreach(fun(W) -> ice_log:warning("~s", [W]) end, Warnings), {ok, Pid};
+                Error -> Error
+            end;
         {error, Reason} ->
             {error, {config_invalid, Reason}}
     end.

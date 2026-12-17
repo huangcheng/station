@@ -42,16 +42,19 @@
 -define(TABLE, ice_config).
 
 %% Load and validate a config file. On any error the previous config stays.
--spec load(file:filename()) -> ok | {error, term()}.
+-spec load(file:filename()) -> {ok, [iolist()]} | {error, term()}.
 load(Path) ->
+    erlang:put(ice_config_warnings, []),
     try parse(Path) of
         Config ->
             store(Config),
-            ok
+            Warnings = lists:reverse(erlang:get(ice_config_warnings)),
+            erase(ice_config_warnings),
+            {ok, Warnings}
     catch
-        throw:Reason -> {error, Reason};
-        exit:Reason -> {error, {parse_failed, Reason}};
-        error:Reason -> {error, {parse_failed, Reason}}
+        throw:Reason -> erase(ice_config_warnings), {error, Reason};
+        exit:Reason -> erase(ice_config_warnings), {error, {parse_failed, Reason}};
+        error:Reason -> erase(ice_config_warnings), {error, {parse_failed, Reason}}
     end.
 
 -spec reload() -> ok | {error, term()}.
@@ -109,8 +112,8 @@ validate(#ice_config{limits = L} = S) ->
     #{burst_size := Burst, queue_size := Queue} = L,
     case Burst >= Queue of
         true ->
-            ice_log:warning("config: burst-size (~B) must be smaller than queue-size (~B); "
-                            "raising queue-size", [Burst, Queue]),
+            warn("config: burst-size (~B) must be smaller than queue-size (~B); "
+                 "raising queue-size", [Burst, Queue]),
             S#ice_config{limits = L#{queue_size := Burst + 1}};
         false ->
             S
@@ -151,7 +154,7 @@ fold_root(#xmlElement{name = Name, content = C}, S) when
       Name =:= 'master-username'; Name =:= 'master-password'; Name =:= 'relays-on-demand' ->
     S#ice_config{master = maps:put(tag_to_atom(Name), text(C), S#ice_config.master)};
 fold_root(#xmlElement{name = Name}, S) ->
-    ice_log:warning("config: unknown element ~ts ignored", [atom_to_list(Name)]),
+    warn("config: unknown element ~ts ignored", [atom_to_list(Name)]),
     S.
 
 fold_auth(#xmlElement{name = 'source-password', content = C}, S) ->
@@ -163,7 +166,7 @@ fold_auth(#xmlElement{name = 'admin-user', content = C}, S) ->
 fold_auth(#xmlElement{name = 'admin-password', content = C}, S) ->
     auth(S, admin_password, text(C));
 fold_auth(#xmlElement{name = Name}, S) ->
-    ice_log:warning("config: unknown authentication element ~ts ignored", [atom_to_list(Name)]),
+    warn("config: unknown authentication element ~ts ignored", [atom_to_list(Name)]),
     S.
 
 auth(S, Key, Value) ->
@@ -225,6 +228,14 @@ paths_defaults(S) ->
 
 default(Key) ->
     element(record_index(Key), paths_defaults(logging_defaults(limits_defaults(#ice_config{})))).
+
+%% Config loads before the logger starts, so warnings are collected and
+%% returned to the caller to emit once the log is up.
+warn(Fmt, Args) ->
+    case erlang:get(ice_config_warnings) of
+        undefined -> ice_log:warning(Fmt, Args);
+        Ws -> erlang:put(ice_config_warnings, [io_lib:format(Fmt, Args) | Ws])
+    end.
 
 %% The table is public so any process can read. When created outside the
 %% application (tests), a heir keeps it alive across the creator's exit.

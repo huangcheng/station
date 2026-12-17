@@ -5,7 +5,7 @@
 
 load_test() ->
     Path = ice_test_helpers:write_config([{hostname, "radio.example.com"}, {'source-password', "pw"}]),
-    ?assertEqual(ok, ice_config:load(Path)),
+    ?assertMatch({ok, _}, ice_config:load(Path)),
     ?assertEqual("radio.example.com", ice_config:get(hostname)),
     ?assertEqual(65536, maps:get(burst_size, ice_config:get(limits))).
 
@@ -22,7 +22,7 @@ default_mount_test() ->
     Cfg = ice_test_helpers:write_config([
         {mount, [{type, "default"}, {mp3_metadata_interval, "8192"}]}
     ]),
-    ok = ice_config:load(Cfg),
+    {ok, _} = ice_config:load(Cfg),
     ?assertMatch({ok, #{mp3_metadata_interval := "8192"}}, ice_config:mount(<<"/anything">>)).
 
 normal_mount_overrides_default_test() ->
@@ -30,7 +30,7 @@ normal_mount_overrides_default_test() ->
         {mount, [{type, "default"}, {mp3_metadata_interval, "8192"}]},
         {mount, [{'mount-name', "/live"}, {'max-listeners', "5"}]}
     ]),
-    ok = ice_config:load(Cfg),
+    {ok, _} = ice_config:load(Cfg),
     ?assertMatch({ok, #{max_listeners := "5"}}, ice_config:mount(<<"/live">>)),
     %% A normal mount does not inherit the default block's values.
     {ok, M} = ice_config:mount(<<"/live">>),
@@ -38,11 +38,11 @@ normal_mount_overrides_default_test() ->
 
 hyphen_tags_test() ->
     Cfg = ice_test_helpers:write_config([{'source-password', "s"}, {'admin-password', "a"}]),
-    ok = ice_config:load(Cfg),
+    {ok, _} = ice_config:load(Cfg),
     ?assertEqual("s", maps:get(source_password, ice_config:get(auth))),
     ?assertEqual("a", maps:get(admin_password, ice_config:get(auth))).
 
 queue_size_below_burst_test() ->
     Cfg = ice_test_helpers:write_config([{'burst-size', "100"}, {'queue-size', "50"}]),
-    ok = ice_config:load(Cfg),
+    {ok, _} = ice_config:load(Cfg),
     ?assertEqual(101, maps:get(queue_size, ice_config:get(limits))).
