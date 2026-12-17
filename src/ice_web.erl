@@ -41,10 +41,11 @@ resolve(Path) ->
             end
     end.
 
+%% <alias source="/live" dest="/alias"/>: a request for dest serves source.
 alias(Path) ->
     Aliases = ice_config:get(aliases),
-    case [D || {S, D} <- Aliases, unicode:characters_to_binary(S) =:= Path] of
-        [Dest | _] -> unicode:characters_to_binary(Dest);
+    case [S || {S, D} <- Aliases, unicode:characters_to_binary(D) =:= Path] of
+        [Source | _] -> unicode:characters_to_binary(Source);
         [] -> Path
     end.
 

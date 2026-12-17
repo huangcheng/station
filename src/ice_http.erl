@@ -5,7 +5,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_http).
 
--export([read_request/2, read_request/3, respond/3, respond/4, recv/3, send/2, close/1, peer/1,
+-export([read_request/2, read_request/3, respond/3, respond/4, peername/1, recv/3, send/2, close/1, peer/1,
          headers_to_map/1, header/2, basic_auth/1, parse_query/1, urldecode/1]).
 -export_type([socket/0, request/0]).
 
@@ -105,6 +105,17 @@ transport(S) when is_tuple(S), tuple_size(S) >= 1, element(1, S) =:= sslsocket -
 transport(_) -> gen_tcp.
 
 -spec peer(socket()) -> {ok, binary()} | {error, term()}.
+%% The peer's IP address tuple (for ACL checks), without the port.
+peername(Socket) ->
+    R = case transport(Socket) of
+        ssl -> ssl:peername(Socket);
+        gen_tcp -> inet:peername(Socket)
+    end,
+    case R of
+        {ok, {Addr, _}} -> {ok, Addr};
+        _ -> R
+    end.
+
 peer(Socket) ->
     %% TCP sockets use inet:peername; SSL sockets only ssl:peername.
     Result = case transport(Socket) of

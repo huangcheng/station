@@ -209,9 +209,21 @@ headers(C) ->
     [#{name => attr(A, name, ""), value => attr(A, value, ""), status => attr(A, status, "*")}
      || #xmlElement{name = header, attributes = A} <- elements(C)].
 
+%% <alias source="/foo" dest="/bar"/> (attributes, per the docs). Child
+%% elements of the same names are accepted too.
 aliases(C) ->
-    [{attr(A, source, ""), attr(A, dest, "")}
-     || #xmlElement{name = alias, attributes = A} <- elements(C)].
+    lists:foldl(fun(#xmlElement{name = alias, attributes = A, content = Content}, Acc) ->
+                        Src = case attr(A, source, undefined) of
+                            undefined -> maps:get(source, kv(Content), "");
+                            S -> S
+                        end,
+                        Dst = case attr(A, dest, undefined) of
+                            undefined -> maps:get(dest, kv(Content), "");
+                            D -> D
+                        end,
+                        [{Src, Dst} | Acc];
+                   (_, Acc) -> Acc
+                end, [], elements(C)).
 
 limits_defaults(S) ->
     Defaults = #{clients => 100, sources => 2, queue_size => 102400, client_timeout => 30,

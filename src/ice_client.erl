@@ -17,6 +17,18 @@ serve(Socket, Props) ->
     SCMount = case Shoutcast of undefined -> <<>>; _ -> unicode:characters_to_binary(Shoutcast) end,
     try
         ok = ice_stats:bump(connections),
+        case ice_http:peername(Socket) of
+            {ok, Addr} ->
+                case ice_acl:check(Addr) of
+                    ok ->
+                        ok;
+                    {deny, Which} ->
+                        ice_log:info("client: ~s rejected by ~p", [inet:ntoa(Addr), Which]),
+                        throw(rejected)
+                end;
+            _ ->
+                ok
+        end,
         case ice_http:peer(Socket) of
             {ok, Peer} ->
                 {Prefix, IsShoutcast} = peek(Socket, Timeout, SCMount),

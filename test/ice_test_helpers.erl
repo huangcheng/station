@@ -2,7 +2,7 @@
 %%% Not a test module. Later tasks add connection helpers here as needed.
 -module(ice_test_helpers).
 
--export([with_station/2, port/0, logdir/0, tmpdir/0, config_path/0, write_config/1,
+-export([with_station/2, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1,
          self_signed_cert/0, port/1]).
@@ -72,6 +72,13 @@ logdir() ->
 tmpdir() ->
     maps:get(root, get(?STATION)).
 
+%% A fresh path under TMPDIR for a file a test writes before the station
+%% starts (e.g. an allow/deny list).
+-spec tmpfile(string()) -> file:filename().
+tmpfile(Name) ->
+    filename:join(os:getenv("TMPDIR", "/tmp"),
+                  "ice-" ++ Name ++ "-" ++ integer_to_list(erlang:system_time(nanosecond))).
+
 -spec config_path() -> file:filename().
 config_path() ->
     filename:join(tmpdir(), "icecast.xml").
@@ -97,7 +104,7 @@ render(Overrides) ->
      {"limits", ["clients", "sources", "queue-size", "client-timeout", "header-timeout",
                  "source-timeout", "burst-on-connect", "burst-size"]},
      {"paths", ["basedir", "logdir", "pidfile", "webroot", "adminroot", "allow-ip", "deny-ip",
-                "tls-certificate", "tls-allowed-ciphers"]}]).
+                "tls-certificate", "tls-allowed-ciphers", "alias"]}]).
 
 render(Overrides, LogDir, Web, Admin) ->
     {Nested, Rest} = nest(Overrides),
