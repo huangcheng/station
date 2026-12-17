@@ -62,3 +62,20 @@ per_source_counters_reset_test() ->
         ?assertEqual(0, ice_stats:get({bytes_read, <<"/a">>})),
         ?assertEqual(2, ice_stats:get(source_client_connections))
     end).
+
+%% A source controls its ice-* header names. Unknown names must not create
+%% atoms or inject XML; they are rendered with a sanitised tag.
+hostile_header_names_test() ->
+    ice_test_helpers:with_station([], fun() ->
+        Before = erlang:system_info(atom_count),
+        ok = ice_stats:source_up(<<"/evil\">">>, #{<<"ice-<script>alert(1)</script>">> => <<"x">>}),
+        Xml = iolist_to_binary(ice_stats:icestats()),
+        ?assertEqual(nomatch, binary:match(Xml, <<"<script>">>)),
+        ?assertEqual(nomatch, binary:match(Xml, <<"<source mount=\"/evil\">">>)),
+        ?assertNotEqual(nomatch, binary:match(Xml, <<"<source mount=\"/evil&quot;&gt;">>)),
+        %% Many distinct hostile names must not grow the atom table.
+        [ok = ice_stats:source_set(<<"/evil\">">>, <<"ice-h", (integer_to_binary(N))/binary>>, <<"x">>)
+         || N <- lists:seq(1, 2000)],
+        After = erlang:system_info(atom_count),
+        ?assert(After - Before < 100)
+    end).

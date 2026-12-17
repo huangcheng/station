@@ -193,9 +193,17 @@ source_elems(Props) ->
     maps:fold(fun(K, V, Acc) ->
                 case lists:member(K, Skip) of
                     true -> Acc;
-                    false -> [Acc, elem(binary_to_atom(K, utf8), text(V))]
+                    false -> [Acc, elem(tag_for(K), text(V))]
                 end
             end, [], Props).
+
+%% A source controls its header names, so a tag is only ever an atom that
+%% already exists (every stat the docs name is one). Anything else is
+%% x_unknown. Without this a hostile source could exhaust the atom table
+%% or inject markup through the stats XML.
+tag_for(K) ->
+    try binary_to_existing_atom(string:lowercase(K), utf8)
+    catch _:_ -> x_unknown end.
 
 elem(_Tag, <<>>) -> [];
 elem(Tag, Value) when is_integer(Value) ->
@@ -213,7 +221,7 @@ text(true) -> <<"1">>;
 text(false) -> <<"0">>.
 
 escape(Bin) ->
-    << <<(case C of $& -> "&amp;"; $< -> "&lt;"; $> -> "&gt;"; $" -> "&quot;";
+    << <<(case C of $& -> <<"&amp;">>; $< -> <<"&lt;">>; $> -> <<"&gt;">>; $" -> <<"&quot;">>;
               _ -> <<C>> end)/binary>> || <<C>> <= Bin >>.
 
 quote(Bin) -> escape(Bin).
