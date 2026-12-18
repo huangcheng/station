@@ -155,7 +155,7 @@ fold_root(#xmlElement{name = relay, content = C}, S) ->
 fold_root(#xmlElement{name = Name, content = C}, S) when
       Name =:= 'master-server'; Name =:= 'master-server-port'; Name =:= 'master-update-interval';
       Name =:= 'master-username'; Name =:= 'master-password'; Name =:= 'relays-on-demand' ->
-    S#ice_config{master = maps:put(tag_to_atom(Name), text(C), S#ice_config.master)};
+    S#ice_config{master = maps:put(tag_to_atom(Name), to_int(text(C), text(C)), S#ice_config.master)};
 fold_root(#xmlElement{name = Name}, S) ->
     warn("config: unknown element ~ts ignored", [atom_to_list(Name)]),
     S.
@@ -356,6 +356,13 @@ to_int(S) when is_list(S) ->
         _ -> error({invalid_integer, S})
     end;
 to_int(I) when is_integer(I) -> I.
+
+%% An integer when the text is numeric, else the text unchanged.
+to_int(S, Default) when is_list(S) ->
+    case string:to_integer(S) of
+        {I, ""} -> I;
+        _ -> Default
+    end.
 
 tag_to_atom(Name) ->
     list_to_atom(lists:flatten(string:replace(atom_to_list(Name), "-", "_", all))).

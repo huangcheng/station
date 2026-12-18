@@ -8,7 +8,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/3, attach/3, detach/1, push/2, subscribe/2, unsubscribe/2,
+-export([start_link/4, attach/3, attach/4, detach/1, push/2, subscribe/2, unsubscribe/2,
          listeners/1, listener_count/1, set_title/2, title/1, whereis_mount/1, ping/1,
          set_fallback/2, move_listeners/2, kill_listener/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -32,16 +32,20 @@
 %% ------------------------------------------------------------------
 
 %% Called by ice_mount_sup. Registers as ice_mount_<name>.
--spec start_link(binary(), pid(), #{binary() => binary()}) -> {ok, pid()} | {error, term()}.
-start_link(Mount, Source, Props) ->
-    gen_server:start_link(?MODULE, [Mount, Source, Props], []).
+-spec start_link(binary(), pid(), #{binary() => binary()}, client | relay) -> {ok, pid()} | {error, term()}.
+start_link(Mount, Source, Props, Kind) ->
+    gen_server:start_link(?MODULE, [Mount, Source, Props, Kind], []).
 
 %% Attach a source to Mount. Fails if a source is already attached.
 -spec attach(binary(), pid(), #{binary() => binary()}) -> {ok, pid()} | {error, mount_in_use | term()}.
 attach(Mount, Source, Props) ->
+    attach(Mount, Source, Props, client).
+
+-spec attach(binary(), pid(), #{binary() => binary()}, client | relay) -> {ok, pid()} | {error, term()}.
+attach(Mount, Source, Props, Kind) ->
     case whereis_mount(Mount) of
         undefined ->
-            case supervisor:start_child(ice_mount_sup, [Mount, Source, Props]) of
+            case supervisor:start_child(ice_mount_sup, [Mount, Source, Props, Kind]) of
                 {ok, Pid} ->
                     case ice_mount_registry:register(Mount, Pid) of
                         {ok, _} -> {ok, Pid};
@@ -157,10 +161,10 @@ listener_count(Mount) ->
 
 %% ------------------------------------------------------------------
 
-init([Mount, Source, Props]) ->
+init([Mount, Source, Props, Kind]) ->
     process_flag(trap_exit, true),
-    #{burst_size := Burst, queue_size := _} = ice_config:get(limits),
-    ok = ice_stats:source_up(Mount, Props),
+    #{burst_size := Burst} = ice_config:get(limits),
+    ok = ice_stats:source_up(Mount, Props, Kind),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,

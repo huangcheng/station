@@ -37,10 +37,9 @@ challenge() ->
 %% ------------------------------------------------------------------
 
 authorise(<<"/admin/streamlist">>, _, Headers) ->
-    case check_relay(Headers) of
-        ok -> ok;
-        _ -> case check_admin(Headers, general) of ok -> ok; E -> E end
-    end;
+    streamlist_auth(Headers);
+authorise(<<"/admin/streamlist.txt">>, _, Headers) ->
+    streamlist_auth(Headers);
 authorise(<<"/admin/", _/binary>> = P, Mount, Headers) when Mount =/= <<>>,
              P =:= <<"/admin/listclients">>; P =:= <<"/admin/moveclients">>;
              P =:= <<"/admin/killclient">>; P =:= <<"/admin/killsource">>;
@@ -72,6 +71,12 @@ check_admin(Headers, Scope) ->
                 true -> ok;
                 false -> {error, <<"401 Unauthorized">>}
             end
+    end.
+
+streamlist_auth(Headers) ->
+    case check_relay(Headers) of
+        ok -> ok;
+        _ -> check_admin(Headers, general)
     end.
 
 check_relay(Headers) ->
@@ -130,9 +135,9 @@ route(Socket, <<"/admin/listmounts">>, _Q, _M) ->
     xml_response(Socket, <<"200 OK">>, listmounts());
 route(Socket, <<"/admin/listclients">>, _Q, Mount) ->
     xml_response(Socket, <<"200 OK">>, listclients(Mount));
-route(Socket, <<"/admin/streamlist">>, _Q, _M) ->
-    Body = [[M, <<"\n">>] || M <- lists:sort(ice_stats:sources())],
-    ice_http:respond(Socket, <<"200 OK">>, [{<<"Content-Type">>, <<"text/plain">>}], Body);
+route(Socket, <<"/admin/streamlist">>, _Q, _M) -> streamlist(Socket);
+route(Socket, <<"/admin/streamlist.txt">>, _Q, _M) -> streamlist(Socket);
+
 route(Socket, <<"/admin/metadata">>, Q, Mount) ->
     Upd = proplists:get_value(<<"mode">>, Q, <<"updinfo">>),
     case Upd of
@@ -179,6 +184,10 @@ route(Socket, <<"/admin/manageauth">>, Q, Mount) ->
     manageauth(Socket, Mount, Q);
 route(Socket, _P, _Q, _M) ->
     ice_http:respond(Socket, <<"400 Bad Request">>, [], <<"Unknown admin command.\n">>).
+
+streamlist(Socket) ->
+    Body = [[M, <<"\n">>] || M <- lists:sort(ice_stats:sources())],
+    ice_http:respond(Socket, <<"200 OK">>, [{<<"Content-Type">>, <<"text/plain">>}], Body).
 
 update_metadata(Socket, Mount, Title, Artist, Charset) ->
     case ice_mount:whereis_mount(Mount) of

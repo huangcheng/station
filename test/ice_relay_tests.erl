@@ -1,0 +1,110 @@
+%%% Pull relaying: specific mount and master-slave, aligned to Icecast 2.4.4
+%%% slave.c (GET /admin/streamlist.txt with the relay credentials) and the
+%%% documentation's <relay> and master-* settings.
+-module(ice_relay_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%% Two stations in one VM: the master listens on the first socket, the
+%% slave is a second ice application instance. Because the app registers
+%% names globally we run the slave as a separate OTP application via a
+%% distinct listener port and the relay config pointing at the master.
+%% Simplest reliable harness: the "master" is a bare TCP stub speaking
+%% just enough Icecast, which is also how the docs describe relaying a
+%% non-Icecast upstream.
+
+%% A stub upstream: answers GET /remote with ICY headers then streams the
+%% body it is told to send, and GET /admin/streamlist.txt with the list.
+start_upstream(Mounts) ->
+    {ok, Listen} = gen_tcp:listen(0, [binary, {packet, raw}, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(Listen),
+    spawn(fun() -> upstream_accept(Listen, Mounts) end),
+    Port.
+
+upstream_accept(Listen, Mounts) ->
+    case gen_tcp:accept(Listen) of
+        {ok, S} ->
+            Pid = spawn(fun() -> upstream_conn(S, Mounts) end),
+            gen_tcp:controlling_process(S, Pid),
+            upstream_accept(Listen, Mounts);
+        {error, _} -> ok
+    end.
+
+upstream_conn(S, Mounts) ->
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, Req} ->
+            case binary:match(Req, <<"/admin/streamlist.txt">>) of
+                nomatch ->
+                    ok = gen_tcp:send(S, ["HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n",
+                                          "icy-name: Upstream\r\n\r\n"]),
+                    %% A little audio, then keep the connection open.
+                    gen_tcp:send(S, <<"relayed-audio">>),
+                    receive stop -> ok after 10000 -> ok end;
+                _ ->
+                    ok = gen_tcp:send(S, [["HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n"],
+                                          [[M, <<"\n">>] || M <- Mounts]])
+            end,
+            gen_tcp:close(S);
+        _ ->
+            ok
+    end.
+
+specific_relay_test() ->
+    Port = start_upstream([<<"/remote">>]),
+    Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/remote"}, {'local-mount', "/local"}],
+    ice_test_helpers:with_station([{'relay-password', "pw"}, {relay, Relay}], fun() ->
+        ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/local">>) =/= undefined end, true, 200),
+        ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/local">>}, <<"server_name">>) end,
+                               <<"Upstream">>, 200),
+        %% The relay's source is the upstream server.
+        ?assertEqual(<<"127.0.0.1">>, ice_stats:get({source, <<"/local">>}, <<"source_ip">>)),
+        ?assertEqual(1, ice_stats:get(source_relay_connections))
+    end).
+
+master_relay_test() ->
+    Port = start_upstream([<<"/x">>, <<"/y">>]),
+    Master = [{'master-server', "127.0.0.1"}, {'master-server-port', Port},
+              {'master-update-interval', "1"}, {'master-username', "relay"}, {'master-password', "pw"}],
+    ice_test_helpers:with_station([{'relay-password', "pw"} | Master], fun() ->
+        ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/x">>) =/= undefined end, true, 200),
+        ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/y">>) =/= undefined end, true, 200),
+        ?assertEqual(<<"Upstream">>, ice_stats:get({source, <<"/x">>}, <<"server_name">>))
+    end).
+
+on_demand_relay_test() ->
+    Port = start_upstream([<<"/r">>]),
+    Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/r"},
+             {'local-mount', "/od"}, {'on-demand', "1"}],
+    ice_test_helpers:with_station([{relay, Relay}], fun() ->
+        timer:sleep(200),
+        %% Nothing is pulled until a listener asks.
+        ?assertEqual(undefined, ice_mount:whereis_mount(<<"/od">>)),
+        {ok, L} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(L, "GET /od HTTP/1.1\r\n\r\n"),
+        ?assertMatch({ok, <<"HTTP/1.0 200 OK", _/binary>>}, gen_tcp:recv(L, 0, 3000)),
+        ?assertNotEqual(undefined, ice_mount:whereis_mount(<<"/od">>)),
+        gen_tcp:close(L)
+    end).
+
+relay_credentials_test() ->
+    %% A relay with username/password sends them to the upstream.
+    Self = self(),
+    {ok, Listen} = gen_tcp:listen(0, [binary, {packet, raw}, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(Listen),
+    spawn(fun() ->
+        {ok, S} = gen_tcp:accept(Listen),
+        {ok, Req} = gen_tcp:recv(S, 0, 2000),
+        Self ! {req, Req},
+        gen_tcp:send(S, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n"),
+        receive stop -> ok after 5000 -> ok end
+    end),
+    Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/r"}, {username, "u"}, {password, "p"}],
+    ice_test_helpers:with_station([{relay, Relay}], fun() ->
+        receive
+            {req, Req} ->
+                ?assertNotEqual(nomatch, binary:match(Req, <<"GET /r HTTP/1.0">>)),
+                ?assertNotEqual(nomatch, binary:match(Req,
+                    <<"Authorization: Basic ", (base64:encode("u:p"))/binary>>))
+        after 3000 -> error(no_upstream_request)
+        end
+    end).

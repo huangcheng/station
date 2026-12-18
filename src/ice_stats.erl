@@ -13,7 +13,7 @@
 
 -export([start_link/0, stop/0]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
--export([source_up/2, source_down/1, source_set/3, source_ip/2]).
+-export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
 -export([icestats/0, sources/0, listenurl/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
@@ -58,12 +58,25 @@ get(Key) ->
         [] -> 0
     end.
 
+%% Props are keyed by their source names (ice-name, ice-bitrate, ...);
+%% the rendered tag names (server_name, ice_bitrate, ...) are accepted too.
 -spec get({source, binary()}, binary()) -> binary() | integer() | undefined.
 get({source, Mount}, Prop) ->
     case ets:lookup(?TABLE, Mount) of
-        [{source, _, Props}] -> maps:get(Prop, Props, undefined);
+        [{source, _, Props}] ->
+            case maps:get(Prop, Props, undefined) of
+                undefined -> maps:get(tag_to_source(Prop), Props, undefined);
+                V -> V
+            end;
         [] -> undefined
     end.
+
+tag_to_source(<<"server_name">>) -> <<"ice-name">>;
+tag_to_source(<<"server_description">>) -> <<"ice-description">>;
+tag_to_source(<<"server_url">>) -> <<"ice-url">>;
+tag_to_source(<<"ice_bitrate">>) -> <<"ice-bitrate">>;
+tag_to_source(<<"audio_info">>) -> <<"audio-info">>;
+tag_to_source(Other) -> Other.
 
 %% ------------------------------------------------------------------
 %% Source lifecycle
@@ -72,7 +85,12 @@ get({source, Mount}, Prop) ->
 %% A source connected. Props are its ice-* headers (binary keys and values).
 -spec source_up(binary(), #{binary() => binary()}) -> ok.
 source_up(Mount, Props) ->
-    gen_server:call(?SERVER, {source_up, Mount, Props}).
+    source_up(Mount, Props, client).
+
+%% Kind is client for a SOURCE/PUT/Shoutcast source, relay for a pull relay.
+-spec source_up(binary(), #{binary() => binary()}, client | relay) -> ok.
+source_up(Mount, Props, Kind) ->
+    gen_server:call(?SERVER, {source_up, Mount, Props, Kind}).
 
 -spec source_down(binary()) -> ok.
 source_down(Mount) ->
@@ -246,7 +264,7 @@ init([]) ->
     ets:insert(?TABLE, {meta, started, iso8601(now_ms())}),
     {ok, #{}}.
 
-handle_call({source_up, Mount, Props}, _From, State) ->
+handle_call({source_up, Mount, Props, Kind}, _From, State) ->
     ets:insert(?TABLE, source(Mount, maps:merge(Props, #{
         <<"server_type">> => maps:get(<<"content-type">>, Props, <<"application/ogg">>)
     }))),
@@ -254,8 +272,11 @@ handle_call({source_up, Mount, Props}, _From, State) ->
     [ets:delete(?TABLE, {K, Mount}) || K <- [listeners, listener_peak, slow_listeners,
                                                      bytes_read, bytes_sent]],
     ets:insert(?TABLE, counter_value(stream_start, Mount, iso8601(now_ms()))),
-    incr(source_client_connections),
     incr(source_total_connections),
+    case Kind of
+        relay -> incr(source_relay_connections);
+        client -> incr(source_client_connections)
+    end,
     {reply, ok, State};
 handle_call({source_down, Mount}, _From, State) ->
     ets:delete(?TABLE, Mount),

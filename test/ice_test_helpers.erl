@@ -159,13 +159,11 @@ element_xml({Tag, Value}) when is_integer(Value) ->
 element_xml({"listen_socket", Value}) when is_list(Value) ->
     ["<listen-socket>", children_xml(Value), "</listen-socket>"];
 element_xml({"mount", Value}) when is_list(Value) ->
-    %% {type, "..."} becomes the type= attribute; the rest are children.
-    Type = case proplists:get_value("type", Value, proplists:get_value(type, Value, undefined)) of
-        undefined -> [];
-        T -> [" type=\"", T, "\""]
-    end,
-    Body = [V || {K, _} = V <- Value, tag(K) =/= "type"],
-    ["<mount", Type, ">", children_xml(Body), "</mount>"];
+    %% A <relay>'s <mount> is a scalar; a <mount> block carries child pairs.
+    case is_block(Value) of
+        false -> ["<mount>", Value, "</mount>"];
+        true -> mount_block_xml(Value)
+    end;
 element_xml({Tag, Value}) when is_list(Value) ->
     case io_lib:printable_list(Value) andalso not lists:member(${, Value) of
         true -> ["<", Tag, ">", Value, "</", Tag, ">"];
@@ -174,6 +172,15 @@ element_xml({Tag, Value}) when is_list(Value) ->
 
 children_xml(Children) ->
     lists:flatten([element_xml(C) || C <- Children]).
+
+%% A <mount> block: {type, "..."} becomes the type= attribute.
+mount_block_xml(Value) ->
+    Type = case proplists:get_value("type", Value, proplists:get_value(type, Value, undefined)) of
+        undefined -> [];
+        T -> [" type=\"", T, "\""]
+    end,
+    Body = [V || {K, _} = V <- Value, tag(K) =/= "type"],
+    ["<mount", Type, ">", children_xml(Body), "</mount>"].
 
 %% Connect to the station's listener.
 -spec connect() -> {ok, gen_tcp:socket()} | {error, term()}.
