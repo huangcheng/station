@@ -5,6 +5,7 @@
 -export([with_station/2, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
+         start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1,
          self_signed_cert/0, port/1]).
 
 -define(STATION, ice_test_station).
@@ -276,6 +277,105 @@ request_full(Line, Headers) ->
             gen_tcp:close(S),
             Err
     end.
+
+%% A stub auth backend: accepts one POST per connection, records the
+%% decoded form, and answers 200 with the given headers. Returns its URL.
+-spec start_auth_server(#{string() => string()}) -> string().
+start_auth_server(Headers) ->
+    {ok, Listen} = gen_tcp:listen(0, [binary, {packet, raw}, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(Listen),
+    Parent = self(),
+    Ref = make_ref(),
+    spawn(fun() -> auth_accept(Listen, Headers, Parent, Ref) end),
+    "http://127.0.0.1:" ++ integer_to_list(Port) ++ "/auth".
+
+%% Posts land in the process dictionary of the process that started the
+%% server, under a key derived from the URL's port.
+post_key(Url) ->
+    {auth_posts, lists:last(string:split(Url, ":"))}.
+
+auth_accept(Listen, Headers, Parent, Ref) ->
+    case gen_tcp:accept(Listen) of
+        {ok, S} ->
+            Pid = spawn(fun() -> auth_conn(S, Headers, Parent, Ref) end),
+            gen_tcp:controlling_process(S, Pid),
+            auth_accept(Listen, Headers, Parent, Ref);
+        {error, _} -> ok
+    end.
+
+auth_conn(S, Headers, Parent, Ref) ->
+    case read_http(S, <<>>) of
+        {ok, Body} ->
+            Post = maps:from_list(parse_qs(Body)),
+            Parent ! {auth_post, Ref, Post},
+            Hdr = [["HTTP/1.0 200 OK\r\n"], [[K, ": ", V, "\r\n"] || {K, V} <- maps:to_list(Headers)], "\r\n"],
+            gen_tcp:send(S, Hdr),
+            gen_tcp:close(S);
+        _ ->
+            gen_tcp:close(S)
+    end.
+
+read_http(S, Acc) ->
+    case gen_tcp:recv(S, 0, 3000) of
+        {ok, Data} ->
+            Buf = <<Acc/binary, Data/binary>>,
+            case binary:match(Buf, <<"\r\n\r\n">>) of
+                {Pos, 4} ->
+                    Head = binary:part(Buf, 0, Pos),
+                    Body = binary:part(Buf, Pos + 4, byte_size(Buf) - Pos - 4),
+                    case content_length(Head) of
+                        N when byte_size(Body) >= N -> {ok, Body};
+                        N -> read_http(S, Buf)
+                    end;
+                _ ->
+                    read_http(S, Buf)
+            end;
+        _ ->
+            {error, closed}
+    end.
+
+content_length(Head) ->
+    case binary:match(Head, <<"Content-Length:">>) of
+        {Pos, _} ->
+            Line = binary:part(Head, Pos + 15, 20),
+            case string:to_integer(string:trim(binary_to_list(Line))) of
+                {N, _} -> N;
+                _ -> 0
+            end;
+        nomatch -> 0
+    end.
+
+parse_qs(Bin) ->
+    [{urldecode(K), urldecode(V)} || {K, V} <- [split_kv(P) || P <- binary:split(Bin, <<"&">>, [global]), P =/= <<>>]].
+
+split_kv(P) ->
+    case binary:split(P, <<"=">>) of
+        [K, V] -> {K, V};
+        [K] -> {K, <<>>}
+    end.
+
+urldecode(B) ->
+    uri_string:percent_decode(B).
+
+-spec last_auth_post(string()) -> map() | undefined.
+last_auth_post(Url) ->
+    Posts = [P || {auth_post, _, P} <- collect_posts()],
+    case Posts of [] -> undefined; _ -> lists:last(Posts) end.
+
+-spec await_auth_post(string(), binary()) -> map().
+await_auth_post(_Url, Action) ->
+    receive
+        {auth_post, _, #{<<"action">> := Action} = P} -> P
+    after 3000 -> erlang:error({no_auth_post, Action})
+    end.
+
+collect_posts() ->
+    receive
+        {auth_post, _, _} = M -> [M | collect_posts()]
+    after 0 -> []
+    end.
+
+stop_auth_server(_Url) -> ok.
 
 -spec b64(string()) -> binary().
 b64(S) ->

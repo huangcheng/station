@@ -11,6 +11,12 @@
 
 -define(MAX_META_BYTES, (255 * 16)).
 
+inet_setopts(Socket, Opts) ->
+    case ice_http:transport(Socket) of
+        ssl -> ssl:setopts(Socket, Opts);
+        gen_tcp -> inet:setopts(Socket, Opts)
+    end.
+
 -record(client, {
     socket :: ice_http:socket(),
     mount :: binary(),
@@ -25,33 +31,57 @@
 %% Serve a GET/HEAD on a live mount. Mount is resolved (aliases applied)
 %% by the caller. Returns when the listener disconnects or is evicted.
 -spec handle(ice_http:socket(), binary(), binary(), [{binary(), binary()}], binary()) -> ok.
-handle(Socket, Method, Mount, Headers, _Peer) ->
+handle(Socket, Method, Mount, Headers, Peer) ->
+    Agent = case ice_http:header(Headers, <<"user-agent">>) of
+        undefined -> <<"Unknown">>;
+        A -> A
+    end,
     case ice_mount:subscribe(Mount, self()) of
         {ok, Id, Burst, Props} ->
-            Head = response_head(Mount, Headers, Props),
-            case ice_http:send(Socket, Head) of
-                ok when Method =:= <<"GET">> ->
-                    #{queue_size := Queue} = ice_config:get(limits),
-                    State = #client{socket = Socket, mount = Mount, id = Id,
-                                    metaint = metaint(Headers, Mount),
-                                    queue_size = Queue},
-                    %% The burst is pre-live audio: send it framed like the rest.
-                    case send_framed(Burst, State) of
-                        {ok, State1} -> loop(Socket, Mount, Id, State1);
-                        stop -> finish(Mount, State)
-                    end;
-                ok ->
+            %% Authenticate before sending anything. A rejection undoes the
+            %% subscribe so the listener count stays honest.
+            case ice_auth:listener(Mount, Headers, Id, Peer, Agent) of
+                {error, rejected} ->
                     ice_mount:unsubscribe(Mount, self()),
-                    ok;
-                Err ->
-                    ice_mount:unsubscribe(Mount, self()),
-                    Err
+                    ice_http:respond(Socket, <<"401 Unauthorized">>,
+                                     [{<<"WWW-Authenticate">>, <<"Basic realm=\"Icecast2\"">>}], <<>>);
+                {ok, #{timelimit := Timelimit}} ->
+                    start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit,
+                                 Id, Burst, Props)
             end;
         {error, full} ->
             ice_http:respond(Socket, <<"503 Service Unavailable">>, [], <<"Server is full\n">>);
         {error, no_mount} ->
             ice_http:respond(Socket, <<"404 Not Found">>, [{<<"Content-Type">>, <<"text/plain">>}],
                              <<"No such mountpoint.\n">>)
+    end.
+
+%% Headers are sent, then the burst, then the live loop. A HEAD stops here.
+start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, Props) ->
+    Head = response_head(Mount, Headers, Props),
+    case ice_http:send(Socket, Head) of
+        ok when Method =:= <<"GET">> ->
+            #{queue_size := Queue} = ice_config:get(limits),
+            State = #client{socket = Socket, mount = Mount, id = Id,
+                            metaint = metaint(Headers, Mount), queue_size = Queue},
+            case Timelimit of
+                undefined -> ok;
+                Secs -> erlang:send_after(timer:seconds(Secs), self(), kick)
+            end,
+            put(ice_listener_meta, {Headers, Peer, Agent, erlang:monotonic_time()}),
+            %% A passive socket never reports a disconnect; active,once lets
+            %% tcp_closed arrive so unsubscribe and auth logout fire.
+            _ = inet_setopts(Socket, [{active, once}]),
+            case send_framed(Burst, State) of
+                {ok, State1} -> loop(Socket, Mount, Id, State1);
+                stop -> finish(Mount, State)
+            end;
+        ok ->
+            ice_mount:unsubscribe(Mount, self()),
+            ok;
+        Err ->
+            ice_mount:unsubscribe(Mount, self()),
+            Err
     end.
 
 response_head(Mount, Headers, Props) ->
@@ -101,6 +131,9 @@ loop(Socket, Mount, Id, State) ->
             loop(Socket, Mount, Id, State#client{pending_title = Title});
         {kick, _} ->
             finish(Mount, State);
+        kick ->
+            %% max-listener-duration or the URL auth timelimit elapsed.
+            finish(Mount, State);
         {move, Dest} ->
             %% /admin/moveclients: leave this mount and join Dest, which the
             %% admin has verified is live. The new burst goes out framed.
@@ -121,12 +154,25 @@ loop(Socket, Mount, Id, State) ->
         {tcp_closed, Socket} -> finish(Mount, State);
         {tcp_error, Socket, _} -> finish(Mount, State);
         {ssl_closed, Socket} -> finish(Mount, State);
+        {tcp, Socket, _} ->
+            _ = inet_setopts(Socket, [{active, once}]),
+            loop(Socket, Mount, Id, State);
+        {ssl, Socket, _} ->
+            _ = inet_setopts(Socket, [{active, once}]),
+            loop(Socket, Mount, Id, State);
         _ ->
             loop(Socket, Mount, Id, State)
     end.
 
 finish(Mount, _State) ->
     ice_mount:unsubscribe(Mount, self()),
+    case get(ice_listener_meta) of
+        {Headers, Peer, Agent, Since} ->
+            Secs = (erlang:monotonic_time() - Since) div 1000000000,
+            ice_auth:listener_remove(Mount, Headers, 0, Peer, Agent, Secs);
+        undefined ->
+            ok
+    end,
     ok.
 
 %% Frame Bytes at the client's metaint and write them. Returns stop when

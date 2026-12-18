@@ -58,6 +58,19 @@ pass(M) ->
 
 handshake_ok(Socket, Mount, Headers, Peer) ->
     Props = source_props(Headers, Peer),
+    {User, Pass} = case ice_http:basic_auth(Headers) of
+        undefined -> {<<>>, <<>>};
+        UP -> UP
+    end,
+    case ice_auth:source(Mount, User, Pass, Peer) of
+        ok -> attach_source(Socket, Mount, Props);
+        {error, Reason} ->
+            ice_log:warning("source: stream_auth rejected ~ts: ~p", [Mount, Reason]),
+            ice_http:respond(Socket, <<"401 Unauthorized">>, [auth_challenge()])
+    end.
+
+attach_source(Socket, Mount, Props) ->
+    Peer = maps:get(<<"source_ip">>, Props, <<>>),
     case ice_mount:attach(Mount, self(), Props) of
         {ok, _} ->
             ok = ice_http:send(Socket, <<"HTTP/1.0 200 OK\r\n\r\n">>),

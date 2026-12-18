@@ -25,6 +25,7 @@ init([]) ->
     Children = [
         #{id => ice_log, start => {ice_log, start_link, [logging_config()]}},
         #{id => ice_stats, start => {ice_stats, start_link, []}},
+        #{id => ice_auth, start => {ice_auth, start_link, []}},
         #{id => ice_mount_registry, start => {ice_mount_registry, start_link, []}},
         #{id => ice_mount_sup, start => {ice_mount_sup, start_link, []}}
     ] ++ listener_children(),

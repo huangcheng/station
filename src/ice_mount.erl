@@ -162,6 +162,7 @@ init([Mount, Source, Props]) ->
     #{burst_size := Burst, queue_size := _} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props),
     erlang:monitor(process, Source),
+    ice_auth:mount_event(add, Mount),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,
                 title = maps:get(<<"title">>, Props, <<>>)}}.
 
@@ -240,6 +241,7 @@ handle_info(_Info, State) ->
 terminate(_Reason, #state{mount = M, subscribers = Subs}) ->
     lists:foreach(fun(P) -> P ! {mount_down, M} end, maps:keys(Subs)),
     ice_mount_registry:unregister(M),
+    ice_auth:mount_event(remove, M),
     ice_stats:source_down(M),
     ok.
 

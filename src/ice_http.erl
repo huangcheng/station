@@ -6,7 +6,7 @@
 -module(ice_http).
 
 -export([read_request/2, read_request/3, respond/3, respond/4, peername/1, recv/3, send/2, close/1, peer/1,
-         headers_to_map/1, header/2, basic_auth/1, parse_query/1, urldecode/1]).
+         headers_to_map/1, header/2, basic_auth/1, parse_query/1, urldecode/1, transport/1]).
 -export_type([socket/0, request/0]).
 
 -type socket() :: inet:socket() | ssl:sslsocket().
