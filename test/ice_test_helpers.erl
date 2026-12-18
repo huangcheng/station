@@ -5,7 +5,7 @@
 -export([with_station/2, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
-         start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1,
+         start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1, get_body/1,
          self_signed_cert/0, port/1]).
 
 -define(STATION, ice_test_station).
@@ -387,6 +387,16 @@ collect_posts() ->
     end.
 
 stop_auth_server(_Url) -> ok.
+
+%% GET a path; returns {ok, whole response (head + body)}.
+-spec get_body(string()) -> {ok, binary()} | {error, term()}.
+get_body(Path) ->
+    {ok, S} = connect(),
+    ok = gen_tcp:send(S, ["GET ", Path, " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"]),
+    case recv_all(S, 2000) of
+        {ok, Bin} -> gen_tcp:close(S), {ok, Bin};
+        {error, _} = E -> gen_tcp:close(S), E
+    end.
 
 -spec b64(string()) -> binary().
 b64(S) ->

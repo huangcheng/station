@@ -14,7 +14,7 @@
 -export([start_link/0, stop/0]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
--export([icestats/0, sources/0, listenurl/1]).
+-export([icestats/0, sources/0, listenurl/1, source_tags/1, global_tags/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(TABLE, ?MODULE).
@@ -133,6 +133,55 @@ listenurl(Mount) ->
         false -> <<":", (integer_to_binary(Port))/binary>>
     end,
     <<Scheme/binary, "://", Host/binary, Suffix/binary, Mount/binary>>.
+
+%% One source as #{RenderedTag => binary() | integer()}, the same tags
+%% icestats/0 renders. Used by the JSON status, which transforms the XML.
+-spec source_tags(binary()) -> #{binary() => binary() | integer()}.
+source_tags(Mount) ->
+    case ets:lookup(?TABLE, Mount) of
+        [{source, _, Props}] ->
+            Map = maps:fold(fun(K, V, Acc) ->
+                            case lists:member(K, [<<"content-type">>, <<"source_ip">>, <<"user_agent">>,
+                                                  <<"ice-public">>, <<"ice-description">>, <<"ice-name">>,
+                                                  <<"ice-url">>, <<"ice-bitrate">>, <<"audio-info">>]) of
+                                true -> Acc;
+                                false -> Acc#{atom_to_binary(tag_for(K), utf8) => text(V)}
+                            end
+                    end, #{}, Props),
+            Map#{<<"server_name">> => text(maps:get(<<"ice-name">>, Props, <<>>)),
+                 <<"server_description">> => text(maps:get(<<"ice-description">>, Props, <<>>)),
+                 <<"server_type">> => text(maps:get(<<"content-type">>, Props, <<>>)),
+                 <<"server_url">> => text(maps:get(<<"ice-url">>, Props, <<>>)),
+                 <<"listenurl">> => listenurl(Mount),
+                 <<"listeners">> => get({listeners, Mount}),
+                 <<"listener_peak">> => get({listener_peak, Mount}),
+                 <<"max_listeners">> => max_listeners(Mount),
+                 <<"public">> => text(maps:get(<<"ice-public">>, Props, <<"-1">>)),
+                 <<"slow_listeners">> => get({slow_listeners, Mount}),
+                 <<"source_ip">> => text(maps:get(<<"source_ip">>, Props, <<>>)),
+                 <<"stream_start_iso8601">> => text(get({stream_start, Mount})),
+                 <<"total_bytes_read">> => get({bytes_read, Mount}),
+                 <<"total_bytes_sent">> => get({bytes_sent, Mount}),
+                 <<"user_agent">> => text(maps:get(<<"user_agent">>, Props, <<>>)),
+                 <<"mount">> => Mount};
+        [] ->
+            #{<<"mount">> => Mount}
+    end.
+
+max_listeners(Mount) ->
+    case ice_config:mount(Mount) of
+        {ok, #{max_listeners := N}} -> to_int(N);
+        _ -> <<"unlimited">>
+    end.
+
+%% Global counters as the icestats/0 tags.
+-spec global_tags() -> #{binary() => binary() | integer()}.
+global_tags() ->
+    #{<<"admin">> => text(ice_config:get(admin)),
+      <<"host">> => text(ice_config:get(hostname)),
+      <<"location">> => text(ice_config:get(location)),
+      <<"server_id">> => text(ice_config:get(server_id)),
+      <<"server_start_iso8601">> => server_start()}.
 
 -spec icestats() -> iodata().
 icestats() ->
