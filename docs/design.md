@@ -25,6 +25,19 @@ ffmpeg inside the server.
 - HLS.
 - A dashboard or any web UI beyond what Icecast itself ships.
 
+## Two governing principles
+
+1. **Obey the spec.** The Icecast 2.4.x documentation, and where it is silent
+   the Icecast 2.4.4 source, define the wire behaviour. A client that works
+   against real Icecast must work here unchanged. See `AGENTS.md`.
+2. **Leverage Erlang/OTP.** Mounts are addressable from any node in the
+   cluster; listeners on other nodes receive audio as Erlang messages; a
+   listener's fallback chain may name a mount on another node; state
+   survives process crashes; every `gen_server` supports hot upgrade. HTTP
+   relay remains for peers outside the cluster. Cross-node audio crosses
+   the wire twice (source to the mount's node, then to each listener's
+   node), so a LAN cluster is the intended deployment.
+
 ## Anti-goals
 
 - A config format that is not `icecast.xml`.
@@ -139,6 +152,8 @@ station/
 - SIGHUP re-reads the config and reopens the logs.
 
 ## Testing
+
+Distribution behaviour is tested with two nodes in one VM.
 
 `rebar3 eunit` drives the real wire protocol with a test-owned `SOURCE` client
 written in Erlang. No ffmpeg, no media files. Coverage: handshake and auth,
