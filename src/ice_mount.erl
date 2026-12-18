@@ -10,7 +10,7 @@
 
 -export([start_link/4, attach/3, attach/4, detach/1, push/2, subscribe/2, unsubscribe/2,
          listeners/1, listener_count/1, set_title/2, title/1, whereis_mount/1, ping/1,
-         set_fallback/2, move_listeners/2, kill_listener/2]).
+         set_fallback/2, move_listeners/2, kill_listener/2, fallback/1, override_back/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(TABLE, ice_mounts).
@@ -44,6 +44,19 @@ attach(Mount, Source, Props) ->
 -spec attach(binary(), pid(), #{binary() => binary()}, client | relay) -> {ok, pid()} | {error, term()}.
 attach(Mount, Source, Props, Kind) ->
     case whereis_mount(Mount) of
+        Existing when is_pid(Existing) ->
+            %% A fallback file streams under the mount's own name; a real
+            %% source with fallback-override takes the mount over.
+            case gen_server:call(Existing, is_file_source) of
+                true ->
+                    ice_log:info("mount: ~ts taken over from its fallback file", [Mount]),
+                    %% Listeners stay: they re-attach to the new source below.
+                    gen_server:call(Existing, {resume_listeners, Mount}),
+                    gen_server:stop(Existing, shutdown, infinity),
+                    attach(Mount, Source, Props, Kind);
+                _ ->
+                    {error, mount_in_use}
+            end;
         undefined ->
             case supervisor:start_child(ice_mount_sup, [Mount, Source, Props, Kind]) of
                 {ok, Pid} ->
@@ -128,6 +141,17 @@ listeners(Mount) ->
         Pid -> gen_server:call(Pid, listeners)
     end.
 
+%% The runtime fallback (/admin/fallbacks), or undefined when only configured.
+-spec fallback(binary()) -> binary() | undefined.
+fallback(Mount) ->
+    case whereis_mount(Mount) of
+        undefined -> undefined;
+        Pid -> gen_server:call(Pid, fallback)
+    end.
+
+%% Called by ice_fallback:override when this mount's fallbacks hold listeners.
+override_back(_Mount) -> ok.
+
 %% Set the fallback mount at runtime (/admin/fallbacks).
 -spec set_fallback(binary(), binary()) -> ok.
 set_fallback(Mount, Fallback) ->
@@ -163,10 +187,13 @@ listener_count(Mount) ->
 
 init([Mount, Source, Props, Kind]) ->
     process_flag(trap_exit, true),
+    %% Marks this process as the mount for ice_fallback:target/1.
+    put(ice_mount_self, Mount),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
+    ice_fallback:override(Mount),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,
                 title = maps:get(<<"title">>, Props, <<>>)}}.
 
@@ -176,6 +203,15 @@ handle_call(listener_count, _From, State) -> {reply, map_size(State#state.subscr
 handle_call(listeners, _From, State) ->
     Now = erlang:monotonic_time(),
     {reply, lists:sort([{Id, P, (Now - Since) div 1000000000} || {P, {Id, _, Since}} <- maps:to_list(State#state.subscribers)]), State};
+handle_call(fallback, _From, State) ->
+    {reply, State#state.fallback, State};
+handle_call({resume_listeners, Same}, _From, State) ->
+    %% fallback-override takeover: listeners re-attach to the same name
+    %% once the new source's mount is up.
+    lists:foreach(fun(P) -> P ! {mount_resume, Same} end, maps:keys(State#state.subscribers)),
+    {reply, ok, State#state{subscribers = #{}}};
+handle_call(is_file_source, _From, State) ->
+    {reply, maps:get(<<"user_agent">>, source_props(State#state.mount), <<>>) =:= <<"Fallback">>, State};
 handle_call({kill_listener, Id}, _From, State) ->
     case [{P, Ref} || {P, {I, Ref, _}} <- maps:to_list(State#state.subscribers), I =:= to_int(Id)] of
         [{P, _} | _] ->
@@ -242,8 +278,13 @@ handle_info({'DOWN', _, process, Source, _}, #state{source = Source} = State) ->
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, #state{mount = M, subscribers = Subs}) ->
-    lists:foreach(fun(P) -> P ! {mount_down, M} end, maps:keys(Subs)),
+terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB}) ->
+    Dest = case ice_fallback:resolve(M, FB, [M]) of
+        {mount, D} -> D;
+        _ -> none
+    end,
+    ice_log:info("mount: ~ts down (~p); ~B listener(s) -> ~p", [M, _Reason, map_size(Subs), Dest]),
+    lists:foreach(fun(P) -> P ! {mount_fallback, M, Dest} end, maps:keys(Subs)),
     ice_mount_registry:unregister(M),
     ice_auth:mount_event(remove, M),
     ice_stats:source_down(M),

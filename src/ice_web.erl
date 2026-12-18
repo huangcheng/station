@@ -24,15 +24,33 @@ handle(Socket, Method, Path, Headers, Peer) ->
             ok = ice_stats:bump(listener_connections),
             ice_listen_conn:handle(Socket, Method, Mount, Headers, Peer);
         none ->
-            %% An on-demand relay pulls only when a listener asks.
-            case ice_relay:wake(alias(Path)) of
-                true -> wait_and_stream(Socket, Method, alias(Path), Headers, Peer, 20);
-                false ->
-                    ice_http:respond(Socket, <<"404 Not Found">>, [{<<"Content-Type">>, <<"text/plain">>}],
-                                     <<"No such mountpoint.\n">>)
-            end
+            route_missing(Socket, Method, P, Headers, Peer)
     end,
     ok.
+
+%% No live mount at this path: an on-demand relay, else the fallback chain.
+route_missing(Socket, Method, Path, Headers, Peer) ->
+    case ice_relay:wake(Path) of
+        true ->
+            wait_and_stream(Socket, Method, Path, Headers, Peer, 20);
+        false ->
+            case ice_fallback:resolve(Path) of
+                {mount, Dest} ->
+                    ice_stats:bump(listener_connections),
+                    ice_listen_conn:move_to_new(Socket, Dest, Headers);
+                {file, Path_} ->
+                    case ice_file_source:ensure(Path, Path_) of
+                        {ok, _} -> handle(Socket, Method, Path, Headers, Peer);
+                        _ -> not_found(Socket)
+                    end;
+                none ->
+                    not_found(Socket)
+            end
+    end.
+
+not_found(Socket) ->
+    ice_http:respond(Socket, <<"404 Not Found">>, [{<<"Content-Type">>, <<"text/plain">>}],
+                     <<"No such mountpoint.\n">>).
 
 %% Give a woken on-demand relay up to Tries*100ms to attach its mount.
 wait_and_stream(Socket, Method, Mount, Headers, Peer, Tries) ->

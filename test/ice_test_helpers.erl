@@ -41,6 +41,8 @@ with_station(Overrides, Fun) ->
     Web = filename:join(Root, "web"),
     Admin = filename:join(Root, "admin"),
     lists:foreach(fun(D) -> ok = file:make_dir(D) end, [LogDir, Web, Admin]),
+    [ok = file:write_file(filename:join(Web, N), C)
+     || {T, Files} <- Overrides, tag(T) =:= "web_files", {N, C} <- Files],
     Path = filename:join(Root, "icecast.xml"),
     ok = file:write_file(Path, render(Overrides, LogDir, Web, Admin)),
     Old = os:getenv("ICE_CONFIG"),
@@ -110,7 +112,9 @@ render(Overrides) ->
 render(Overrides, LogDir, Web, Admin) ->
     %% Only scalar top-level overrides are nested into their block; a block
     %% override like {mount, [...]} carries its own children untouched.
-    {Blocks, Top} = lists:partition(fun({T, V}) -> not (is_block(V) andalso tag(T) =:= "mount") end, Overrides),
+    {WebFiles, Overrides1} = lists:partition(fun({T, _}) -> tag(T) =:= "web_files" end, Overrides),
+    _ = WebFiles,
+    {Blocks, Top} = lists:partition(fun({T, V}) -> not (is_block(V) andalso tag(T) =:= "mount") end, Overrides1),
     {Nested, Rest0} = nest(Blocks),
     Rest = Rest0 ++ Top,
     Xml = lists:flatten([element_xml(O) || O <- Rest]),

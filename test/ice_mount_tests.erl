@@ -32,7 +32,8 @@ detach_notifies_subscribers_test() ->
         {ok, _} = ice_mount:attach(<<"/a">>, self(), #{}),
         {ok, _, _, _} = ice_mount:subscribe(<<"/a">>, self()),
         ok = ice_mount:detach(<<"/a">>),
-        receive {mount_down, <<"/a">>} -> ok after 1000 -> error(no_notify) end
+        %% No fallback configured: subscribers learn the mount is gone.
+        receive {mount_fallback, <<"/a">>, none} -> ok after 1000 -> error(no_notify) end
     end).
 
 unsubscribe_test() ->

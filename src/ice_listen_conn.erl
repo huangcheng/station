@@ -7,7 +7,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_listen_conn).
 
--export([handle/5]).
+-export([handle/5, move_to_new/3]).
 
 -define(MAX_META_BYTES, (255 * 16)).
 
@@ -24,6 +24,8 @@ inet_setopts(Socket, Opts) ->
     metaint :: pos_integer() | undefined,
     offset = 0 :: non_neg_integer(),
     pending_title = <<>> :: binary(),
+    headers = [] :: [{binary(), binary()}],
+    mount_pid :: pid() | undefined,
     queue_size :: pos_integer(),
     started :: erlang:monotonic_time()
 }).
@@ -50,10 +52,71 @@ handle(Socket, Method, Mount, Headers, Peer) ->
                                  Id, Burst, Props)
             end;
         {error, full} ->
-            ice_http:respond(Socket, <<"503 Service Unavailable">>, [], <<"Server is full\n">>);
+            %% fallback-when-full: a full mount sends new listeners on.
+            case ice_fallback:when_full(Mount) andalso ice_fallback:resolve(Mount) of
+                {mount, Dest} ->
+                    ice_stats:bump(listener_connections),
+                    move_to(Socket, Mount, Dest, #client{socket = Socket, headers = Headers}, Headers, true);
+                _ ->
+                    ice_http:respond(Socket, <<"503 Service Unavailable">>, [], <<"Server is full\n">>)
+            end;
         {error, no_mount} ->
-            ice_http:respond(Socket, <<"404 Not Found">>, [{<<"Content-Type">>, <<"text/plain">>}],
-                             <<"No such mountpoint.\n">>)
+            %% No source here: the docs send the listener down the fallback chain.
+            case ice_fallback:resolve(Mount) of
+                {mount, Dest} -> move_to(Socket, Mount, Dest, #client{socket = Socket}, Headers);
+                {file, Path} ->
+                    case ice_file_source:ensure(Mount, Path) of
+                        {ok, _} -> handle(Socket, Method, Mount, Headers, Peer);
+                        _ -> not_found(Socket)
+                    end;
+                none -> not_found(Socket)
+            end
+    end.
+
+not_found(Socket) ->
+    ice_http:respond(Socket, <<"404 Not Found">>, [{<<"Content-Type">>, <<"text/plain">>}],
+                     <<"No such mountpoint.\n">>).
+
+%% A listener that arrived while the mount had no source and was routed
+%% here by the fallback chain: send Dest's head and stream from it.
+-spec move_to_new(ice_http:socket(), binary(), [{binary(), binary()}]) -> ok.
+move_to_new(Socket, Dest, Headers) ->
+    move_to(Socket, Dest, Dest, #client{socket = Socket}, Headers, true).
+
+%% Wait up to Tries*100ms for Mount to be served by a process other
+%% than Old. Old = undefined means any mount will do.
+resume(Mount, _Old, 0) ->
+    ice_mount:whereis_mount(Mount) =/= undefined;
+resume(Mount, Old, Tries) ->
+    case ice_mount:whereis_mount(Mount) of
+        P when is_pid(P), P =/= Old -> true;
+        _ -> receive after 100 -> resume(Mount, Old, Tries - 1) end
+    end.
+
+%% Continue on Dest. For a listener that was already streaming this is a
+%% re-subscribe (headers already sent); a new connection (New = true) gets
+%% Dest's response head first.
+move_to(Socket, From, Dest, State, Headers) ->
+    move_to(Socket, From, Dest, State, Headers, false).
+
+move_to(Socket, _From, Dest, State, Headers, New) ->
+    case ice_mount:subscribe(Dest, self()) of
+        {ok, NewId, Burst, Props} ->
+            New andalso ice_http:send(Socket, response_head(Dest, Headers, Props)),
+            #{queue_size := Queue} = ice_config:get(limits),
+            State1 = #client{socket = Socket, mount = Dest, id = NewId,
+                             metaint = metaint(Headers, Dest), queue_size = Queue,
+                             headers = Headers, mount_pid = ice_mount:whereis_mount(Dest)},
+            _ = inet_setopts(Socket, [{active, once}]),
+            case send_framed(Burst, State1) of
+                {ok, State2} -> loop(Socket, Dest, NewId, State2);
+                stop -> finish(Dest, State1)
+            end;
+        _ ->
+            case New of
+                true -> not_found(Socket);
+                false -> finish(State#client.mount, State)
+            end
     end.
 
 %% Headers are sent, then the burst, then the live loop. A HEAD stops here.
@@ -63,7 +126,8 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
         ok when Method =:= <<"GET">> ->
             #{queue_size := Queue} = ice_config:get(limits),
             State = #client{socket = Socket, mount = Mount, id = Id,
-                            metaint = metaint(Headers, Mount), queue_size = Queue},
+                            metaint = metaint(Headers, Mount), queue_size = Queue,
+                            headers = Headers, mount_pid = ice_mount:whereis_mount(Mount)},
             case Timelimit of
                 undefined -> ok;
                 Secs -> erlang:send_after(timer:seconds(Secs), self(), kick)
@@ -149,6 +213,19 @@ loop(Socket, Mount, Id, State) ->
                 _ ->
                     finish(Mount, State)
             end;
+        {mount_resume, Same} ->
+            %% A real source took the mount over: wait for the old mount to go
+            %% and the new one to appear, then re-attach.
+            case resume(Same, State#client.mount_pid, 25) of
+                true -> move_to(Socket, Same, Same, State, State#client.headers);
+                false -> finish(Same, State)
+            end;
+        {mount_fallback, _From, none} ->
+            finish(Mount, State);
+        {mount_fallback, From, Dest} ->
+            %% The source went away: follow the fallback chain.
+            ok = ice_mount:unsubscribe(From, self()),
+            move_to(Socket, From, Dest, State, State#client.headers);
         {mount_down, _} ->
             finish(Mount, State);
         {tcp_closed, Socket} -> finish(Mount, State);
