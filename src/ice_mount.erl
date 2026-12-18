@@ -24,8 +24,11 @@
     subscribers = #{} :: #{pid() => {Id :: pos_integer(), reference()}},
     next_id = 1 :: pos_integer(),
     title = <<>> :: binary(),
-    fallback = undefined :: binary() | undefined
+    fallback = undefined :: binary() | undefined,
+    dump :: file:fd() | undefined
 }).
+
+-define(DUMP_CHUNK, 65536).
 
 %% ------------------------------------------------------------------
 %% Lifecycle
@@ -192,12 +195,13 @@ init([Mount, Source, Props0, Kind]) ->
     Props = apply_mount_overrides(Mount, Props0),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
+    Dump = open_dump(Mount),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
     ice_fallback:override(Mount),
     ice_yp:mount_up(Mount),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,
-                title = maps:get(<<"title">>, Props, <<>>)}}.
+                title = maps:get(<<"title">>, Props, <<>>), dump = Dump}}.
 
 handle_call(ping, _From, State) -> {reply, pong, State};
 handle_call(title, _From, State) -> {reply, State#state.title, State};
@@ -248,6 +252,7 @@ handle_call(_Request, _From, State) ->
 
 handle_cast({audio, Bytes}, State) ->
     M = State#state.mount,
+    dump_write(State#state.dump, Bytes),
     %% Ring first: a listener that subscribes after seeing bytes_read
     %% increment must find those bytes in the burst.
     State1 = ring_push(Bytes, State),
@@ -281,7 +286,8 @@ handle_info({'DOWN', _, process, Source, _}, #state{source = Source} = State) ->
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB}) ->
+terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB, dump = Dump}) ->
+    close_dump(Dump),
     Dest = case ice_fallback:resolve(M, FB, [M]) of
         {mount, D} -> D;
         _ -> none
@@ -318,6 +324,40 @@ override_key(bitrate) -> <<"ice-bitrate">>;
 override_key(type) -> <<"content-type">>;
 override_key(subtype) -> <<"ice-subtype">>;
 override_key(_) -> undefined.
+
+%% <dump-file>: a file receiving every byte the source sends, opened on
+%% attach. strftime(3) patterns in the name are expanded once.
+open_dump(Mount) ->
+    case ice_config:mount(Mount) of
+        {ok, #{dump_file := Name}} ->
+            Path = strftime(Name),
+            filelib:ensure_dir(Path),
+            case file:open(Path, [write, raw, append]) of
+                {ok, Fd} -> Fd;
+                {error, Reason} ->
+                    ice_log:warning("dump: cannot open ~ts: ~p", [Path, Reason]),
+                    undefined
+            end;
+        _ ->
+            undefined
+    end.
+
+close_dump(undefined) -> ok;
+close_dump(Fd) -> try file:close(Fd) catch _:_ -> ok end.
+
+dump_write(undefined, _Bytes) -> ok;
+dump_write(Fd, Bytes) -> file:write(Fd, Bytes).
+
+%% The strftime patterns the docs name (%F) plus the common ones.
+strftime(Name) ->
+    {{Y, Mo, D}, {H, Mi, S}} = calendar:local_time(),
+    Vars = [{"%F", "~4..0B-~2..0B-~2..0B", [Y, Mo, D]},
+            {"%Y", "~4..0B", [Y]}, {"%m", "~2..0B", [Mo]}, {"%d", "~2..0B", [D]},
+            {"%H", "~2..0B", [H]}, {"%M", "~2..0B", [Mi]}, {"%S", "~2..0B", [S]}],
+    lists:foldl(fun({Pat, Fmt, Args}, Acc) ->
+                        binary:replace(Acc, list_to_binary(Pat),
+                                       list_to_binary(io_lib:format(Fmt, Args)), [global])
+                end, unicode:characters_to_binary(Name), Vars).
 
 %% ------------------------------------------------------------------
 

@@ -213,9 +213,17 @@ security(C) ->
         [] -> Base
     end.
 
+%% <header name= value= status=/>: attributes per the docs; <name>, <value>
+%% and <status> children are accepted too.
 headers(C) ->
-    [#{name => attr(A, name, ""), value => attr(A, value, ""), status => attr(A, status, "*")}
-     || #xmlElement{name = header, attributes = A} <- elements(C)].
+    [#{name => hv(E, name, ""), value => hv(E, value, ""), status => hv(E, status, "*")}
+     || #xmlElement{name = header} = E <- elements(C)].
+
+hv(E, Key, Default) ->
+    case attr(E#xmlElement.attributes, Key, undefined) of
+        undefined -> case child_text(E, Key) of "" -> Default; V -> V end;
+        V -> V
+    end.
 
 %% <alias source="/foo" dest="/bar"/> (attributes, per the docs). Child
 %% elements of the same names are accepted too.

@@ -119,7 +119,8 @@ move_to(Socket, _From, Dest, State, Headers, New) ->
             end
     end.
 
-%% Headers are sent, then the burst, then the live loop. A HEAD stops here.
+%% Headers are sent, then the intro (if any), then the burst, then the
+%% live loop. A HEAD stops here.
 start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, Props) ->
     Head = response_head(Mount, Headers, Props),
     case ice_http:send(Socket, Head) of
@@ -136,9 +137,20 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
             %% A passive socket never reports a disconnect; active,once lets
             %% tcp_closed arrive so unsubscribe and auth logout fire.
             _ = inet_setopts(Socket, [{active, once}]),
-            case send_framed(Burst, State) of
-                {ok, State1} -> loop(Socket, Mount, Id, State1);
-                stop -> finish(Mount, State)
+            %% An intro file plays before the normal stream: intro, then
+            %% the burst (the stream's recent start), then live audio.
+            Intro = case intro(Mount) of
+                {ok, IntroBytes} -> IntroBytes;
+                none -> <<>>
+            end,
+            case send_framed(Intro, State) of
+                {ok, StateI} ->
+                    case send_framed(Burst, StateI) of
+                        {ok, State1} -> loop(Socket, Mount, Id, State1);
+                        stop -> finish(Mount, StateI)
+                    end;
+                stop ->
+                    finish(Mount, State)
             end;
         ok ->
             ice_mount:unsubscribe(Mount, self()),
@@ -146,6 +158,20 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
         Err ->
             ice_mount:unsubscribe(Mount, self()),
             Err
+    end.
+
+%% <intro> names a file under webroot.
+intro(Mount) ->
+    case ice_config:mount(Mount) of
+        {ok, #{intro := Name}} ->
+            Web = maps:get(webroot, ice_config:get(paths), "./web"),
+            Path = filename:join(Web, Name),
+            case file:read_file(Path) of
+                {ok, B} -> {ok, B};
+                _ -> ice_log:warning("intro: cannot read ~ts", [Path]), none
+            end;
+        _ ->
+            none
     end.
 
 response_head(Mount, Headers, Props) ->
@@ -168,8 +194,16 @@ response_head(Mount, Headers, Props) ->
     end,
     %% Streams have no length; emit the head ourselves rather than via
     %% ice_http:respond, which adds Content-Length.
+    MountHeaders = case ice_config:mount(Mount) of
+        {ok, #{http_headers := Hs}} ->
+            [[unicode:characters_to_binary(N), <<": ">>, unicode:characters_to_binary(V), <<"\r\n">>]
+             || #{name := N, value := V} <- Hs];
+        _ ->
+            []
+    end,
     [<<"HTTP/1.0 200 OK\r\n">>,
      [[K, <<": ">>, V, <<"\r\n">>] || {K, V} <- WithMeta, V =/= <<>>],
+     MountHeaders,
      <<"\r\n">>].
 
 metaint(Headers, Mount) ->

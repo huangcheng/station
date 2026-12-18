@@ -81,12 +81,33 @@ parse_headers([Line | Rest], Acc) ->
 respond(Socket, Status, Headers, Body) ->
     Head = [<<"HTTP/1.0 ">>, Status, <<"\r\n">>,
             [[K, <<": ">>, V, <<"\r\n">>] || {K, V} <- Headers],
+            global_headers(Status),
             <<"Content-Length: ">>, integer_to_binary(iolist_size(Body)), <<"\r\n">>,
             <<"Connection: close\r\n\r\n">>],
     send(Socket, [Head, Body]).
 
 respond(Socket, Status, Headers) ->
     respond(Socket, Status, Headers, <<>>).
+
+%% <http-headers> from the config: sent on every response whose status
+%% matches the header's status= (or all when absent). Only global headers
+%% are sent on non-200 responses; mount headers apply to streams only.
+global_headers(Status) ->
+    Code = status_code(Status),
+    Configured = try ice_config:get(http_headers) of L when is_list(L) -> L catch _:_ -> [] end,
+    [header_line(N, V)
+     || #{name := N, value := V, status := S} <- Configured,
+        S =:= "*" orelse S =:= integer_to_list(Code)].
+
+header_line(N, V) ->
+    [unicode:characters_to_binary(N), <<": ">>, unicode:characters_to_binary(V), <<"\r\n">>].
+
+status_code(Status) ->
+    case binary:match(Status, <<" ">>) of
+        {Pos, _} ->
+            try binary_to_integer(binary:part(Status, 0, Pos)) catch _:_ -> 0 end;
+        nomatch -> 0
+    end.
 
 -spec recv(socket(), non_neg_integer(), timeout()) -> {ok, binary()} | {error, term()}.
 recv(Socket, Length, Timeout) ->
