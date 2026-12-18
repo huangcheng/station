@@ -264,6 +264,9 @@ handle_cast({title, Title}, State) ->
     ok = ice_stats:source_set(State#state.mount, <<"title">>, Title),
     lists:foreach(fun(P) -> P ! {title, Title} end, maps:keys(State#state.subscribers)),
     ice_yp:title_changed(State#state.mount),
+    %% playlistlog: "CLF-date|mount|listeners|metadata", as logging.c writes it.
+    ice_log:playlist("~s|~ts|~B|~ts", [clf_time(), State#state.mount,
+                                        map_size(State#state.subscribers), Title]),
     {noreply, State#state{title = Title}};
 handle_cast({unsubscribe, Pid}, State) ->
     {noreply, drop(Pid, State)};
@@ -360,6 +363,25 @@ strftime(Name) ->
                         binary:replace(Acc, list_to_binary(Pat),
                                        list_to_binary(io_lib:format(Fmt, Args)), [global])
                 end, unicode:characters_to_binary(Name), Vars).
+
+%% CLF time, the format logging.h's LOGGING_FORMAT_CLF uses:
+%% %d/%b/%Y:%H:%M:%S %z
+clf_time() ->
+    {{Y, Mo, D}, {H, Mi, S}} = calendar:local_time(),
+    Offset = utc_offset(),
+    Sign = case Offset >= 0 of true -> $+; false -> $- end,
+    Mins = abs(Offset) div 60,
+    lists:flatten(io_lib:format("~2..0B/~s/~4..0B:~2..0B:~2..0B:~2..0B ~c~2..0B~2..0B",
+                                [D, month(Mo), Y, H, Mi, S, Sign, Mins div 60, Mins rem 60])).
+
+month(1) -> "Jan"; month(2) -> "Feb"; month(3) -> "Mar"; month(4) -> "Apr";
+month(5) -> "May"; month(6) -> "Jun"; month(7) -> "Jul"; month(8) -> "Aug";
+month(9) -> "Sep"; month(10) -> "Oct"; month(11) -> "Nov"; month(12) -> "Dec".
+
+utc_offset() ->
+    Local = calendar:datetime_to_gregorian_seconds(calendar:local_time()),
+    Utc = calendar:datetime_to_gregorian_seconds(calendar:universal_time()),
+    (Local - Utc) div 60.
 
 %% on-connect / on-disconnect: a program run with the mount name as its
 %% argument. The stream does not wait for it, and its output is dropped.

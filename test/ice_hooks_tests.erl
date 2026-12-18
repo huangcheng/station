@@ -61,3 +61,20 @@ await_file_contains(Path, Need, Tries) ->
             end;
         _ -> receive after 100 -> await_file_contains(Path, Need, Tries - 1) end
     end.
+
+playlist_log_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}, {playlistlog, "playlist.log"}], fun() ->
+        {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
+        {ok, _L} = ice_test_helpers:listen(<<"/live">>),
+        ok = ice_mount:set_title(<<"/live">>, <<"Song A">>),
+        ok = ice_mount:set_title(<<"/live">>, <<"Song B">>),
+        timer:sleep(200),
+        {ok, Bin} = file:read_file(filename:join(ice_test_helpers:logdir(), "playlist.log")),
+        Lines = [L || L <- binary:split(Bin, <<"\n">>, [global, trim_all]), L =/= <<>>],
+        ?assertMatch([<<_/binary>>, <<_/binary>>], Lines),
+        [L1, L2] = Lines,
+        %% CLF date | mount | listeners | metadata
+        ?assertNotEqual(nomatch, binary:match(L1, <<"|/live|1|Song A">>)),
+        ?assertNotEqual(nomatch, binary:match(L2, <<"|/live|1|Song B">>)),
+        gen_tcp:close(S)
+    end).
