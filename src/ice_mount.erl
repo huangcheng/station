@@ -200,6 +200,7 @@ init([Mount, Source, Props0, Kind]) ->
     ice_auth:mount_event(add, Mount),
     ice_fallback:override(Mount),
     ice_yp:mount_up(Mount),
+    run_hook(Mount, on_connect),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,
                 title = maps:get(<<"title">>, Props, <<>>), dump = Dump}}.
 
@@ -297,6 +298,7 @@ terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB, dump = D
     ice_mount_registry:unregister(M),
     ice_auth:mount_event(remove, M),
     ice_yp:mount_down(M),
+    run_hook(M, on_disconnect),
     ice_stats:source_down(M),
     ok.
 
@@ -358,6 +360,34 @@ strftime(Name) ->
                         binary:replace(Acc, list_to_binary(Pat),
                                        list_to_binary(io_lib:format(Fmt, Args)), [global])
                 end, unicode:characters_to_binary(Name), Vars).
+
+%% on-connect / on-disconnect: a program run with the mount name as its
+%% argument. The stream does not wait for it, and its output is dropped.
+run_hook(Mount, Which) ->
+    case ice_config:mount(Mount) of
+        {ok, M} when is_map_key(Which, M) ->
+            Cmd = unicode:characters_to_list(maps:get(Which, M)),
+            Arg = unicode:characters_to_list(Mount),
+            try open_port({spawn, Cmd ++ " " ++ Arg}, [stderr_to_stdout, {line, 256}]) of
+                Port ->
+                    spawn(fun() -> drain(Port) end),
+                    ok
+            catch
+                Class:Reason ->
+                    ice_log:warning("hook ~p on ~ts failed to start: ~p:~p", [Which, Mount, Class, Reason])
+            end;
+        _ ->
+            ok
+    end.
+
+drain(Port) ->
+    receive
+        {Port, {data, _}} -> drain(Port);
+        {Port, {exit_status, _}} -> port_close(Port);
+        {Port, closed} -> ok
+    after 60000 ->
+        try port_close(Port) catch _:_ -> ok end
+    end.
 
 %% ------------------------------------------------------------------
 

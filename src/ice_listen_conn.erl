@@ -129,10 +129,10 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
             State = #client{socket = Socket, mount = Mount, id = Id,
                             metaint = metaint(Headers, Mount), queue_size = Queue,
                             headers = Headers, mount_pid = ice_mount:whereis_mount(Mount)},
-            case Timelimit of
-                undefined -> ok;
-                Secs -> erlang:send_after(timer:seconds(Secs), self(), kick)
-            end,
+            %% URL-auth timelimit, then the mount's max-listener-duration:
+            %% whichever comes first closes the listener.
+            Timers = [T || T <- [Timelimit, max_duration(Mount)], T =/= undefined],
+            [erlang:send_after(timer:seconds(Secs), self(), kick) || Secs <- Timers],
             put(ice_listener_meta, {Headers, Peer, Agent, erlang:monotonic_time()}),
             %% A passive socket never reports a disconnect; active,once lets
             %% tcp_closed arrive so unsubscribe and auth logout fire.
@@ -158,6 +158,13 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
         Err ->
             ice_mount:unsubscribe(Mount, self()),
             Err
+    end.
+
+%% <max-listener-duration> in seconds.
+max_duration(Mount) ->
+    case ice_config:mount(Mount) of
+        {ok, #{max_listener_duration := N}} -> to_int(N);
+        _ -> undefined
     end.
 
 %% <intro> names a file under webroot.
