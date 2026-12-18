@@ -189,9 +189,15 @@ mount_block(Attrs, Content) ->
     lists:foldl(fun fold_mount/2, #{type => Type}, elements(Content)).
 
 fold_mount(#xmlElement{name = authentication, attributes = A, content = C}, M) ->
-    Options = maps:from_list([{list_to_atom(attr(O, name, "")), attr(O, value, "")}
-                              || #xmlElement{name = option, attributes = O} <- elements(C)]),
-    M#{authentication => #{type => attr(A, type, ""), options => Options}};
+    %% type is an attribute per the docs; a <type> child is accepted too.
+    Type = case attr(A, type, undefined) of
+        undefined -> child_text(#xmlElement{name = authentication, content = C}, type);
+        T -> T
+    end,
+    Options = maps:from_list([{list_to_atom(attr(O, name, child_text(Opt, name))),
+                              attr(O, value, child_text(Opt, value))}
+                              || #xmlElement{name = option, attributes = O} = Opt <- elements(C)]),
+    M#{authentication => #{type => Type, options => Options}};
 fold_mount(#xmlElement{name = 'http-headers', content = C}, M) ->
     M#{http_headers => headers(C)};
 fold_mount(#xmlElement{name = Name, content = C}, M) ->
@@ -304,6 +310,13 @@ record_index(Key) -> error({unknown_config_key, Key}).
 %% ------------------------------------------------------------------
 %% XML helpers
 %% ------------------------------------------------------------------
+
+%% Text of a named child element, for values given as children.
+child_text(E, Name) ->
+    case [C || #xmlElement{name = N} = C <- elements(E#xmlElement.content), N =:= Name] of
+        [#xmlElement{content = Content} | _] -> text(Content);
+        [] -> ""
+    end.
 
 %% Attribute lookup on xmerl's #xmlAttribute{} records.
 attr(Attrs, Name, Default) ->

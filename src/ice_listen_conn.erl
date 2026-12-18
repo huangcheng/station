@@ -101,6 +101,21 @@ loop(Socket, Mount, Id, State) ->
             loop(Socket, Mount, Id, State#client{pending_title = Title});
         {kick, _} ->
             finish(Mount, State);
+        {move, Dest} ->
+            %% /admin/moveclients: leave this mount and join Dest, which the
+            %% admin has verified is live. The new burst goes out framed.
+            ok = ice_mount:unsubscribe(Mount, self()),
+            case ice_mount:subscribe(Dest, self()) of
+                {ok, NewId, Burst, _Props} ->
+                    erlang:put(ice_backlog, 0),
+                    case send_framed(Burst, State#client{mount = Dest, id = NewId, offset = 0,
+                                                         metaint = metaint([], Dest)}) of
+                        {ok, State1} -> loop(Socket, Dest, NewId, State1);
+                        stop -> finish(Dest, State)
+                    end;
+                _ ->
+                    finish(Mount, State)
+            end;
         {mount_down, _} ->
             finish(Mount, State);
         {tcp_closed, Socket} -> finish(Mount, State);

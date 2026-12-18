@@ -9,7 +9,8 @@
 -behaviour(gen_server).
 
 -export([start_link/3, attach/3, detach/1, push/2, subscribe/2, unsubscribe/2,
-         listeners/1, listener_count/1, set_title/2, title/1, whereis_mount/1, ping/1]).
+         listeners/1, listener_count/1, set_title/2, title/1, whereis_mount/1, ping/1,
+         set_fallback/2, move_listeners/2, kill_listener/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(TABLE, ice_mounts).
@@ -22,7 +23,8 @@
     burst_size :: pos_integer(),
     subscribers = #{} :: #{pid() => {Id :: pos_integer(), reference()}},
     next_id = 1 :: pos_integer(),
-    title = <<>> :: binary()
+    title = <<>> :: binary(),
+    fallback = undefined :: binary() | undefined
 }).
 
 %% ------------------------------------------------------------------
@@ -114,11 +116,36 @@ unsubscribe(Mount, Pid) ->
         P -> gen_server:cast(P, {unsubscribe, Pid})
     end.
 
--spec listeners(binary()) -> [{pos_integer(), pid()}].
+%% {Id, Pid, ConnectedSeconds} for admin listclients.
+-spec listeners(binary()) -> [{pos_integer(), pid(), non_neg_integer()}].
 listeners(Mount) ->
     case whereis_mount(Mount) of
         undefined -> [];
         Pid -> gen_server:call(Pid, listeners)
+    end.
+
+%% Set the fallback mount at runtime (/admin/fallbacks).
+-spec set_fallback(binary(), binary()) -> ok.
+set_fallback(Mount, Fallback) ->
+    case whereis_mount(Mount) of
+        undefined -> ok;
+        Pid -> gen_server:cast(Pid, {set_fallback, Fallback}), ok
+    end.
+
+%% Move every listener to Dest (/admin/moveclients).
+-spec move_listeners(binary(), binary()) -> ok.
+move_listeners(Mount, Dest) ->
+    case whereis_mount(Mount) of
+        undefined -> ok;
+        Pid -> gen_server:cast(Pid, {move_listeners, Dest}), ok
+    end.
+
+%% Disconnect one listener by id (/admin/killclient).
+-spec kill_listener(binary(), binary() | pos_integer()) -> ok | error.
+kill_listener(Mount, Id) ->
+    case whereis_mount(Mount) of
+        undefined -> error;
+        Pid -> gen_server:call(Pid, {kill_listener, Id})
     end.
 
 -spec listener_count(binary()) -> non_neg_integer().
@@ -142,7 +169,16 @@ handle_call(ping, _From, State) -> {reply, pong, State};
 handle_call(title, _From, State) -> {reply, State#state.title, State};
 handle_call(listener_count, _From, State) -> {reply, map_size(State#state.subscribers), State};
 handle_call(listeners, _From, State) ->
-    {reply, lists:sort([{Id, P} || {P, {Id, _}} <- maps:to_list(State#state.subscribers)]), State};
+    Now = erlang:monotonic_time(),
+    {reply, lists:sort([{Id, P, (Now - Since) div 1000000000} || {P, {Id, _, Since}} <- maps:to_list(State#state.subscribers)]), State};
+handle_call({kill_listener, Id}, _From, State) ->
+    case [{P, Ref} || {P, {I, Ref, _}} <- maps:to_list(State#state.subscribers), I =:= to_int(Id)] of
+        [{P, _} | _] ->
+            P ! {kick, State#state.mount},
+            {reply, ok, drop(P, State)};
+        [] ->
+            {reply, error, State}
+    end;
 handle_call({subscribe, Pid}, _From, State) ->
     case full(State) of
         true ->
@@ -154,7 +190,7 @@ handle_call({subscribe, Pid}, _From, State) ->
                 error ->
                     Id0 = State#state.next_id,
                     Ref0 = monitor(process, Pid),
-                    Entry = {Id0, Ref0},
+                    Entry = {Id0, Ref0, erlang:monotonic_time()},
                     Subs0 = maps:put(Pid, Entry, State#state.subscribers),
                     {Subs0, Id0}
             end,
@@ -181,6 +217,11 @@ handle_cast({title, Title}, State) ->
     {noreply, State#state{title = Title}};
 handle_cast({unsubscribe, Pid}, State) ->
     {noreply, drop(Pid, State)};
+handle_cast({set_fallback, Fallback}, State) ->
+    {noreply, State#state{fallback = Fallback}};
+handle_cast({move_listeners, Dest}, State) ->
+    lists:foreach(fun(P) -> P ! {move, Dest} end, maps:keys(State#state.subscribers)),
+    {noreply, State};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 

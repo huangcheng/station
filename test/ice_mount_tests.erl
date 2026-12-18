@@ -39,7 +39,8 @@ unsubscribe_test() ->
     ice_test_helpers:with_station([], fun() ->
         {ok, _} = ice_mount:attach(<<"/a">>, self(), #{}),
         {ok, _, _, _} = ice_mount:subscribe(<<"/a">>, self()),
-        ?assertEqual([{1, self()}], ice_mount:listeners(<<"/a">>)),
+        Me = self(),
+        ?assertMatch([{1, Me, _}], ice_mount:listeners(<<"/a">>)),
         ok = ice_mount:unsubscribe(<<"/a">>, self()),
         ?assertEqual([], ice_mount:listeners(<<"/a">>))
     end).

@@ -4,7 +4,7 @@
 
 -export([with_station/2, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
--export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1,
+-export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
          self_signed_cert/0, port/1]).
 
 -define(STATION, ice_test_station).
@@ -107,7 +107,11 @@ render(Overrides) ->
                 "tls-certificate", "tls-allowed-ciphers", "alias"]}]).
 
 render(Overrides, LogDir, Web, Admin) ->
-    {Nested, Rest} = nest(Overrides),
+    %% Only scalar top-level overrides are nested into their block; a block
+    %% override like {mount, [...]} carries its own children untouched.
+    {Blocks, Top} = lists:partition(fun({T, V}) -> not (is_block(V) andalso tag(T) =:= "mount") end, Overrides),
+    {Nested, Rest0} = nest(Blocks),
+    Rest = Rest0 ++ Top,
     Xml = lists:flatten([element_xml(O) || O <- Rest]),
     Vars = [{"__LOGDIR__", LogDir}, {"__WEBROOT__", Web}, {"__ADMINROOT__", Admin},
             {"__OVERRIDES__", Xml}],
@@ -130,6 +134,10 @@ replace(S, K, V) ->
 
 tag(T) when is_atom(T) -> atom_to_list(T);
 tag(T) when is_list(T) -> T.
+
+%% A block override carries child pairs; a scalar override is a string/int.
+is_block([{_, _} | _]) -> true;
+is_block(_) -> false.
 
 %% Move top-level children into their parent block. Returns {BlocksXml, Rest}.
 nest(Overrides) ->
@@ -188,7 +196,10 @@ recv_all(Sock, Timeout, Acc) ->
 source(Mount, Headers) ->
     {ok, S} = connect(),
     Hdr = [["ice-", K, ": ", V, "\r\n"] || {K, V} <- maps:to_list(Headers)],
-    Pass = maps:get(source_password, ice_config:get(auth), "hackme"),
+    Pass = case ice_config:mount(Mount) of
+        {ok, #{password := P}} -> P;
+        _ -> maps:get(source_password, ice_config:get(auth), "hackme")
+    end,
     ok = gen_tcp:send(S, ["SOURCE ", Mount, " ICE/1.0\r\n",
                           "Authorization: Basic ", b64("source:" ++ Pass), "\r\n",
                           "Content-Type: audio/mpeg\r\n", Hdr, "\r\n"]),
@@ -236,6 +247,34 @@ self_signed_cert() ->
     case os:cmd(Cmd) of
         "" -> Path;
         Err -> erlang:error({openssl_failed, Err})
+    end.
+
+%% Send a request line with extra headers and read the whole response.
+-spec request(string(), [{string(), string()}]) -> {ok, binary()} | {error, term()}.
+request(Line, Headers) ->
+    case request_full(Line, Headers) of
+        {ok, Status, Hdr, Body} -> {ok, <<Status/binary, "\r\n", (iolist_to_binary([[L, "\r\n"] || L <- Hdr]))/binary, "\r\n", Body/binary>>};
+        Err -> Err
+    end.
+
+-spec request_full(string(), [{string(), string()}]) ->
+    {ok, binary(), [binary()], binary()} | {error, term()}.
+request_full(Line, Headers) ->
+    {ok, S} = connect(),
+    Hdr = [[K, ": ", V, "\r\n"] || {K, V} <- Headers],
+    ok = gen_tcp:send(S, [Line, " HTTP/1.1\r\nHost: x\r\n", Hdr, "Connection: close\r\n\r\n"]),
+    case recv_all(S, 2000) of
+        {ok, Bin} ->
+            gen_tcp:close(S),
+            [Head, Body] = case binary:split(Bin, <<"\r\n\r\n">>) of
+                [H, B] -> [H, B];
+                [H] -> [H, <<>>]
+            end,
+            [StatusLine | HeaderLines] = binary:split(Head, <<"\r\n">>, [global]),
+            {ok, StatusLine, HeaderLines, Body};
+        Err ->
+            gen_tcp:close(S),
+            Err
     end.
 
 -spec b64(string()) -> binary().

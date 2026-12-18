@@ -44,6 +44,9 @@ serve(Socket, Props) ->
         ice_http:close(Socket)
     end.
 
+is_admin(Path) ->
+    byte_size(Path) >= 7 andalso binary:part(Path, 0, 7) =:= <<"/admin/">>.
+
 method_not_allowed(Socket, #{method := <<"POST">>}) ->
     ice_http:respond(Socket, <<"405 Method Not Allowed">>,
                      [{<<"Allow">>, <<"GET, HEAD, SOURCE, PUT">>}]);
@@ -79,10 +82,14 @@ dispatch(Socket, Prefix, false, SCMount, Peer, Timeout) ->
                 true -> ice_source:admin_cgi(Socket, Path, Headers, Peer, SCMount);
                 false -> method_not_allowed(Socket, Req)
             end;
-        {ok, #{method := Method, path := Path, headers := Headers}}
-          when Method =:= <<"GET">>; Method =:= <<"HEAD">> ->
+        {ok, #{method := Method, path := Path, headers := Headers}} = Req
+          when Method =:= <<"GET">>; Method =:= <<"HEAD">>; Method =:= <<"POST">> ->
             ok = ice_stats:bump(client_connections),
-            ice_web:handle(Socket, Method, Path, Headers, Peer);
+            case is_admin(Path) of
+                true -> ice_admin:handle(Socket, Path, Headers, Peer, Method);
+                false when Method =:= <<"POST">> -> method_not_allowed(Socket, Req);
+                false -> ice_web:handle(Socket, Method, Path, Headers, Peer)
+            end;
         {ok, #{method := _}} ->
             method_not_allowed(Socket, #{});
         {error, closed} -> ok;
