@@ -88,10 +88,10 @@ get(Key, Default) ->
 mount(MountName) when is_binary(MountName) ->
     mount(binary_to_list(MountName));
 mount(MountName) ->
-    case [M || #{type := normal, mount_name := N} = M <- get(mounts), N =:= MountName] of
+    case [M || #{mount_type := normal, mount_name := N} = M <- get(mounts), N =:= MountName] of
         [M | _] -> {ok, M};
         [] ->
-            case [M || #{type := default} = M <- get(mounts)] of
+            case [M || #{mount_type := default} = M <- get(mounts)] of
                 [M | _] -> {ok, M};
                 [] -> default
             end
@@ -182,11 +182,13 @@ listen_socket(M) ->
 %% <mount>: type attribute (default "normal"); <authentication> becomes a
 %% map #{type => string(), options => #{name => value}}; <http-headers> a list.
 mount_block(Attrs, Content) ->
-    Type = case attr(Attrs, type, "normal") of
+    %% mount_type is the block's own attribute; type stays free for the
+    %% <type> child (MIME type) the docs define.
+    Kind = case attr(Attrs, type, "normal") of
         "default" -> default;
         _ -> normal
     end,
-    lists:foldl(fun fold_mount/2, #{type => Type}, elements(Content)).
+    lists:foldl(fun fold_mount/2, #{mount_type => Kind}, elements(Content)).
 
 fold_mount(#xmlElement{name = authentication, attributes = A, content = C}, M) ->
     %% type is an attribute per the docs; a <type> child is accepted too.

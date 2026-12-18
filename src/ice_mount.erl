@@ -185,15 +185,17 @@ listener_count(Mount) ->
 
 %% ------------------------------------------------------------------
 
-init([Mount, Source, Props, Kind]) ->
+init([Mount, Source, Props0, Kind]) ->
     process_flag(trap_exit, true),
     %% Marks this process as the mount for ice_fallback:target/1.
     put(ice_mount_self, Mount),
+    Props = apply_mount_overrides(Mount, Props0),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
     ice_fallback:override(Mount),
+    ice_yp:mount_up(Mount),
     {ok, #state{mount = Mount, source = Source, burst_size = Burst,
                 title = maps:get(<<"title">>, Props, <<>>)}}.
 
@@ -255,6 +257,7 @@ handle_cast({audio, Bytes}, State) ->
 handle_cast({title, Title}, State) ->
     ok = ice_stats:source_set(State#state.mount, <<"title">>, Title),
     lists:foreach(fun(P) -> P ! {title, Title} end, maps:keys(State#state.subscribers)),
+    ice_yp:title_changed(State#state.mount),
     {noreply, State#state{title = Title}};
 handle_cast({unsubscribe, Pid}, State) ->
     {noreply, drop(Pid, State)};
@@ -287,8 +290,34 @@ terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB}) ->
     lists:foreach(fun(P) -> P ! {mount_fallback, M, Dest} end, maps:keys(Subs)),
     ice_mount_registry:unregister(M),
     ice_auth:mount_event(remove, M),
+    ice_yp:mount_down(M),
     ice_stats:source_down(M),
     ok.
+
+%% The docs: stream-name, stream-description, stream-url, genre, bitrate,
+%% type and subtype in a <mount> block override what the source sent.
+apply_mount_overrides(Mount, Props) ->
+    case ice_config:mount(Mount) of
+        {ok, M} ->
+            maps:fold(fun(K, V, Acc) ->
+                              case override_key(K) of
+                                  undefined -> Acc;
+                                  Stat when is_list(V) -> Acc#{Stat => unicode:characters_to_binary(V)};
+                                  _ -> Acc
+                              end
+                      end, Props, M);
+        _ ->
+            Props
+    end.
+
+override_key(stream_name) -> <<"ice-name">>;
+override_key(stream_description) -> <<"ice-description">>;
+override_key(stream_url) -> <<"ice-url">>;
+override_key(genre) -> <<"ice-genre">>;
+override_key(bitrate) -> <<"ice-bitrate">>;
+override_key(type) -> <<"content-type">>;
+override_key(subtype) -> <<"ice-subtype">>;
+override_key(_) -> undefined.
 
 %% ------------------------------------------------------------------
 
