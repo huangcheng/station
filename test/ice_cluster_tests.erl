@@ -26,7 +26,9 @@ cluster_test_() ->
       {timeout, 20, {"late-joining peer gets the mount replay", fun late_joining_peer_gets_mount_replay/0}},
       {timeout, 20, {"a default block does not mask replicated settings", fun default_block_does_not_mask_replicated_settings/0}},
       {timeout, 20, {"remote home with no fallback lets the listener try its own",
-                     fun remote_home_with_no_fallback_lets_listener_try_its_own/0}}]}.
+                     fun remote_home_with_no_fallback_lets_listener_try_its_own/0}},
+      {timeout, 20, {"replicated settings expire after the grace period",
+                     fun replicated_settings_expire_after_grace/0}}]}.
 
 start() ->
     {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}),
@@ -180,7 +182,39 @@ remote_home_with_no_fallback_lets_listener_try_its_own() ->
         ?assertEqual({ok, <<"PEERFB">>}, gen_tcp:recv(L, 6, 8000))
     end).
 
-%%% Task 5
+%%% A mount's settings outlive its pid only for a grace period; after
+%%% that they are dropped, so a mount gone from every node does not keep
+%%% its row forever. Uses a mount name the peer has no block for, so
+%%% settings/1 can only be the replicated one.
+replicated_settings_expire_after_grace() ->
+    %% The grace env is read on the node whose registry owns the row.
+    Late = ice_test_helpers:peer_node(),
+    _ = erpc:call(Late, application, set_env, [ice, settings_grace_ms, 300]),
+    try
+        ice_test_helpers:with_peer_config(
+          [{mount, [{'mount-name', "/home"}, {'fallback-mount', "/fb"}]}], fun() ->
+            {ok, S} = ice_test_helpers:source(<<"/home">>, #{}),
+            ok = ice_test_helpers:await(
+                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, settings, [<<"/home">>]) end,
+                   {ok, #{fallback_mount => "/fb"}}, 100),
+            %% A clean stop retracts the mount: the peer drops the pid but
+            %% keeps the settings for the grace period.
+            gen_tcp:close(S),
+            ok = ice_test_helpers:await(
+                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, whereis, [<<"/home">>]) end,
+                   undefined, 100),
+            ?assertMatch({ok, #{fallback_mount := "/fb"}},
+                         erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, settings, [<<"/home">>])),
+            %% After the grace period the row is gone.
+            ok = ice_test_helpers:await(
+                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, settings, [<<"/home">>]) end,
+                   default, 100)
+        end)
+    after
+        erpc:call(Late, application, unset_env, [ice, settings_grace_ms])
+    end.
+
+%%% Task 5%%% Task 5%%% Task 5
 
 killsource_on_peer_drops_origin_source() ->
     ice_test_helpers:with_peer_config([], fun() ->

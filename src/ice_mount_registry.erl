@@ -16,14 +16,16 @@
 -compile({no_auto_import, [whereis/1]}).
 
 -export([start_link/0, whereis/1, register/2, unregister/1, announce/3, retract/1, remote_mounts/0,
-         settings/1]).
+         local_mounts/0, settings/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(TABLE, ?MODULE).
 -define(REMOTE, ice_mounts_remote).
 %% A peer mount's <mount> settings, kept after its pid is gone: a listener
-%% falling back needs them exactly then.
+%% falling back needs them exactly then. A row outlives the mount only for
+%% a grace period, so a deleted mount's settings do not leak forever.
 -define(SETTINGS, ice_mount_settings).
+-define(SETTINGS_GRACE_MS, 300000).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -72,6 +74,15 @@ remote_mounts() ->
     case ets:info(?REMOTE) of
         undefined -> [];
         _ -> ets:tab2list(?REMOTE)
+    end.
+
+%% Mounts whose home is this node: [{Name, Pid}]. The only reader of the
+%% local table outside this module, so its name stays private here.
+-spec local_mounts() -> [{binary(), pid()}].
+local_mounts() ->
+    case ets:info(?TABLE) of
+        undefined -> [];
+        _ -> ets:tab2list(?TABLE)
     end.
 
 %% The <mount> settings that apply to Mount on this node: this node's own
@@ -126,7 +137,7 @@ init([]) ->
         undefined -> ets:new(?SETTINGS, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
         _ -> ets:delete_all_objects(?SETTINGS)
     end,
-    {ok, #{local => #{}, remote => #{}}}.
+    {ok, #{local => #{}, remote => #{}, expiring => #{}}}.
 
 handle_call({register, Mount, Pid}, _From, #{local := Local} = State) ->
     case whereis(Mount) of
@@ -143,7 +154,8 @@ handle_call(_Request, _From, State) ->
 handle_cast({unregister, Mount}, #{local := Local} = State) ->
     ets:delete(?TABLE, Mount),
     {noreply, State#{local := maps:remove(Mount, Local)}};
-handle_cast({mount_up, Mount, Pid, Props, Settings}, #{remote := Remote} = State)
+handle_cast({mount_up, Mount, Pid, Props, Settings},
+             #{remote := Remote, expiring := Expiring} = State)
   when node(Pid) =/= node() ->
     %% A mount that moved nodes replaces its older pid here; that older
     %% pid's monitor is dropped so its DOWN cannot remove the new entry.
@@ -155,24 +167,30 @@ handle_cast({mount_up, Mount, Pid, Props, Settings}, #{remote := Remote} = State
     ets:insert(?REMOTE, {Mount, Pid}),
     ets:insert(?SETTINGS, {Mount, Settings}),
     ok = ice_stats:source_remote(Mount, Props),
-    {noreply, State#{remote := Remote#{Mount => {Pid, Ref, Settings}}}};
-handle_cast({mount_down, Mount, Pid}, #{remote := Remote} = State) ->
+    %% A fresh announcement cancels a pending expiry: the settings stay
+    %% while the mount lives, however many times it went away before.
+    {noreply, State#{remote := Remote#{Mount => {Pid, Ref, Settings}},
+                     expiring := maps:remove(Mount, Expiring)}};
+handle_cast({mount_down, Mount, Pid}, #{remote := Remote, expiring := Expiring} = State) ->
     %% Only the mount's own node may retract it; a stale message from a
     %% previous incarnation of the name must not drop a live one.
     case maps:find(Mount, Remote) of
         {ok, {Pid, Ref, _}} ->
             ets:delete(?REMOTE, Mount),
-            ets:delete(?SETTINGS, Mount),
             erlang:demonitor(Ref, [flush]),
             ice_stats:source_remote_down(Mount),
-            {noreply, State#{remote := maps:remove(Mount, Remote)}};
+            %% The settings stay for the grace period: a listener on this
+            %% node may be resolving the fallback of this very mount.
+            {noreply, State#{remote := maps:remove(Mount, Remote),
+                             expiring := expire_later(Mount, Expiring)}};
         _ ->
             {noreply, State}
     end;
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-handle_info({'DOWN', Ref, process, Pid, _}, #{remote := Remote} = State) ->
+handle_info({'DOWN', Ref, process, Pid, _},
+            #{remote := Remote, expiring := Expiring} = State) ->
     Lost = [M || {M, {P, R, _}} <- maps:to_list(Remote), P =:= Pid, R =:= Ref],
     %% The settings stay: a listener on this node is about to resolve the
     %% fallback of exactly this mount, and the home node cannot tell it.
@@ -180,13 +198,35 @@ handle_info({'DOWN', Ref, process, Pid, _}, #{remote := Remote} = State) ->
                           ets:delete(?REMOTE, M),
                           ice_stats:source_remote_down(M)
                   end, Lost),
-    {noreply, State#{remote := maps:without(Lost, Remote)}};
+    Expiring1 = lists:foldl(fun(M, Acc) -> expire_later(M, Acc) end, Expiring, Lost),
+    {noreply, State#{remote := maps:without(Lost, Remote), expiring := Expiring1}};
+handle_info({expire_settings, Mount, Token}, #{expiring := Expiring} = State) ->
+    case maps:find(Mount, Expiring) of
+        {ok, Token} ->
+            %% Nothing re-announced it since: drop the row so a mount that
+            %% no longer exists anywhere does not keep its settings forever.
+            ets:delete(?SETTINGS, Mount),
+            {noreply, State#{expiring := maps:remove(Mount, Expiring)}};
+        _ ->
+            {noreply, State}
+    end;
 handle_info({'DOWN', Ref, process, _, _}, #{local := Local} = State) ->
     Mounts = [M || {M, R} <- maps:to_list(Local), R =:= Ref],
     lists:foreach(fun(M) -> ets:delete(?TABLE, M) end, Mounts),
     {noreply, State#{local := maps:without(Mounts, Local)}};
 handle_info(_Info, State) ->
     {noreply, State}.
+
+%% Schedule the settings row of a mount that is gone to be dropped after
+%% a grace period. The token makes the timer a no-op if the mount is
+%% announced again first.
+expire_later(Mount, Expiring) ->
+    Token = make_ref(),
+    erlang:send_after(grace_ms(), self(), {expire_settings, Mount, Token}),
+    Expiring#{Mount => Token}.
+
+grace_ms() ->
+    application:get_env(ice, settings_grace_ms, ?SETTINGS_GRACE_MS).
 
 terminate(_Reason, _State) ->
     ok.

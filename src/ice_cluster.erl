@@ -42,11 +42,7 @@ peers() ->
 %% Every mount this node knows about, local and remote.
 -spec mounts() -> [{binary(), pid()}].
 mounts() ->
-    Local = case ets:info(ice_mount_registry) of
-                undefined -> [];
-                _ -> ets:tab2list(ice_mount_registry)
-            end,
-    Local ++ ice_mount_registry:remote_mounts().
+    ice_mount_registry:local_mounts() ++ ice_mount_registry:remote_mounts().
 
 %% ------------------------------------------------------------------
 
@@ -91,22 +87,18 @@ handle_info({nodeup, Node}, S) ->
     [gen_server:cast(P, publish) || {_, P} <- mounts(), node(P) =:= node()],
     {noreply, S};
 %% A peer asks for this node's mounts (it just connected): answer it
-%% directly, as if each mount had just announced itself to that peer.
+%% directly, as if each mount had just announced itself to that peer, and
+%% ask each mount to publish its counters so the asker has numbers too.
 handle_info({mounts_request, From}, S) ->
     case lists:member(node(From), nodes()) of
         true ->
             [From ! {mount_up, N, P, Props, Settings}
              || {N, P} <- mounts(), node(P) =:= node(),
                 Props <- [ice_stats:get_source(N)], is_map(Props),
-                Settings <- [mount_settings(P)]];
+                Settings <- [mount_settings(P)]],
+            [gen_server:cast(P, publish) || {_, P} <- mounts(), node(P) =:= node()];
         false ->
             ok
-    end,
-    {noreply, S};
-handle_info({publish_request, From}, S) ->
-    case lists:member(node(From), nodes()) of
-        true -> [gen_server:cast(P, publish) || {_, P} <- mounts(), node(P) =:= node()];
-        false -> ok
     end,
     {noreply, S};
 %% Peers send their mount announcements here; the registry is the owner.
@@ -144,7 +136,6 @@ ask_mounts(Node, Tries) ->
     case [P || P <- peers(), node(P) =:= Node] of
         [Peer | _] ->
             Peer ! {mounts_request, self()},
-            Peer ! {publish_request, self()},
             ok;
         [] when Tries > 1 ->
             erlang:send_after(?PG_WAIT_MS, self(), {ask_mounts, Node, Tries - 1}),

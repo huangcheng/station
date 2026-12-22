@@ -362,12 +362,13 @@ send_framed(Bytes, #client{metaint = Interval, offset = Offset, pending_title = 
 write(Data, #client{socket = Socket, queue_size = Queue} = State) ->
     case queued_audio_bytes() + iolist_size(Data) > Queue of
         true ->
-            ok = ice_stats:remote_bump(State#client.mount, slow_listeners, 1),
+            ok = ice_stats:remote_bump(State#client.mount, State#client.mount_pid, slow_listeners, 1),
             stop;
         false ->
             case ice_http:send(Socket, Data) of
                 ok ->
-                    ok = ice_stats:remote_bump(State#client.mount, bytes_sent, iolist_size(Data)),
+                    ok = ice_stats:remote_bump(State#client.mount, State#client.mount_pid,
+                                               bytes_sent, iolist_size(Data)),
                     {ok, State};
                 {error, _} -> stop
             end
