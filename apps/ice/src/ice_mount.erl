@@ -48,6 +48,30 @@ attach(Mount, Source, Props) ->
 
 -spec attach(binary(), pid(), #{binary() => binary()}, client | relay) -> {ok, pid()} | {error, term()}.
 attach(Mount, Source, Props, Kind) ->
+    case source_limit_reached(Mount) of
+        true ->
+            %% Icecast: "too many sources connected", a 403. Counted before
+            %% the name is checked so a refused source never starts a mount.
+            ice_log:warning("source: ~ts refused, source limit reached", [Mount]),
+            {error, source_limit};
+        false ->
+            attach_existing(Mount, Source, Props, Kind)
+    end.
+
+%% <sources> caps the mounts this node serves. A mount being re-attached
+%% under a name that is already live (a takeover) does not count twice.
+source_limit_reached(Mount) ->
+    #{sources := Max} = ice_config:get(limits),
+    Live = length(ice_mount_registry:local_mounts()) + ice_ext_sources(),
+    Live >= Max andalso whereis_mount(Mount) =:= undefined.
+
+%% Mounts whose home is elsewhere, for the limit. The core counts its
+%% own; an extension may add to the count through this hook, and with no
+%% extension the answer is zero.
+ice_ext_sources() ->
+    ice_hooks:remote_mount_count().
+
+attach_existing(Mount, Source, Props, Kind) ->
     case whereis_mount(Mount) of
         Existing when is_pid(Existing), node(Existing) =/= node() ->
             %% Live on a peer: the name is taken cluster-wide, and a

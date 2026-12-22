@@ -35,8 +35,9 @@
 -module(ice_hooks).
 
 -export([register/2, handlers/1, config_elements/0, config_loaded/0, mount_up/4, mount_down/2,
-         whereis_mount/2, mount_settings/2, listener_bump/4, mount_lost/2, stats_changed/2]).
--export([init/0, stop/0]).
+         whereis_mount/2, mount_settings/2, listener_bump/4, mount_lost/2, stats_changed/2,
+         remote_mount_count/0, table_heir/0]).
+-export([init/0, stop/0, start_heir/0]).
 
 -define(TABLE, ice_hooks).
 
@@ -134,6 +135,13 @@ mount_lost(Mount, Dest) ->
         D -> {mount, D}
     end.
 
+%% How many mounts this node serves that the core's own table does not
+%% hold, for the <sources> limit. The core answers zero; an extension
+%% that knows of mounts elsewhere on this node's behalf adds to it.
+-spec remote_mount_count() -> non_neg_integer().
+remote_mount_count() ->
+    lists:sum([M:remote_mount_count() || M <- handlers(remote_mount_count)]).
+
 %% A mount's counters or props changed on this node. Changed names the
 %% keys that moved (listeners, bytes_read, title, ...). The core only
 %% keeps its own counters; an extension may mirror them elsewhere.
@@ -156,12 +164,37 @@ first_answer(Default, [F | Rest]) ->
 init() ->
     case ets:info(?TABLE) of
         undefined ->
-            Owner = case erlang:whereis(ice_sup) of undefined -> self(); P -> P end,
-            ets:new(?TABLE, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]),
+            Heir = case table_heir() of undefined -> self(); H -> H end,
+            ets:new(?TABLE, [named_table, public, set, {read_concurrency, true}, {heir, Heir, none}]),
             ok;
         _ ->
             ok
     end.
+
+%% A heir for a public ETS table whose owner may die before the
+%% application stops. A supervisor is not a valid heir: it has no clause
+%% for the {'ETS-TRANSFER', ...} message a heir receives, and logs it as
+%% unexpected. ice_sup starts one registered heir process (ice_table_heir,
+%% see ice_sup) that accepts every transfer and holds the tables until
+%% the VM goes away; any process may name it as the heir.
+-spec table_heir() -> pid() | undefined.
+table_heir() ->
+    erlang:whereis(ice_table_heir).
+
+%% The heir process: accepts table transfers, holds them, stops on request.
+heir_loop() ->
+    receive
+        {'ETS-TRANSFER', _, _, _} -> heir_loop();
+        stop -> ok
+    end.
+
+-spec start_heir() -> {ok, pid()} | {error, term()}.
+start_heir() ->
+    Pid = spawn_link(fun heir_loop/0),
+    %% erlang:register/2 and erlang:whereis/1: this module's register/2
+    %% and whereis-free surface must not shadow the BIFs here.
+    try erlang:register(ice_table_heir, Pid) catch error:_ -> ok end,
+    {ok, Pid}.
 
 stop() ->
     case ets:info(?TABLE) of

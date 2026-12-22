@@ -78,7 +78,9 @@ attach_source(Socket, Mount, Props) ->
             pump(Socket, Mount);
         {error, mount_in_use} ->
             ice_log:warning("source: ~ts already in use", [Mount]),
-            ice_http:respond(Socket, <<"403 Forbidden">>, [], <<"Mountpoint in use\n">>)
+            ice_http:respond(Socket, <<"403 Forbidden">>, [], <<"Mountpoint in use\n">>);
+        {error, source_limit} ->
+            ice_http:respond(Socket, <<"403 Forbidden">>, [], <<"too many sources connected\n">>)
     end.
 
 %% Every ice-* header is kept verbatim as a source stat, plus the
@@ -168,7 +170,8 @@ shoutcast_lines(Socket, Mount, Props, Buf) ->
 shoutcast_attach(Socket, Mount, Props) ->
     case ice_mount:attach(Mount, self(), Props) of
         {ok, _} -> pump(Socket, Mount);
-        {error, mount_in_use} -> ice_http:send(Socket, <<"ICY 403 Forbidden\r\n">>)
+        {error, mount_in_use} -> ice_http:send(Socket, <<"ICY 403 Forbidden\r\n">>);
+        {error, source_limit} -> ice_http:send(Socket, <<"ICY 403 Forbidden\r\n">>)
     end.
 
 %% Shoutcast metadata update: POST /admin.cgi?pass=X&mode=updinfo&song=Y

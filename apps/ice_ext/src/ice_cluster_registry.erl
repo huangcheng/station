@@ -66,13 +66,12 @@ apply(Msg) ->
 %% ------------------------------------------------------------------
 
 init([]) ->
-    Owner = case erlang:whereis(ice_sup) of undefined -> self(); Pid -> Pid end,
     case ets:info(?REMOTE) of
-        undefined -> ets:new(?REMOTE, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+        undefined -> ets:new(?REMOTE, [named_table, public, set, {read_concurrency, true}, {heir, heir(), none}]);
         _ -> ets:delete_all_objects(?REMOTE)
     end,
     case ets:info(?SETTINGS) of
-        undefined -> ets:new(?SETTINGS, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+        undefined -> ets:new(?SETTINGS, [named_table, public, set, {read_concurrency, true}, {heir, heir(), none}]);
         _ -> ets:delete_all_objects(?SETTINGS)
     end,
     {ok, #{remote => #{}, expiring => #{}}}.
@@ -149,3 +148,7 @@ terminate(_Reason, _State) ->
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
+
+%% The registered table heir; this process if it is not running yet.
+heir() ->
+    case ice_hooks:table_heir() of undefined -> self(); H -> H end.

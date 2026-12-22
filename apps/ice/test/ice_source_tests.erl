@@ -3,6 +3,20 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% <sources> caps the number of mounts a node serves; a source past it
+%% is refused with 403 "too many sources connected", as connection.c does.
+source_limit_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}, {'sources', "1"}], fun() ->
+        {ok, _} = ice_test_helpers:source(<<"/one">>, #{}),
+        ?assertMatch({error, {source_rejected, <<"HTTP/1.0 403", _/binary>>}},
+                     ice_test_helpers:source(<<"/two">>, #{})),
+        %% The refusal carries Icecast's own text, and the tree counts one.
+        {error, {source_rejected, Body}} = ice_test_helpers:source(<<"/three">>, #{}),
+        ?assertNotEqual(nomatch, binary:match(Body, <<"too many sources connected">>)),
+        Xml = iolist_to_binary(ice_stats:icestats()),
+        ?assertNotEqual(nomatch, binary:match(Xml, <<"<sources>1</sources>">>))
+    end).
+
 source_test() ->
     ice_test_helpers:with_station([{'source-password', "pw"}], fun() ->
         {ok, S} = ice_test_helpers:connect(),

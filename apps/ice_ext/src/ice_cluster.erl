@@ -53,8 +53,7 @@ nodes() ->
 set_nodes(Names) ->
     case ets:info(?NODES) of
         undefined ->
-            Owner = case erlang:whereis(ice_sup) of undefined -> self(); Pid -> Pid end,
-            ets:new(?NODES, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+            ets:new(?NODES, [named_table, public, set, {read_concurrency, true}, {heir, heir(), none}]);
         _ ->
             ets:delete_all_objects(?NODES)
     end,
@@ -215,3 +214,7 @@ configured_up() ->
               N = list_to_atom(Name),
               lists:member(N, nodes())
           end].
+
+%% The registered table heir; this process if it is not running yet.
+heir() ->
+    case ice_hooks:table_heir() of undefined -> self(); H -> H end.

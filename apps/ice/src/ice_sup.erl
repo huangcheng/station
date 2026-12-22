@@ -23,6 +23,7 @@ init([]) ->
         period => 10
     },
     Children = [
+        #{id => ice_table_heir, start => {ice_hooks, start_heir, []}, restart => permanent, shutdown => brutal_kill},
         #{id => ice_log, start => {ice_log, start_link, [logging_config()]}},
         #{id => ice_stats, start => {ice_stats, start_link, []}},
         #{id => ice_auth, start => {ice_auth, start_link, []}},
