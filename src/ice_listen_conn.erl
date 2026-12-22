@@ -26,6 +26,7 @@ inet_setopts(Socket, Opts) ->
     pending_title = <<>> :: binary(),
     headers = [] :: [{binary(), binary()}],
     mount_pid :: pid() | undefined,
+    mount_ref = undefined :: reference() | undefined,
     queue_size :: pos_integer(),
     started :: erlang:monotonic_time()
 }).
@@ -104,9 +105,10 @@ move_to(Socket, _From, Dest, State, Headers, New) ->
         {ok, NewId, Burst, Props} ->
             New andalso ice_http:send(Socket, response_head(Dest, Headers, Props)),
             #{queue_size := Queue} = ice_config:get(limits),
-            State1 = #client{socket = Socket, mount = Dest, id = NewId,
-                             metaint = metaint(Headers, Dest), queue_size = Queue,
-                             headers = Headers, mount_pid = ice_mount:whereis_mount(Dest)},
+            NewPid = ice_mount:whereis_mount(Dest),
+            State1 = monitor_mount(#client{socket = Socket, mount = Dest, id = NewId,
+                                           metaint = metaint(Headers, Dest), queue_size = Queue,
+                                           headers = Headers, mount_pid = NewPid}, NewPid),
             _ = inet_setopts(Socket, [{active, once}]),
             case send_framed(Burst, State1) of
                 {ok, State2} -> loop(Socket, Dest, NewId, State2);
@@ -126,9 +128,10 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
     case ice_http:send(Socket, Head) of
         ok when Method =:= <<"GET">> ->
             #{queue_size := Queue} = ice_config:get(limits),
-            State = #client{socket = Socket, mount = Mount, id = Id,
-                            metaint = metaint(Headers, Mount), queue_size = Queue,
-                            headers = Headers, mount_pid = ice_mount:whereis_mount(Mount)},
+            MountPid = ice_mount:whereis_mount(Mount),
+            State = (monitor_mount(#client{socket = Socket, mount = Mount, id = Id,
+                                           metaint = metaint(Headers, Mount), queue_size = Queue,
+                                           headers = Headers, mount_pid = MountPid}, MountPid)),
             %% URL-auth timelimit, then the mount's max-listener-duration:
             %% whichever comes first closes the listener.
             Timers = [T || T <- [Timelimit, max_duration(Mount)], T =/= undefined],
@@ -246,10 +249,12 @@ loop(Socket, Mount, Id, State) ->
             case ice_mount:subscribe(Dest, self()) of
                 {ok, NewId, Burst, _Props} ->
                     erlang:put(ice_backlog, 0),
-                    case send_framed(Burst, State#client{mount = Dest, id = NewId, offset = 0,
-                                                         metaint = metaint([], Dest)}) of
+                    MovePid = ice_mount:whereis_mount(Dest),
+                    State0 = monitor_mount(State#client{mount = Dest, id = NewId, offset = 0,
+                                                        metaint = metaint([], Dest), mount_pid = MovePid}, MovePid),
+                    case send_framed(Burst, State0) of
                         {ok, State1} -> loop(Socket, Dest, NewId, State1);
-                        stop -> finish(Dest, State)
+                        stop -> finish(Dest, State0)
                     end;
                 _ ->
                     finish(Mount, State)
@@ -263,10 +268,37 @@ loop(Socket, Mount, Id, State) ->
             end;
         {mount_fallback, _From, none} ->
             finish(Mount, State);
-        {mount_fallback, From, Dest} ->
-            %% The source went away: follow the fallback chain.
+        {mount_fallback, From, Dest} when From =:= Mount ->
+            %% The source went away: follow the fallback chain. Dest was
+            %% resolved on the mount's node; when it has none, a listener
+            %% on another node still has its own chain to try.
             ok = ice_mount:unsubscribe(From, self()),
-            move_to(Socket, From, Dest, State, State#client.headers);
+            case {Dest, node(State#client.mount_pid)} of
+                {none, N} when N =/= node() ->
+                    case ice_fallback:resolve(From) of
+                        {mount, OwnDest} -> move_to(Socket, From, OwnDest, State, State#client.headers);
+                        _ -> finish(From, State)
+                    end;
+                {none, _} ->
+                    finish(From, State);
+                _ ->
+                    move_to(Socket, From, Dest, State, State#client.headers)
+            end;
+        {mount_fallback, _StaleFrom, _} ->
+            %% The DOWN for the old mount was handled first and the
+            %% listener has already moved on; this one is late.
+            loop(Socket, Mount, Id, State);
+        {'DOWN', MRef, process, _Pid, _Reason} when MRef =:= State#client.mount_ref ->
+            %% The mount is gone (stopped normally, killed, or its node
+            %% lost) and its mount_fallback message may not arrive.
+            %% Resolve the fallback chain on this node and follow it.
+            case ice_fallback:resolve(Mount) of
+                {mount, Dest} ->
+                    ok = ice_mount:unsubscribe(Mount, self()),
+                    move_to(Socket, Mount, Dest, State, State#client.headers);
+                _ ->
+                    finish(Mount, State)
+            end;
         {mount_down, _} ->
             finish(Mount, State);
         {tcp_closed, Socket} -> finish(Mount, State);
@@ -282,7 +314,11 @@ loop(Socket, Mount, Id, State) ->
             loop(Socket, Mount, Id, State)
     end.
 
-finish(Mount, _State) ->
+finish(Mount, State) ->
+    case State#client.mount_ref of
+        undefined -> ok;
+        Ref -> erlang:demonitor(Ref, [flush])
+    end,
     ice_mount:unsubscribe(Mount, self()),
     case get(ice_listener_meta) of
         {Headers, Peer, Agent, Since} ->
@@ -292,6 +328,17 @@ finish(Mount, _State) ->
             ok
     end,
     ok.
+
+%% Watch the mount pid: a DOWN for noproc or noconnection means the
+%% mount is gone and no mount_fallback message will come.
+monitor_mount(State, Pid) when is_pid(Pid) ->
+    case State#client.mount_ref of
+        undefined -> ok;
+        Old -> erlang:demonitor(Old, [flush])
+    end,
+    State#client{mount_ref = erlang:monitor(process, Pid)};
+monitor_mount(State, _) ->
+    State.
 
 %% Frame Bytes at the client's metaint and write them. Returns stop when
 %% the unsent backlog exceeds queue-size.

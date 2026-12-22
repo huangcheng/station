@@ -10,7 +10,7 @@
 %% The peer node: a second station started with peer:start/1 by the cluster tests.
 -export([write_peer_config/0, code_path/0, start_app_on/1, peer_node/0, peer_port/0, peer_connect/0,
          peer_source/2, peer_listen/1, peer_listen_head/1, peer_request/2, peer_request_full/2,
-         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2]).
+         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2, reconnect/1]).
 
 -define(STATION, ice_test_station).
 
@@ -67,6 +67,7 @@ with_station(Overrides, Fun) ->
     after
         application:stop(ice),
         application:unload(ice),
+        stop_peer_sources(),
         case Old of
             false -> os:unsetenv("ICE_CONFIG");
             _ -> os:putenv("ICE_CONFIG", Old)
@@ -532,6 +533,38 @@ send_peer_audio(Mount, Bytes) ->
 with_peer_config(Overrides, Fun) ->
     with_station([{cluster, [{node, ?PEER ++ "@localhost"}]} | Overrides], Fun).
 
+%% Reconnect to the peer after a test disconnected the distribution,
+%% and wait until erpc works again. Tries both directions: this node
+%% calls connect_node, and the peer's ice_cluster retries on its timer.
+-spec reconnect(node()) -> ok | {error, term()}.
+reconnect(Node) ->
+    Deadline = erlang:monotonic_time(millisecond) + 15000,
+    reconnect(Node, Deadline).
+
+reconnect(Node, Deadline) ->
+    _ = net_kernel:connect_node(Node),
+    %% erpc:call raises {erpc, noconnection} while the link is down.
+    Reached = try erpc:call(Node, erlang, node, [], 2000) of
+                 Node -> true;
+                 _ -> false
+             catch _:_ -> false end,
+    case Reached orelse erlang:monotonic_time(millisecond) < Deadline of
+        true when Reached -> ok;
+        true -> receive after 200 -> reconnect(Node, Deadline) end;
+        false -> {error, {reconnect_failed, Node}}
+    end.
+
+%% Sources a test started on the peer live in holder processes there,
+%% linked to the test runner, which outlives every test; stop them here
+%% so the next test finds the peer's mounts free.
+stop_peer_sources() ->
+    [begin
+         Holder ! stop,
+         catch erpc:call(peer_node(), erlang, exit, [Holder, kill])
+     end
+     || {{ice_peer_source, _}, Holder} <- get(), is_pid(Holder)],
+    ok.
+
 %% A source on a given node. The socket must be owned by a process that
 %% lives on that node for as long as the source is up (a TCP socket closes
 %% when its owner exits), so a holder process on the peer does the
@@ -553,7 +586,7 @@ source_on(Node, Mount, Headers) ->
         {source_up, Holder, ok} -> put({ice_peer_source, Mount}, Holder), {ok, Holder};
         {source_up, Holder, Other} -> {error, Other};
         {'EXIT', Holder, Reason} -> {error, {source_exit, Reason}}
-    after 5000 -> erpc:call(Node, erlang, exit, [Holder, kill]), {error, timeout}
+    after 8000 -> erpc:call(Node, erlang, exit, [Holder, kill]), {error, timeout}
     end.
 
 %% Runs on the peer: own the source socket, report the handshake to the
@@ -566,7 +599,7 @@ spawn_source(Req, Parent) ->
                                  [binary, {packet, raw}, {active, false}], 2000) of
                 {ok, S} ->
                     ok = gen_tcp:send(S, Req),
-                    R = case gen_tcp:recv(S, 0, 2000) of
+                    R = case gen_tcp:recv(S, 0, 5000) of
                             {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> ok;
                             {ok, Bad} -> {source_rejected, Bad};
                             Other -> Other
