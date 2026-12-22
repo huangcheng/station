@@ -88,15 +88,20 @@ the Erlang cookie. A node without `<cluster>` connects to nothing and behaves
 as a single server.
 
 Shared across the cluster: the mount list (a listener, a fallback chain or an
-admin call on any node finds a mount wherever its source connected), and each
-mount's statistics, which the source's node owns and publishes to the others.
-Per node: `<hostname>`, `<mount>` blocks (a block applies on the node the
-source connects to), logs, and YP listing (only the source's node lists a
+admin call on any node finds a mount wherever its source connected); each
+mount's statistics, which the source's node owns and publishes to the others;
+and each mount's settings from the `<mount>` block where the source connected
+(fallback, limits, intro, public) - they travel with the mount, so a fallback
+written once holds on every node, including after that node is lost. Passwords
+and authenticator blocks never leave the node they are configured on. A node's
+own `<mount>` block still wins for its own mounts.
+
+Per node: `<hostname>`, logs, and YP listing (only the source's node lists a
 mount, so the directory has one entry with one listener count).
 
 When a source's node is lost, listeners on other nodes follow the fallback
-chain configured on their own node. There is no replication of a mount's
-audio: Icecast promises a listener the fallback chain on source loss, and a
-cluster does not promise more.
+chain the mount carried with it. There is no replication of a mount's audio:
+Icecast promises a listener the fallback chain on source loss, and a cluster
+does not promise more.
 
 Examples use `radio.example.com`; do not commit operator hostnames.

@@ -196,6 +196,18 @@ as Icecast servers behind a load balancer. Non-home nodes do not `add`.
 No change is needed: `ice_yp:mount_up/1` is called from `ice_mount:init`,
 which runs only on the home node.
 
+### Mount settings travel with the mount
+
+A `<mount>` block applies on the node the source connects to. A fallback
+or a limit written there must still hold on a node whose listener is
+following the stream — including when that node is lost and its config
+with it. So a mount's portable settings (everything in its block except
+`password`, `username` and `authentication`, which never leave the node)
+are announced with it and kept by peers in a table that outlives the
+pid: a listener resolving a fallback after the home node is gone needs
+them exactly then. A peer's own block for the same mount still wins.
+Listeners read `ice_mount_registry:settings/1`.
+
 ### Admin across nodes
 
 `ice_admin` routes every mount command through `ice_mount:*`, which
