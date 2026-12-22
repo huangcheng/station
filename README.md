@@ -26,7 +26,13 @@ rebar3 compile
 rebar3 eunit          # wire-level suite: real sockets, test-owned sources
 rebar3 xref
 rebar3 as prod release
+scripts/e2e-cluster.sh  # two real release processes, ffmpeg sources, cluster
 ```
+
+`scripts/e2e-cluster.sh` boots two copies of the release with distinct node
+names and checks the cluster from the outside: a real source on one node, a
+listener on the other, stats agreement, and a fallback that exists only in
+the source node's config. It needs `ffmpeg` and `curl`.
 
 ## Run
 

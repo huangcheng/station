@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# End-to-end check of the cluster in two real OS processes.
+#
+# Boots two copies of the release (node a, node b) on loopback, with two
+# real ffmpeg sources, and verifies what the unit tests cannot:
+#
+#   1. a source on a is heard by a listener on b (real MP3 bytes, ICY head)
+#   2. /admin/stats agrees on both nodes
+#   3. listclients on b shows the listener's own user agent
+#   4. killing a's mount makes b's listener follow the fallback that is
+#      configured ONLY on a (the mount's settings travel with it)
+#
+# Usage: scripts/e2e-cluster.sh
+# Requires: ffmpeg, curl. Leaves logs in a temp dir printed at the end.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/station-e2e.XXXXXX")
+PORT_A=18001
+PORT_B=18002
+PASS=hackme
+FFMPEG_PIDS=""
+
+cleanup() {
+    set +e
+    [[ -n "$FFMPEG_PIDS" ]] && kill -9 $FFMPEG_PIDS 2>/dev/null
+    (cd "$WORK/rel-a" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
+    (cd "$WORK/rel-b" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
+    sleep 1
+    pkill -9 -f "$WORK/rel-" 2>/dev/null
+    echo "logs kept in $WORK"
+}
+trap cleanup EXIT
+
+say() { printf '\n== %s\n' "$*"; }
+ok()  { printf '   ok: %s\n' "$*"; }
+die() { printf '   FAIL: %s\n' "$*" >&2; exit 1; }
+
+for tool in ffmpeg curl; do
+    command -v "$tool" >/dev/null || die "$tool is required"
+done
+
+say "build the release"
+(cd "$ROOT" && rebar3 as prod release >/dev/null)
+REL="$ROOT/_build/prod/rel/station"
+
+say "two release copies, each with its own node name"
+cp -r "$REL" "$WORK/rel-a"
+cp -r "$REL" "$WORK/rel-b"
+for n in a b; do
+    sed -i.bak "s/-sname station@localhost/-sname $n@localhost/" "$WORK/rel-$n"/releases/*/vm.args
+done
+
+say "configs: /live's fallback is written ONLY on a (the source's node)"
+mkdir -p "$WORK/webroot" "$WORK/admin" "$WORK/log-a" "$WORK/log-b"
+write_cfg() {  # name, port, peer, extra-mount-block
+    cat > "$WORK/node-$1.xml" <<XML
+<icecast>
+    <hostname>$1.radio.example.com</hostname>
+    <location>Earth</location>
+    <admin>icemaster@radio.example.com</admin>
+    <limits><clients>100</clients><sources>10</sources></limits>
+    <authentication>
+        <source-password>$PASS</source-password>
+        <relay-password>$PASS</relay-password>
+        <admin-user>admin</admin-user>
+        <admin-password>$PASS</admin-password>
+    </authentication>
+    <listen-socket><port>$2</port><bind-address>127.0.0.1</bind-address></listen-socket>
+    <paths><logdir>$WORK/log-$1</logdir><webroot>$WORK/webroot</webroot>
+        <adminroot>$WORK/admin</adminroot></paths>
+    <logging><accesslog>access.log</accesslog><errorlog>error.log</errorlog>
+        <loglevel>4</loglevel></logging>
+    <cluster><node>$3@localhost</node></cluster>
+$4
+</icecast>
+XML
+}
+write_cfg a "$PORT_A" b '    <mount><mount-name>/live</mount-name><fallback-mount>/fb</fallback-mount></mount>'
+write_cfg b "$PORT_B" a ''
+
+say "boot both nodes"
+(cd "$WORK/rel-a" && ICE_CONFIG="$WORK/node-a.xml" ./bin/station daemon)
+sleep 4
+(cd "$WORK/rel-b" && ICE_CONFIG="$WORK/node-b.xml" ./bin/station daemon)
+for _ in $(seq 1 20); do
+    grep -q "node up b@localhost" "$WORK/log-a/error.log" 2>/dev/null && break
+    sleep 0.5
+done
+grep -q "node up b@localhost" "$WORK/log-a/error.log" || die "a never logged b up"
+ok "cluster formed"
+
+say "1. a real ffmpeg source on a, a real ffmpeg fallback source on b"
+ffmpeg -re -f lavfi -i "sine=frequency=440" -c:a libmp3lame -b:a 128k -f mp3 \
+    -content_type audio/mpeg -ice_name "Cluster Show" \
+    "icecast://source:$PASS@127.0.0.1:$PORT_A/live" > "$WORK/ffmpeg-a.log" 2>&1 &
+FFMPEG_PIDS=$!
+ffmpeg -re -f lavfi -i "sine=frequency=880" -c:a libmp3lame -b:a 64k -f mp3 \
+    -content_type audio/mpeg -ice_name "Fallback on b" \
+    "icecast://source:$PASS@127.0.0.1:$PORT_B/fb" > "$WORK/ffmpeg-b.log" 2>&1 &
+FFMPEG_PIDS="$FFMPEG_PIDS $!"
+sleep 4
+
+say "2. a listener on b hears the source connected to a"
+curl -s -D "$WORK/head.txt" -H "Icy-MetaData: 1" --max-time 3 \
+    "http://127.0.0.1:$PORT_B/live" -o "$WORK/listener.bin" || true
+grep -qi "icy-name: Cluster Show" "$WORK/head.txt" || die "b did not carry a's icy-name"
+SIZE=$(wc -c < "$WORK/listener.bin" | tr -d ' ')
+[[ "$SIZE" -gt 20000 ]] || die "b received only $SIZE bytes"
+ok "icy-name from a, $SIZE bytes received on b"
+
+say "3. stats agree on both nodes, listclients shows the listener's agent"
+curl -s --max-time 25 "http://127.0.0.1:$PORT_B/live" > /dev/null 2>&1 &
+sleep 2
+A_L=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_A/admin/stats" \
+      | awk '/<source mount="\/live"/,/<\/source>/' | grep -oE '<listeners>[0-9]+' | head -1)
+B_L=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
+      | awk '/<source mount="\/live"/,/<\/source>/' | grep -oE '<listeners>[0-9]+' | head -1)
+[[ -n "$A_L" && "$A_L" == "$B_L" ]] || die "stats disagree: a=$A_L b=$B_L"
+ok "both nodes show $A_L for /live"
+UA=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/listclients?mount=/live" \
+     | grep -oE '<UserAgent>[^<]*' | head -1)
+[[ "$UA" != "<UserAgent>Unknown" ]] || die "listclients rendered the placeholder agent"
+ok "listclients on b: $UA"
+
+say "4. kill a's mount; b's listener follows /live -> /fb (block only on a)"
+FB_BEFORE=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
+            | awk '/<source mount="\/fb"/,/<\/source>/' | grep -oE '[0-9]+' | head -1)
+(cd "$WORK/rel-a" && printf 'P = ice_mount:whereis_mount(<<"/live">>),\ncatch exit(P, kill),\ntimer:sleep(300).\n' \
+    | ./bin/station remote_console >/dev/null 2>&1)
+sleep 3
+FB_AFTER=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
+           | awk '/<source mount="\/fb"/,/<\/source>/' | grep -oE '<listeners>[0-9]+' | head -1)
+[[ "${FB_AFTER:-<listeners>0}" != "<listeners>0" ]] || die "no listener moved to /fb"
+[[ "$FB_AFTER" != "" ]] || die "b has no /fb"
+curl -s -o /dev/null "http://127.0.0.1:$PORT_A/status.xsl" || die "a did not survive its mount's crash"
+ok "b moved its listener(s) to /fb (before: ${FB_BEFORE:-0}, after: $FB_AFTER); a is still up"
+
+echo
+echo "ALL CHECKS PASSED"
