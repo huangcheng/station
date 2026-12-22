@@ -1,0 +1,69 @@
+%%%-------------------------------------------------------------------
+%% @doc The ffmpeg ports: one decoder per track clocking out PCM, one
+%% continuous encoder turning PCM into MP3 frames a listener can join at
+%% any point (no bit reservoir, no Xing header).
+%% @end
+%%%-------------------------------------------------------------------
+-module(program_audio).
+
+-export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0]).
+
+-define(RATE, 44100).
+-define(CHANNELS, 2).
+-define(SAMPLE_BYTES, 2).
+
+-define(EXTENSIONS, [".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus"]).
+
+%% s16le stereo at the stream's rate.
+-spec pcm_bytes_per_sec() -> pos_integer().
+pcm_bytes_per_sec() ->
+    ?RATE * ?CHANNELS * ?SAMPLE_BYTES.
+
+-spec extensions() -> [string()].
+extensions() ->
+    ?EXTENSIONS.
+
+-spec is_audio(string()) -> boolean().
+is_audio(Name) ->
+    Ext = string:lowercase(filename:extension(Name)),
+    lists:member(Ext, ?EXTENSIONS).
+
+pcm_args() ->
+    ["-f", "s16le", "-ar", integer_to_list(?RATE), "-ac", integer_to_list(?CHANNELS)].
+
+-spec open_decoder(file:filename()) -> {ok, port()} | {error, term()}.
+open_decoder(Path) ->
+    %% -re paces the file in real time; the port is read on a 50 ms tick.
+    open(["-re", "-i", Path, "-map", "0:a:0"] ++ pcm_args() ++ ["pipe:1"]).
+
+-spec open_encoder(non_neg_integer()) -> {ok, port()} | {error, term()}.
+open_encoder(BitrateKbps) ->
+    %% Raw input has nothing to probe; keep the encoder from buffering
+    %% seconds before the first packet on a quiet stream.
+    open(["-probesize", "32", "-analyzeduration", "0"] ++ pcm_args() ++
+         ["-i", "pipe:0", "-map", "0:a:0", "-flush_packets", "1"] ++
+         ["-f", "mp3", "-c:a", "libmp3lame", "-b:a", integer_to_list(BitrateKbps) ++ "k",
+          "-reservoir", "0", "-write_xing", "0", "-id3v2_version", "0", "pipe:1"]).
+
+open(Args) ->
+    case os:find_executable("ffmpeg") of
+        false ->
+            {error, ffmpeg_not_found};
+        Exec ->
+            Options = [{args, ["-nostdin", "-hide_banner", "-loglevel", "fatal" | Args]},
+                       binary, exit_status, use_stdio, stream],
+            try open_port({spawn_executable, unicode:characters_to_binary(Exec)}, Options) of
+                Port -> {ok, Port}
+            catch
+                error:Reason -> {error, Reason}
+            end
+    end.
+
+-spec close(port() | undefined) -> ok.
+close(undefined) -> ok;
+close(Port) ->
+    try port_close(Port) catch _:_ -> ok end,
+    receive
+        {Port, closed} -> ok
+    after 1000 -> ok
+    end.

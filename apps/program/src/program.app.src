@@ -1,0 +1,22 @@
+{application, program, [
+    {description, "Broadcasts a music directory as a source stream"},
+    {vsn, "0.1.0"},
+    {registered, [program_sup, program_queue, program_scanner, program_encoder, program_source]},
+    {mod, {program_app, []}},
+    {applications, [kernel, stdlib, crypto]},
+    {env, [
+        {dir, undefined},
+        {url, "http://127.0.0.1:8000"},
+        {mount, "/program"},
+        {password, undefined},
+        {admin_password, undefined},
+        {bitrate, 192},
+        {order, sorted},
+        {scan_ms, 5000},
+        {name, "program"},
+        {api_port, 0}
+    ]},
+    {modules, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+]}.
