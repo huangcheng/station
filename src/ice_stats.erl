@@ -14,6 +14,7 @@
 -export([start_link/0, stop/0]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
+-export([source_remote/2, source_remote_down/1, get_source/1]).
 -export([icestats/0, sources/0, listenurl/1, source_tags/1, global_tags/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
@@ -107,6 +108,26 @@ source_ip(Mount, Ip) ->
 -spec sources() -> [binary()].
 sources() ->
     [Mount || {source, Mount, _} <- ets:tab2list(?TABLE)].
+
+%% A mount's props as the home node published them (cluster). A direct
+%% ETS read; undefined when the mount is not known here.
+-spec get_source(binary()) -> #{binary() => binary()} | undefined.
+get_source(Mount) ->
+    case ets:lookup(?TABLE, Mount) of
+        [{source, _, Props}] -> Props;
+        [] -> undefined
+    end.
+
+%% A peer's mount is live: apply its props and start its counters at
+%% zero. The home node owns the counters and the source-connection
+%% count; this node only mirrors them.
+-spec source_remote(binary(), #{binary() => binary()}) -> ok.
+source_remote(Mount, Props) ->
+    gen_server:call(?SERVER, {source_remote, Mount, Props}).
+
+-spec source_remote_down(binary()) -> ok.
+source_remote_down(Mount) ->
+    gen_server:call(?SERVER, {source_down, Mount}).
 
 %% ------------------------------------------------------------------
 %% The stats tree
@@ -325,6 +346,17 @@ handle_call({source_up, Mount, Props, Kind}, _From, State) ->
     case Kind of
         relay -> incr(source_relay_connections);
         client -> incr(source_client_connections)
+    end,
+    {reply, ok, State};
+handle_call({source_remote, Mount, Props}, _From, State) ->
+    case ets:member(?TABLE, Mount) of
+        true ->
+            %% Props may refresh (title change); counters stay as published.
+            ets:insert(?TABLE, source(Mount, Props));
+        false ->
+            ets:insert(?TABLE, source(Mount, Props)),
+            [ets:insert(?TABLE, counter_value(K, Mount, 0))
+             || K <- [listeners, listener_peak, slow_listeners, bytes_read, bytes_sent]]
     end,
     {reply, ok, State};
 handle_call({source_down, Mount}, _From, State) ->

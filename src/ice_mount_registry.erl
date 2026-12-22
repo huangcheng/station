@@ -1,58 +1,145 @@
 %%%-------------------------------------------------------------------
 %% @doc Registry for live mounts: name -> pid. A tiny public ETS table so
 %% every connection process can find a mount without a call.
+%%
+%% Cluster: a second table, ice_mounts_remote, holds the mounts whose home
+%% is another node, filled from {mount_up, ...} / {mount_down, ...} the
+%% peers' ice_cluster forward here, and emptied by the remote pid's DOWN
+%% when a node is lost. whereis/1 reads both, local first.
 %% @end
 %%%-------------------------------------------------------------------
 -module(ice_mount_registry).
 
 -behaviour(gen_server).
 
--export([start_link/0, whereis/1, register/2, unregister/1]).
--export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+-export([start_link/0, whereis/1, register/2, unregister/1, announce/2, retract/1, remote_mounts/0]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(TABLE, ?MODULE).
+-define(REMOTE, ice_mounts_remote).
 
+-spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
+%% The pid serving Mount, on this node or a peer's.
 -spec whereis(binary()) -> pid() | undefined.
 whereis(Mount) ->
     case ets:lookup(?TABLE, Mount) of
         [{_, Pid}] -> Pid;
-        [] -> undefined
+        [] ->
+            case ets:info(?REMOTE) of
+                undefined -> undefined;
+                _ -> case ets:lookup(?REMOTE, Mount) of
+                         [{_, Pid}] -> Pid;
+                         [] -> undefined
+                     end
+            end
     end.
 
+-spec register(binary(), pid()) -> {ok, reference()} | {error, mount_in_use}.
 register(Mount, Pid) ->
     gen_server:call(?MODULE, {register, Mount, Pid}).
 
+-spec unregister(binary()) -> ok.
 unregister(Mount) ->
     gen_server:cast(?MODULE, {unregister, Mount}).
 
-init([]) ->
-    ets:new(?TABLE, [named_table, public, set, {read_concurrency, true}]),
-    {ok, #{}}.
+%% Tell every peer that Mount (this process) is live with Props. Called
+%% from the mount process, so self() is the mount pid peers will talk to.
+-spec announce(binary(), #{binary() => binary()}) -> ok.
+announce(Mount, Props) ->
+    lists:foreach(fun(P) -> P ! {mount_up, Mount, self(), Props} end, ice_cluster:peers()),
+    ok.
 
-handle_call({register, Mount, Pid}, _From, State) ->
-    case ets:member(?TABLE, Mount) of
-        true ->
-            {reply, {error, mount_in_use}, State};
-        false ->
+%% Tell every peer that Mount is gone. Called from the mount's terminate.
+-spec retract(binary()) -> ok.
+retract(Mount) ->
+    lists:foreach(fun(P) -> P ! {mount_down, Mount, self()} end, ice_cluster:peers()),
+    ok.
+
+%% Mounts whose home is a peer: [{Name, Pid}].
+-spec remote_mounts() -> [{binary(), pid()}].
+remote_mounts() ->
+    case ets:info(?REMOTE) of
+        undefined -> [];
+        _ -> ets:tab2list(?REMOTE)
+    end.
+
+%% ------------------------------------------------------------------
+
+init([]) ->
+    %% erlang:whereis/1: this module's own whereis/1 shadows the builtin.
+    Owner = case erlang:whereis(ice_sup) of undefined -> self(); Pid -> Pid end,
+    case ets:info(?TABLE) of
+        undefined -> ets:new(?TABLE, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+        _ -> ok
+    end,
+    case ets:info(?REMOTE) of
+        undefined -> ets:new(?REMOTE, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+        _ -> ets:delete_all_objects(?REMOTE)
+    end,
+    {ok, #{local => #{}, remote => #{}}}.
+
+handle_call({register, Mount, Pid}, _From, #{local := Local} = State) ->
+    case whereis(Mount) of
+        undefined ->
             Ref = erlang:monitor(process, Pid),
             ets:insert(?TABLE, {Mount, Pid}),
-            {reply, {ok, Ref}, State#{Mount => Ref}}
+            {reply, {ok, Ref}, State#{local := Local#{Mount => Ref}}};
+        _ ->
+            {reply, {error, mount_in_use}, State}
     end;
 handle_call(_Request, _From, State) ->
     {reply, ok, State}.
 
-handle_cast({unregister, Mount}, State) ->
+handle_cast({unregister, Mount}, #{local := Local} = State) ->
     ets:delete(?TABLE, Mount),
-    {noreply, maps:remove(Mount, State)};
+    {noreply, State#{local := maps:remove(Mount, Local)}};
+handle_cast({mount_up, Mount, Pid, Props}, #{remote := Remote} = State)
+  when node(Pid) =/= node() ->
+    %% A mount that moved nodes replaces its older pid here; that older
+    %% pid's monitor is dropped so its DOWN cannot remove the new entry.
+    _ = case maps:find(Mount, Remote) of
+            {ok, {_, R}} -> erlang:demonitor(R, [flush]);
+            error -> ok
+        end,
+    Ref = erlang:monitor(process, Pid),
+    ets:insert(?REMOTE, {Mount, Pid}),
+    ok = ice_stats:source_remote(Mount, Props),
+    {noreply, State#{remote := Remote#{Mount => {Pid, Ref}}}};
+handle_cast({mount_down, Mount, Pid}, #{remote := Remote} = State) ->
+    %% Only the mount's own node may retract it; a stale message from a
+    %% previous incarnation of the name must not drop a live one.
+    case maps:find(Mount, Remote) of
+        {ok, {Pid, _}} ->
+            ets:delete(?REMOTE, Mount),
+            {Ref, _} = maps:get(Mount, Remote),
+            erlang:demonitor(Ref, [flush]),
+            ice_stats:source_remote_down(Mount),
+            {noreply, State#{remote := maps:remove(Mount, Remote)}};
+        _ ->
+            {noreply, State}
+    end;
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
-handle_info({'DOWN', Ref, process, _, _}, State) ->
-    Mounts = [M || {M, R} <- maps:to_list(State), R =:= Ref],
+handle_info({'DOWN', Ref, process, Pid, _}, #{remote := Remote} = State) ->
+    Lost = [M || {M, {P, R}} <- maps:to_list(Remote), P =:= Pid, R =:= Ref],
+    lists:foreach(fun(M) ->
+                          ets:delete(?REMOTE, M),
+                          ice_stats:source_remote_down(M)
+                  end, Lost),
+    {noreply, State#{remote := maps:without(Lost, Remote)}};
+handle_info({'DOWN', Ref, process, _, _}, #{local := Local} = State) ->
+    Mounts = [M || {M, R} <- maps:to_list(Local), R =:= Ref],
     lists:foreach(fun(M) -> ets:delete(?TABLE, M) end, Mounts),
-    {noreply, maps:without(Mounts, State)};
+    {noreply, State#{local := maps:without(Mounts, Local)}};
 handle_info(_Info, State) ->
     {noreply, State}.
+
+terminate(_Reason, _State) ->
+    ok.
+
+code_change(_OldVsn, State, _Extra) ->
+    {ok, State}.

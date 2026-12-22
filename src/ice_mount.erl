@@ -47,6 +47,11 @@ attach(Mount, Source, Props) ->
 -spec attach(binary(), pid(), #{binary() => binary()}, client | relay) -> {ok, pid()} | {error, term()}.
 attach(Mount, Source, Props, Kind) ->
     case whereis_mount(Mount) of
+        Existing when is_pid(Existing), node(Existing) =/= node() ->
+            %% Live on a peer: the name is taken cluster-wide, and a
+            %% distributed call to ask whether it is a file would only
+            %% ever answer no (a fallback file is never a remote mount).
+            {error, mount_in_use};
         Existing when is_pid(Existing) ->
             %% A fallback file streams under the mount's own name; a real
             %% source with fallback-override takes the mount over.
@@ -195,6 +200,7 @@ init([Mount, Source, Props0, Kind]) ->
     Props = apply_mount_overrides(Mount, Props0),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
+    ice_mount_registry:announce(Mount, Props),
     Dump = open_dump(Mount),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
@@ -299,6 +305,7 @@ terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB, dump = D
     ice_log:info("mount: ~ts down (~p); ~B listener(s) -> ~p", [M, _Reason, map_size(Subs), Dest]),
     lists:foreach(fun(P) -> P ! {mount_fallback, M, Dest} end, maps:keys(Subs)),
     ice_mount_registry:unregister(M),
+    ice_mount_registry:retract(M),
     ice_auth:mount_event(remove, M),
     ice_yp:mount_down(M),
     run_hook(M, on_disconnect),

@@ -11,22 +11,24 @@
 
 cluster_test_() ->
     {setup, fun start/0, fun stop/1,
-     %% A cross-node wait (peer connect, publish, fallback move) can
-     %% exceed eunit's 5 s default; each test gets 20 s.
-     {inorder, {timeout, 20, [{"source on origin heard on peer", fun source_on_origin_heard_on_peer/0},
-                {"stats agree across nodes", fun stats_agree_across_nodes/0},
-                {"killsource on peer drops origin source", fun killsource_on_peer_drops_origin_source/0},
-                {"fallback on peer catches origin mount", fun fallback_on_peer_catches_origin_mount/0},
-                {"moveclients across nodes", fun moveclients_across_nodes/0},
-                {"same mount on two nodes refused", fun same_mount_on_two_nodes_refused/0},
-                {"listclients across nodes", fun listclients_across_nodes/0},
-                {"fallback when home node is lost", fun fallback_when_home_node_is_lost/0}]}}}.
+     %% Each test gets its own 20 s timeout (a cross-node wait can exceed
+     %% eunit's 5 s default) and runs independently: each boots its own
+     %% origin station, so one hanging test cancels none of the others.
+     [{timeout, 20, {"source on origin heard on peer", fun source_on_origin_heard_on_peer/0}},
+      {timeout, 20, {"stats agree across nodes", fun stats_agree_across_nodes/0}},
+      {timeout, 20, {"killsource on peer drops origin source", fun killsource_on_peer_drops_origin_source/0}},
+      {timeout, 20, {"fallback on peer catches origin mount", fun fallback_on_peer_catches_origin_mount/0}},
+      {timeout, 20, {"moveclients across nodes", fun moveclients_across_nodes/0}},
+      {timeout, 20, {"same mount on two nodes refused", fun same_mount_on_two_nodes_refused/0}},
+      {timeout, 20, {"listclients across nodes", fun listclients_across_nodes/0}},
+      {timeout, 20, {"fallback when home node is lost", fun fallback_when_home_node_is_lost/0}}]}.
 
 start() ->
     {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}),
     {Config, Root} = ice_test_helpers:write_peer_config(),
     {ok, Peer, Node} = peer:start(#{name => ?PEER, host => "localhost",
-                                   args => ["-pa", ice_test_helpers:code_path(), "-env", "ICE_CONFIG", Config]}),
+                                   args => ["-env", "ICE_CONFIG", Config] ++
+                                            lists:append([["-pa", D] || D <- ice_test_helpers:code_path()])}),
     {ok, _} = ice_test_helpers:start_app_on(Node),
     #{peer => Peer, node => Node, config => Config, root => Root}.
 
@@ -38,17 +40,16 @@ stop(#{peer := Peer, root := Root}) ->
 %%% Task 2
 
 source_on_origin_heard_on_peer() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{<<"name">> => <<"Cluster Show">>}),
-        {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
-        {ok, Head} = gen_tcp:recv(L, 0, 5000),
+        {ok, L, Head} = ice_test_helpers:peer_listen_head(<<"/live">>),
         ?assertNotEqual(nomatch, binary:match(Head, <<"icy-name: Cluster Show">>)),
         ok = ice_test_helpers:send_audio(<<"/live">>, <<"CLUSTER">>),
         ?assertEqual({ok, <<"CLUSTER">>}, gen_tcp:recv(L, 7, 5000))
     end).
 
 same_mount_on_two_nodes_refused() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
         ?assertMatch({error, {source_rejected, <<"HTTP/1.0 403", _/binary>>}},
                      ice_test_helpers:peer_source(<<"/live">>, #{}))
@@ -57,7 +58,7 @@ same_mount_on_two_nodes_refused() ->
 %%% Task 3
 
 stats_agree_across_nodes() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{<<"name">> => <<"Stats">>}),
         {ok, _} = ice_test_helpers:peer_listen(<<"/live">>),
         ?assertEqual(ok, ice_test_helpers:await(
@@ -71,7 +72,7 @@ stats_agree_across_nodes() ->
 %%% Task 4
 
 fallback_on_peer_catches_origin_mount() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, _} = ice_test_helpers:peer_source(<<"/fb">>, #{}),
         {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
@@ -82,7 +83,7 @@ fallback_on_peer_catches_origin_mount() ->
     end).
 
 fallback_when_home_node_is_lost() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, _} = ice_test_helpers:peer_source(<<"/fb">>, #{}),
         {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
@@ -96,14 +97,14 @@ fallback_when_home_node_is_lost() ->
 %%% Task 5
 
 killsource_on_peer_drops_origin_source() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, _} = ice_test_helpers:peer_request("/admin/killsource?mount=/live", [basic("admin", "hackme")]),
         ?assertEqual({error, closed}, gen_tcp:recv(S, 0, 5000))
     end).
 
 moveclients_across_nodes() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, _} = ice_test_helpers:peer_source(<<"/dst">>, #{}),
         {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
@@ -114,7 +115,7 @@ moveclients_across_nodes() ->
     end).
 
 listclients_across_nodes() ->
-    ice_test_helpers:with_peer_config([{'source-password', "pw"}], fun() ->
+    ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
         Found = ice_test_helpers:await(

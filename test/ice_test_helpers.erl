@@ -9,8 +9,8 @@
          self_signed_cert/0, port/1, send_audio/2]).
 %% The peer node: a second station started with peer:start/1 by the cluster tests.
 -export([write_peer_config/0, code_path/0, start_app_on/1, peer_node/0, peer_port/0, peer_connect/0,
-         peer_source/2, peer_listen/1, peer_request/2, peer_request_full/2, send_peer_audio/2,
-         with_peer_config/2]).
+         peer_source/2, peer_listen/1, peer_listen_head/1, peer_request/2, peer_request_full/2,
+         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2]).
 
 -define(STATION, ice_test_station).
 
@@ -457,10 +457,12 @@ write_peer_config() ->
     ok = file:write_file(Path, Xml),
     {Path, Root}.
 
-%% The test build's ebin, passed to the peer with -pa.
--spec code_path() -> string().
+%% Code paths the peer needs with -pa: the application's ebin, and this
+%% module's own beam dir so the peer can run the helpers it is asked to
+%% call by name (spawn_source/2).
+-spec code_path() -> [string()].
 code_path() ->
-    filename:join(code:lib_dir(ice), "ebin").
+    [filename:join(code:lib_dir(ice), "ebin"), filename:dirname(code:which(?MODULE))].
 
 -spec peer_node() -> node().
 peer_node() ->
@@ -488,9 +490,27 @@ peer_connect() ->
 peer_source(Mount, Headers) ->
     source_on(peer_node(), Mount, Headers).
 
+%% Listen on the peer, after the mount has been replicated there: the
+%% announcement is a message, so a listener arriving in the first moments
+%% would be told 404, as the spec requires.
 -spec peer_listen(binary()) -> {ok, gen_tcp:socket()} | {error, term()}.
 peer_listen(Mount) ->
-    listen_on(peer_port(), Mount).
+    {ok, L, _Head} = peer_listen_head(Mount),
+    {ok, L}.
+
+%% Listen on the peer and return the response head with the socket, so a
+%% test can assert on the head without reading it twice.
+-spec peer_listen_head(binary()) -> {ok, gen_tcp:socket(), binary()} | {error, term()}.
+peer_listen_head(Mount) ->
+    ok = await(fun() -> erpc:call(peer_node(), ice_mount_registry, whereis, [Mount]) end,
+               ice_mount:whereis_mount(Mount), 150),
+    {ok, S} = peer_connect(),
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, <<"HTTP/1.0 200 OK", _/binary>> = Head} -> {ok, S, Head};
+        {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
+        Other -> gen_tcp:close(S), Other
+    end.
 
 -spec peer_request(string(), [{string(), string()}]) -> {ok, binary()} | {error, term()}.
 peer_request(Line, Headers) ->
@@ -505,15 +525,17 @@ peer_request_full(Line, Headers) ->
 
 -spec send_peer_audio(binary(), binary()) -> ok.
 send_peer_audio(Mount, Bytes) ->
-    gen_tcp:send(get({ice_peer_source, Mount}), Bytes).
+    send_to_source(get({ice_peer_source, Mount}), Bytes).
 
 %% Run Fun with the origin's station up, configured to cluster with the peer.
 -spec with_peer_config([{atom() | string(), string() | [{atom() | string(), string()}]}], fun(() -> term())) -> term().
 with_peer_config(Overrides, Fun) ->
     with_station([{cluster, [{node, ?PEER ++ "@localhost"}]} | Overrides], Fun).
 
-%% source/2 against a given node: the handshake runs on that node so the
-%% source socket belongs to the peer's node, as a real remote source would.
+%% A source on a given node. The socket must be owned by a process that
+%% lives on that node for as long as the source is up (a TCP socket closes
+%% when its owner exits), so a holder process on the peer does the
+%% handshake and then parks, sending audio on request.
 source_on(Node, Mount, Headers) ->
     Pass = case ice_config:mount(Mount) of
         {ok, #{password := P}} -> P;
@@ -523,18 +545,54 @@ source_on(Node, Mount, Headers) ->
     Req = ["SOURCE ", Mount, " ICE/1.0\r\n",
            "Authorization: Basic ", b64("source:" ++ Pass), "\r\n",
            "Content-Type: audio/mpeg\r\n", Hdr, "\r\n"],
-    Socket = erpc:call(Node, fun connect_source/1, [Req]),
-    put({ice_peer_source, Mount}, Socket),
-    case erpc:call(Node, gen_tcp, recv, [Socket, 0, 2000]) of
-        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, Socket};
-        {ok, Bad} -> erpc:call(Node, gen_tcp, close, [Socket]), {error, {source_rejected, Bad}};
-        Other -> erpc:call(Node, gen_tcp, close, [Socket]), Other
+    %% spawn, not call: the holder parks, so the call must not wait. It
+    %% links to Parent (the test) itself; a spawn_link here would link it
+    %% to the erpc process, which exits at once and kills the source.
+    Holder = erpc:call(Node, erlang, spawn, [?MODULE, spawn_source, [Req, self()]]),
+    receive
+        {source_up, Holder, ok} -> put({ice_peer_source, Mount}, Holder), {ok, Holder};
+        {source_up, Holder, Other} -> {error, Other};
+        {'EXIT', Holder, Reason} -> {error, {source_exit, Reason}}
+    after 5000 -> erpc:call(Node, erlang, exit, [Holder, kill]), {error, timeout}
     end.
 
-connect_source(Req) ->
-    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, ice_listener:port(), [binary, {packet, raw}, {active, false}], 2000),
-    ok = gen_tcp:send(S, Req),
-    S.
+%% Runs on the peer: own the source socket, report the handshake to the
+%% test, then relay audio until told to stop. Links back to the test so
+%% the socket closes if the test process goes away.
+spawn_source(Req, Parent) ->
+    process_flag(trap_exit, true),
+    link(Parent),
+    Reply = case gen_tcp:connect({127, 0, 0, 1}, ice_listener:port(),
+                                 [binary, {packet, raw}, {active, false}], 2000) of
+                {ok, S} ->
+                    ok = gen_tcp:send(S, Req),
+                    R = case gen_tcp:recv(S, 0, 2000) of
+                            {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> ok;
+                            {ok, Bad} -> {source_rejected, Bad};
+                            Other -> Other
+                        end,
+                    Parent ! {source_up, self(), R},
+                    case R of
+                        ok -> source_loop(S);
+                        _ -> gen_tcp:close(S)
+                    end;
+                E ->
+                    Parent ! {source_up, self(), E}
+            end,
+    Reply.
+
+source_loop(S) ->
+    receive
+        {send, Bytes} -> gen_tcp:send(S, Bytes), source_loop(S);
+        stop -> gen_tcp:close(S);
+        {'EXIT', _, _} -> gen_tcp:close(S)
+    end.
+
+%% Send audio to a source the test started on the peer.
+-spec send_to_source(pid(), binary()) -> ok.
+send_to_source(Holder, Bytes) ->
+    Holder ! {send, Bytes},
+    ok.
 
 %% listen/1 against a given port (the peer's listener).
 listen_on(Port, Mount) ->
