@@ -5,6 +5,21 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% A listener asking for an on-demand relay's mount must get a 404, not a
+%% dropped connection, even while a relay child is restarting: the
+%% supervisor lists such a child with pid undefined, and a call to
+%% undefined would crash the listener's process.
+wake_survives_restarting_relay_test() ->
+    ice_test_helpers:with_station([{'relay-password', "pw"},
+                                   {relay, [{mount, "/remote"}, {'local-mount', "/r"}]}], fun() ->
+        %% Kill one relay child so the supervisor restarts it; for a
+        %% moment its pid is undefined in which_children.
+        [exit(P, kill) || {_, P, _, _} <- supervisor:which_children(ice_relay_sup), is_pid(P)],
+        %% Whatever state the children are in, wake must answer.
+        R = (catch ice_relay:wake(<<"/r">>)),
+        ?assert(lists:member(R, [true, false]))
+    end).
+
 %% Two stations in one VM: the master listens on the first socket, the
 %% slave is a second ice application instance. Because the app registers
 %% names globally we run the slave as a separate OTP application via a

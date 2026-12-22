@@ -86,12 +86,19 @@ from_props(Props) ->
 %% A listener asked for an on-demand relay's local mount: start pulling.
 -spec wake(binary()) -> boolean().
 wake(LocalMount) ->
-    Relays = [P || {{ice_relay, _}, P, _, _} <- supervisor:which_children(ice_relay_sup)],
-    Woken = [P || P <- Relays, gen_server:call(P, state) =:= {ok, LocalMount}],
+    %% A relay child that is restarting is listed with pid undefined, and
+    %% one may exit between the listing and the call: neither may take
+    %% the listener's process down, which is asking on its behalf.
+    Relays = [P || {{ice_relay, _}, P, _, _} <- supervisor:which_children(ice_relay_sup), is_pid(P)],
+    Woken = [P || P <- Relays, relay_state(P) =:= {ok, LocalMount}],
     case Woken of
         [] -> false;
         [P | _] -> gen_server:cast(P, wake), true
     end.
+
+relay_state(P) ->
+    try gen_server:call(P, state, 1000)
+    catch exit:_ -> undefined end.
 
 relays() ->
     [P || {_, P, _, _} <- supervisor:which_children(ice_relay_sup)].
