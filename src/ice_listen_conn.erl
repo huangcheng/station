@@ -272,8 +272,6 @@ loop(Socket, Mount, Id, State) ->
                 true -> move_to(Socket, Same, Same, State, State#client.headers);
                 false -> finish(Same, State)
             end;
-        {mount_fallback, _From, none} ->
-            finish(Mount, State);
         {mount_fallback, From, Dest} when From =:= Mount ->
             %% The source went away: follow the fallback chain. Dest was
             %% resolved on the mount's node; when it has none, a listener

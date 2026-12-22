@@ -23,7 +23,10 @@ cluster_test_() ->
       {timeout, 20, {"listclients across nodes", fun listclients_across_nodes/0}},
       {timeout, 20, {"fallback when home node is lost", fun fallback_when_home_node_is_lost/0}},
       {timeout, 20, {"home-only fallback followed across nodes", fun home_only_fallback_followed_across_nodes/0}},
-      {timeout, 20, {"late-joining peer gets the mount replay", fun late_joining_peer_gets_mount_replay/0}}]}.
+      {timeout, 20, {"late-joining peer gets the mount replay", fun late_joining_peer_gets_mount_replay/0}},
+      {timeout, 20, {"a default block does not mask replicated settings", fun default_block_does_not_mask_replicated_settings/0}},
+      {timeout, 20, {"remote home with no fallback lets the listener try its own",
+                     fun remote_home_with_no_fallback_lets_listener_try_its_own/0}}]}.
 
 start() ->
     {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}),
@@ -148,6 +151,33 @@ late_joining_peer_gets_mount_replay() ->
         after
             ice_test_helpers:stop_late_peer(Late)
         end
+    end).
+
+%%% A local type="default" mount block answers every mount name, so it
+%%% must not mask the settings a mount carried here from its home node.
+default_block_does_not_mask_replicated_settings() ->
+    ice_test_helpers:with_station([{mount, [{type, "default"}, {mp3_metadata_interval, "8192"}]}], fun() ->
+        ets:insert(ice_mount_settings, {<<"/remote">>, #{fallback_mount => "/fb"}}),
+        ?assertEqual({ok, #{fallback_mount => "/fb"}}, ice_mount_registry:settings(<<"/remote">>)),
+        %% A mount with no replicated settings still gets the default block.
+        ?assertMatch({ok, #{mp3_metadata_interval := "8192"}}, ice_mount_registry:settings(<<"/other">>))
+    end).
+
+%%% The home node resolves its own fallback chain, and may report none
+%%% (it has no block for the mount). A listener on another node must still
+%%% try its own node's chain rather than closing on the message.
+remote_home_with_no_fallback_lets_listener_try_its_own() ->
+    ice_test_helpers:with_station([{cluster, [{node, "station_peer@localhost"}]}], fun() ->
+        %% Origin (the source's home) has NO /live block; the peer has one.
+        %% A normal source disconnect makes the home node's mount resolve
+        %% its own chain to none and send {mount_fallback, /live, none};
+        %% the listener on the peer must still try its own chain.
+        {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
+        {ok, _} = ice_test_helpers:peer_source(<<"/fb">>, #{}),
+        {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
+        gen_tcp:close(S),
+        ok = ice_test_helpers:send_peer_audio(<<"/fb">>, <<"PEERFB">>),
+        ?assertEqual({ok, <<"PEERFB">>}, gen_tcp:recv(L, 6, 8000))
     end).
 
 %%% Task 5

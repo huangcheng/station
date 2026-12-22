@@ -81,16 +81,32 @@ remote_mounts() ->
 %% still holds there when that node is lost.
 -spec settings(binary()) -> {ok, #{atom() => term()}} | default.
 settings(Mount) ->
-    case ice_config:mount(Mount) of
-        {ok, _} = Own -> Own;
+    Own = ice_config:mount(Mount),
+    %% A type="default" block answers every mount name, so it must not
+    %% mask the settings a mount carried here from its home node: only a
+    %% block for this mount, or the absence of any, decides.
+    case Own of
+        {ok, #{mount_type := default}} ->
+            case remote_settings(Mount) of
+                {ok, S} -> {ok, S};
+                default -> Own
+            end;
+        {ok, _} ->
+            Own;
         default ->
-            case ets:info(?SETTINGS) of
-                undefined -> default;
-                _ -> case ets:lookup(?SETTINGS, Mount) of
-                         [{_, S}] when is_map(S), map_size(S) > 0 -> {ok, S};
-                         _ -> default
-                     end
+            case remote_settings(Mount) of
+                {ok, S} -> {ok, S};
+                default -> default
             end
+    end.
+
+remote_settings(Mount) ->
+    case ets:info(?SETTINGS) of
+        undefined -> default;
+        _ -> case ets:lookup(?SETTINGS, Mount) of
+                 [{_, S}] when is_map(S), map_size(S) > 0 -> {ok, S};
+                 _ -> default
+             end
     end.
 
 %% ------------------------------------------------------------------
