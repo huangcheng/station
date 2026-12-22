@@ -14,7 +14,7 @@
 -export([start_link/0, stop/0]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
--export([source_remote/2, source_remote_down/1, get_source/1]).
+-export([source_remote/2, source_remote_down/1, get_source/1, remote_bump/3, publish_apply/3]).
 -export([icestats/0, sources/0, listenurl/1, source_tags/1, global_tags/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
@@ -128,6 +128,25 @@ source_remote(Mount, Props) ->
 -spec source_remote_down(binary()) -> ok.
 source_remote_down(Mount) ->
     gen_server:call(?SERVER, {source_down, Mount}).
+
+%% Apply a mount's counters and props as its home node published them:
+%% absolute values, plain inserts, no bumps, so order never matters.
+-spec publish_apply(binary(), [{atom(), integer()}], #{binary() => binary()}) -> ok.
+publish_apply(Mount, Counters, Props) ->
+    gen_server:call(?SERVER, {publish_apply, Mount, Counters, Props}).
+
+%% Count something for a listener of Mount. The mount's home node owns
+%% its counters: a remote listener casts the bump to the mount, a local
+%% one bumps directly, so the single-node path is unchanged.
+-spec remote_bump(binary(), atom(), integer()) -> ok.
+remote_bump(Mount, Key, N) ->
+    case ice_mount:whereis_mount(Mount) of
+        P when is_pid(P), node(P) =/= node() ->
+            P ! {stats_bump, Key, N},
+            ok;
+        _ ->
+            bump({Key, Mount}, N)
+    end.
 
 %% ------------------------------------------------------------------
 %% The stats tree
@@ -347,6 +366,10 @@ handle_call({source_up, Mount, Props, Kind}, _From, State) ->
         relay -> incr(source_relay_connections);
         client -> incr(source_client_connections)
     end,
+    {reply, ok, State};
+handle_call({publish_apply, Mount, Counters, Props}, _From, State) ->
+    ets:insert(?TABLE, source(Mount, Props)),
+    [ets:insert(?TABLE, counter_value(K, Mount, V)) || {K, V} <- Counters],
     {reply, ok, State};
 handle_call({source_remote, Mount, Props}, _From, State) ->
     case ets:member(?TABLE, Mount) of

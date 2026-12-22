@@ -62,11 +62,12 @@ stats_agree_across_nodes() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{<<"name">> => <<"Stats">>}),
         {ok, _} = ice_test_helpers:peer_listen(<<"/live">>),
         ?assertEqual(ok, ice_test_helpers:await(
-                            fun() -> xml_tag(ice_test_helpers:peer_request("/admin/stats", [basic("admin", "hackme")]),
+                            fun() -> xml_tag(ice_test_helpers:peer_request("GET /admin/stats", [basic("admin", "hackme")]),
                                              <<"listeners">>) end, <<"1">>, 100)),
-        ?assertEqual(<<"/live">>, xml_tag(ice_test_helpers:request("/admin/stats", [basic("admin", "hackme")]), <<"mount">>)),
-        ?assertEqual(xml_tag(ice_test_helpers:peer_request("/status-json.xsl", []), <<"listeners">>),
-                     xml_tag(ice_test_helpers:request("/status-json.xsl", []), <<"listeners">>))
+        ?assertNotEqual(nomatch, binary:match(element(2, ice_test_helpers:request("GET /admin/stats", [basic("admin", "hackme")])),
+                                              <<"<source mount=\"/live\">">>)),
+        ?assertEqual(xml_tag(ice_test_helpers:peer_request("GET /status-json.xsl", []), <<"listeners">>),
+                     xml_tag(ice_test_helpers:request("GET /status-json.xsl", []), <<"listeners">>))
     end).
 
 %%% Task 4
@@ -99,7 +100,7 @@ fallback_when_home_node_is_lost() ->
 killsource_on_peer_drops_origin_source() ->
     ice_test_helpers:with_peer_config([], fun() ->
         {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
-        {ok, _} = ice_test_helpers:peer_request("/admin/killsource?mount=/live", [basic("admin", "hackme")]),
+        {ok, _} = ice_test_helpers:peer_request("GET /admin/killsource?mount=/live", [basic("admin", "hackme")]),
         ?assertEqual({error, closed}, gen_tcp:recv(S, 0, 5000))
     end).
 
@@ -109,7 +110,7 @@ moveclients_across_nodes() ->
         {ok, _} = ice_test_helpers:peer_source(<<"/dst">>, #{}),
         {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
         {ok, _} = gen_tcp:recv(L, 0, 5000),
-        {ok, _} = ice_test_helpers:request("/admin/moveclients?mount=/live&destination=/dst", [basic("admin", "hackme")]),
+        {ok, _} = ice_test_helpers:request("GET /admin/moveclients?mount=/live&destination=/dst", [basic("admin", "hackme")]),
         ok = ice_test_helpers:send_peer_audio(<<"/dst">>, <<"MOVED">>),
         ?assertEqual({ok, <<"MOVED">>}, gen_tcp:recv(L, 5, 5000))
     end).
@@ -119,11 +120,11 @@ listclients_across_nodes() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
         Found = ice_test_helpers:await(
-                  fun() -> has_listeners_row(ice_test_helpers:request("/admin/listclients?mount=/live",
+                  fun() -> has_listeners_row(ice_test_helpers:request("GET /admin/listclients?mount=/live",
                                                                       [basic("admin", "hackme")])) end,
                   true, 100),
         ?assertEqual(true, Found),
-        {ok, _} = ice_test_helpers:request("/admin/killclient?mount=/live&id=1", [basic("admin", "hackme")]),
+        {ok, _} = ice_test_helpers:request("GET /admin/killclient?mount=/live&id=1", [basic("admin", "hackme")]),
         ?assertEqual({error, closed}, gen_tcp:recv(L, 0, 5000))
     end).
 
@@ -135,17 +136,23 @@ basic(User, Pass) ->
 has_listeners_row({ok, Body}) -> binary:match(Body, <<"<Listeners>1</Listeners>">>) =/= nomatch;
 has_listeners_row(_) -> false.
 
-%% The first <Tag>'s text in an XML body, or the first "tag": value in JSON.
+%% The per-source <Tag> text in an /admin/stats body (inside the
+%% <source> element, not the server-wide counter of the same name), or
+%% the first "tag": value in a JSON body.
 xml_tag({ok, Body}, Tag) ->
-    Pattern = <<"<", Tag/binary, ">">>,
-    case binary:match(Body, Pattern) of
-        nomatch ->
-            Json = <<"\"", Tag/binary, "\":">>,
-            case binary:match(Body, Json) of
+    case binary:split(Body, <<"<source">>) of
+        [_Global, Source] ->
+            Pattern = <<"<", Tag/binary, ">">>,
+            case binary:match(Source, Pattern) of
                 nomatch -> undefined;
-                {Pos, Len} -> value(binary:part(Body, Pos + Len, 12))
+                {Pos, Len} -> value(binary:part(Source, Pos + Len, 32))
             end;
-        {Pos, Len} -> value(binary:part(Body, Pos + Len, 12))
+        [_Json] ->
+            J = <<"\"", Tag/binary, "\":">>,
+            case binary:match(Body, J) of
+                nomatch -> undefined;
+                {Pos, Len} -> value(binary:part(Body, Pos + Len, 32))
+            end
     end;
 xml_tag(_, _) -> undefined.
 

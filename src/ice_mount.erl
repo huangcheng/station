@@ -25,10 +25,14 @@
     next_id = 1 :: pos_integer(),
     title = <<>> :: binary(),
     fallback = undefined :: binary() | undefined,
-    dump :: file:fd() | undefined
+    dump :: file:fd() | undefined,
+    published = 0 :: integer()
 }).
 
 -define(DUMP_CHUNK, 65536).
+%% Byte counters are republished to peers at most this often; listener
+%% and title changes publish at once.
+-define(PUBLISH_MIN_MS, 250).
 
 %% ------------------------------------------------------------------
 %% Lifecycle
@@ -251,8 +255,7 @@ handle_call({subscribe, Pid}, _From, State) ->
             State1 = State#state{subscribers = Subs, next_id = max(State#state.next_id, Id + 1)},
             ok = ice_stats:bump({listeners, State#state.mount}),
             ok = ice_stats:bump(listeners),
-            ok = ice_stats:bump(listener_connections),
-            {reply, {ok, Id, burst(State1), source_props(State#state.mount)}, State1}
+            {reply, {ok, Id, burst(State1), source_props(State#state.mount)}, publish_now(State1)}
     end;
 handle_call(_Request, _From, State) ->
     {reply, ok, State}.
@@ -265,7 +268,7 @@ handle_cast({audio, Bytes}, State) ->
     State1 = ring_push(Bytes, State),
     lists:foreach(fun(P) -> P ! {audio, Bytes} end, maps:keys(State#state.subscribers)),
     ok = ice_stats:bump({bytes_read, M}, byte_size(Bytes)),
-    {noreply, State1};
+    {noreply, publish_throttled(State1)};
 handle_cast({title, Title}, State) ->
     ok = ice_stats:source_set(State#state.mount, <<"title">>, Title),
     lists:foreach(fun(P) -> P ! {title, Title} end, maps:keys(State#state.subscribers)),
@@ -273,9 +276,16 @@ handle_cast({title, Title}, State) ->
     %% playlistlog: "CLF-date|mount|listeners|metadata", as logging.c writes it.
     ice_log:playlist("~s|~ts|~B|~ts", [clf_time(), State#state.mount,
                                         map_size(State#state.subscribers), Title]),
-    {noreply, State#state{title = Title}};
+    {noreply, publish_now(State#state{title = Title})};
 handle_cast({unsubscribe, Pid}, State) ->
-    {noreply, drop(Pid, State)};
+    {noreply, publish_now(drop(Pid, State))};
+handle_cast(publish, State) ->
+    %% ice_cluster asks local mounts to publish after a peer comes up.
+    {noreply, publish_now(State)};
+handle_cast({stats_bump, Key, N}, State) ->
+    %% A remote listener counts here: the home node owns the counters.
+    ok = ice_stats:bump({Key, State#state.mount}, N),
+    {noreply, publish_throttled(State)};
 handle_cast({set_fallback, Fallback}, State) ->
     {noreply, State#state{fallback = Fallback}};
 handle_cast({move_listeners, Dest}, State) ->
@@ -441,6 +451,33 @@ drop(Pid, #state{subscribers = Subs} = State) ->
             State#state{subscribers = Rest};
         error ->
             State
+    end.
+
+%% Publish this mount's counters and props to every peer, so each node
+%% renders the same numbers from its own table. Listener and title
+%% changes (publish_now) go at once; the byte counters that move on
+%% every chunk (publish_throttled) at most every ?PUBLISH_MIN_MS.
+publish_now(#state{mount = M} = State) ->
+    do_publish(M),
+    State#state{published = erlang:monotonic_time(millisecond)}.
+
+publish_throttled(#state{mount = M, published = At} = State) ->
+    Now = erlang:monotonic_time(millisecond),
+    case Now - At >= ?PUBLISH_MIN_MS of
+        true -> do_publish(M), State#state{published = Now};
+        false -> State
+    end.
+
+do_publish(M) ->
+    case ice_cluster:peers() of
+        [] -> ok;
+        Peers ->
+            Keys = [listeners, listener_peak, slow_listeners, bytes_read, bytes_sent],
+            Counters = [{K, ice_stats:get({K, M})} || K <- Keys] ++
+                       [{stream_start, ice_stats:get({stream_start, M})}],
+            Props = case ice_stats:get_source(M) of undefined -> #{}; P -> P end,
+            [P ! {stats_publish, M, Counters, Props} || P <- Peers],
+            ok
     end.
 
 ring_push(Bytes, #state{ring = Ring, ring_bytes = Total, burst_size = Max} = State) ->

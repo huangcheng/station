@@ -76,9 +76,10 @@ handle_info({retry, Name}, S) ->
     {noreply, S};
 handle_info({nodeup, Node, _}, S) ->
     ice_log:info("cluster: node up ~s", [Node]),
-    %% A peer that connects late did not see this node's mounts come up:
-    %% replay them, as if each had just announced itself.
+    %% A peer that connects late did not see this node's mounts come up
+    %% or their counters move: replay the mounts and publish their stats.
     replay_mounts(Node),
+    [gen_server:cast(P, publish) || {_, P} <- mounts(), node(P) =:= node()],
     {noreply, S};
 %% Peers send their mount announcements here; the registry is the owner.
 handle_info({mount_up, _, _, _} = Msg, S) ->
@@ -86,6 +87,9 @@ handle_info({mount_up, _, _, _} = Msg, S) ->
     {noreply, S};
 handle_info({mount_down, _, _} = Msg, S) ->
     gen_server:cast(ice_mount_registry, Msg),
+    {noreply, S};
+handle_info({stats_publish, Mount, Counters, Props}, S) ->
+    ice_stats:publish_apply(Mount, Counters, Props),
     {noreply, S};
 handle_info({nodedown, Node, _}, S) ->
     case lists:member(atom_to_list(Node), ice_config:get(cluster)) of
