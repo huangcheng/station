@@ -10,7 +10,8 @@
 %% The peer node: a second station started with peer:start/1 by the cluster tests.
 -export([write_peer_config/0, code_path/0, start_app_on/1, peer_node/0, peer_port/0, peer_connect/0,
          peer_source/2, peer_listen/1, peer_listen_head/1, peer_listen_head/2, peer_request/2, peer_request_full/2,
-         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2, reconnect/1, stop_peer_sources/0]).
+         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2, reconnect/1, stop_peer_sources/0,
+         start_late_peer/0, stop_late_peer/1, listen_on_node/2, write_peer_config/1]).
 
 -define(STATION, ice_test_station).
 
@@ -449,6 +450,11 @@ await(F, Expected, Tries) ->
 %% restarted between tests. Returns {Path, Root} so the caller can clean up.
 -spec write_peer_config() -> {file:filename(), file:filename()}.
 write_peer_config() ->
+    write_peer_config(?PEER).
+
+%% The peer's config for a node named Name (the part before @).
+-spec write_peer_config(string()) -> {file:filename(), file:filename()}.
+write_peer_config(Name) ->
     Root = tmp_root(),
     ok = file:make_dir(Root),
     Path = filename:join(Root, "icecast.xml"),
@@ -560,6 +566,43 @@ reconnect(Node, Deadline) ->
         false -> {error, {reconnect_failed, Node}}
     end.
 
+%% A third node that boots after the test's source is up: the late
+%% joiner. Same code paths as the fixture's peer, its own name and
+%% config. Returns its node name.
+-spec start_late_peer() -> node() | no_return().
+start_late_peer() ->
+    Name = "station_late",
+    Node = list_to_atom(Name ++ "@localhost"),
+    {Config, Root} = write_peer_config(Name),
+    {ok, _Peer, Node} = peer:start(#{name => Name, host => "localhost",
+                                    args => ["-env", "ICE_CONFIG", Config] ++
+                                             lists:append([["-pa", D] || D <- code_path()])}),
+    put(ice_late_peer, Root),
+    {ok, _} = start_app_on(Node),
+    Node.
+
+-spec stop_late_peer(node()) -> ok.
+stop_late_peer(Node) ->
+    catch peer:stop(Node),
+    case get(ice_late_peer) of
+        undefined -> ok;
+        Root -> erase(ice_late_peer), file:del_dir_r(Root), ok
+    end.
+
+%% Listen for Mount on a given node's station; returns the head with it.
+-spec listen_on_node(node(), binary()) -> {ok, gen_tcp:socket(), binary()} | {error, term()}.
+listen_on_node(Node, Mount) ->
+    Port = erpc:call(Node, ice_listener, port, []),
+    ok = await(fun() -> erpc:call(Node, ice_mount_registry, whereis, [Mount]) end,
+               ice_mount:whereis_mount(Mount), 200),
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 2000),
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, <<"HTTP/1.0 200 OK", _/binary>> = Head} -> {ok, S, Head};
+        {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
+        Other -> gen_tcp:close(S), Other
+    end.
+
 %% Sources a test started on the peer live in holder processes there,
 %% linked to the test runner, which outlives every test; stop them here
 %% so the next test finds the peer's mounts free.
@@ -665,3 +708,10 @@ request_on(Port, Line, Headers) ->
 tmp_root() ->
     Root = os:getenv("TMPDIR", "/tmp"),
     filename:join(Root, "ice-test-" ++ integer_to_list(erlang:system_time(nanosecond))).
+
+%% Runs on a node: send a mounts_request to the ice_cluster at Target,
+%% with this node's ice_cluster as the asker (so the guard sees a peer).
+-spec request_mounts_from(pid()) -> ok.
+request_mounts_from(Target) ->
+    Target ! {mounts_request, whereis(ice_cluster)},
+    ok.

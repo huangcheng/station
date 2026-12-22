@@ -209,7 +209,7 @@ source_tags(Mount) ->
     end.
 
 max_listeners(Mount) ->
-    case ice_config:mount(Mount) of
+    case ice_mount_registry:settings(Mount) of
         {ok, #{max_listeners := N}} -> to_int(N);
         _ -> <<"unlimited">>
     end.
@@ -264,7 +264,7 @@ source_xml(Mount, Props) ->
     Read = get({bytes_read, Mount}),
     Sent = get({bytes_sent, Mount}),
     Started = get({stream_start, Mount}),
-    MaxListeners = case ice_config:mount(Mount) of
+    MaxListeners = case ice_mount_registry:settings(Mount) of
         {ok, #{max_listeners := N}} -> integer_to_binary(to_int(N));
         _ -> <<"unlimited">>
     end,

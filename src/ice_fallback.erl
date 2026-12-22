@@ -58,7 +58,7 @@ target(Mount) ->
     end,
     case Runtime of
         undefined ->
-            case ice_config:mount(Mount) of
+            case ice_mount_registry:settings(Mount) of
                 {ok, #{fallback_mount := F}} -> F;
                 _ -> undefined
             end;
@@ -77,7 +77,7 @@ webroot_file(Name) ->
 %% fallback-override: a source just attached to Mount; pull back any
 %% listeners sitting on Mount's fallback chain.
 override(Mount) ->
-    case ice_config:mount(Mount) of
+    case ice_mount_registry:settings(Mount) of
         {ok, #{fallback_override := "1"}} ->
             chain_targets(Mount, [Mount]);
         _ ->
@@ -99,7 +99,7 @@ chain_targets(Mount, Visited) ->
 
 %% fallback-when-full: true when a full Mount sends new listeners on.
 when_full(Mount) ->
-    case ice_config:mount(Mount) of
+    case ice_mount_registry:settings(Mount) of
         {ok, #{fallback_when_full := "1"}} -> true;
         _ -> false
     end.

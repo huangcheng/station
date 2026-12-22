@@ -15,11 +15,15 @@
 %% This module's whereis/1 shadows the BIF; make every bare call the local one.
 -compile({no_auto_import, [whereis/1]}).
 
--export([start_link/0, whereis/1, register/2, unregister/1, announce/2, retract/1, remote_mounts/0]).
+-export([start_link/0, whereis/1, register/2, unregister/1, announce/3, retract/1, remote_mounts/0,
+         settings/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(TABLE, ?MODULE).
 -define(REMOTE, ice_mounts_remote).
+%% A peer mount's <mount> settings, kept after its pid is gone: a listener
+%% falling back needs them exactly then.
+-define(SETTINGS, ice_mount_settings).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -48,11 +52,12 @@ register(Mount, Pid) ->
 unregister(Mount) ->
     gen_server:cast(?MODULE, {unregister, Mount}).
 
-%% Tell every peer that Mount (this process) is live with Props. Called
-%% from the mount process, so self() is the mount pid peers will talk to.
--spec announce(binary(), #{binary() => binary()}) -> ok.
-announce(Mount, Props) ->
-    lists:foreach(fun(P) -> P ! {mount_up, Mount, self(), Props} end, ice_cluster:peers()),
+%% Tell every peer that Mount (this process) is live with Props and the
+%% mount's settings from this node's config. Called from the mount
+%% process, so self() is the mount pid peers will talk to.
+-spec announce(binary(), #{binary() => binary()}, #{atom() => term()}) -> ok.
+announce(Mount, Props, Settings) ->
+    lists:foreach(fun(P) -> P ! {mount_up, Mount, self(), Props, Settings} end, ice_cluster:peers()),
     ok.
 
 %% Tell every peer that Mount is gone. Called from the mount's terminate.
@@ -69,6 +74,25 @@ remote_mounts() ->
         _ -> ets:tab2list(?REMOTE)
     end.
 
+%% The <mount> settings that apply to Mount on this node: this node's own
+%% block when it has one, else the block the mount's home node sent with
+%% its announcement. A mount's config travels with it, so a fallback or
+%% limit written where the source connected holds on every node, and
+%% still holds there when that node is lost.
+-spec settings(binary()) -> {ok, #{atom() => term()}} | default.
+settings(Mount) ->
+    case ice_config:mount(Mount) of
+        {ok, _} = Own -> Own;
+        default ->
+            case ets:info(?SETTINGS) of
+                undefined -> default;
+                _ -> case ets:lookup(?SETTINGS, Mount) of
+                         [{_, S}] when is_map(S), map_size(S) > 0 -> {ok, S};
+                         _ -> default
+                     end
+            end
+    end.
+
 %% ------------------------------------------------------------------
 
 init([]) ->
@@ -81,6 +105,10 @@ init([]) ->
     case ets:info(?REMOTE) of
         undefined -> ets:new(?REMOTE, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
         _ -> ets:delete_all_objects(?REMOTE)
+    end,
+    case ets:info(?SETTINGS) of
+        undefined -> ets:new(?SETTINGS, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+        _ -> ets:delete_all_objects(?SETTINGS)
     end,
     {ok, #{local => #{}, remote => #{}}}.
 
@@ -99,24 +127,26 @@ handle_call(_Request, _From, State) ->
 handle_cast({unregister, Mount}, #{local := Local} = State) ->
     ets:delete(?TABLE, Mount),
     {noreply, State#{local := maps:remove(Mount, Local)}};
-handle_cast({mount_up, Mount, Pid, Props}, #{remote := Remote} = State)
+handle_cast({mount_up, Mount, Pid, Props, Settings}, #{remote := Remote} = State)
   when node(Pid) =/= node() ->
     %% A mount that moved nodes replaces its older pid here; that older
     %% pid's monitor is dropped so its DOWN cannot remove the new entry.
     _ = case maps:find(Mount, Remote) of
-            {ok, {_, R}} -> erlang:demonitor(R, [flush]);
+            {ok, {_, R, _}} -> erlang:demonitor(R, [flush]);
             error -> ok
         end,
     Ref = erlang:monitor(process, Pid),
     ets:insert(?REMOTE, {Mount, Pid}),
+    ets:insert(?SETTINGS, {Mount, Settings}),
     ok = ice_stats:source_remote(Mount, Props),
-    {noreply, State#{remote := Remote#{Mount => {Pid, Ref}}}};
+    {noreply, State#{remote := Remote#{Mount => {Pid, Ref, Settings}}}};
 handle_cast({mount_down, Mount, Pid}, #{remote := Remote} = State) ->
     %% Only the mount's own node may retract it; a stale message from a
     %% previous incarnation of the name must not drop a live one.
     case maps:find(Mount, Remote) of
-        {ok, {Pid, Ref}} ->
+        {ok, {Pid, Ref, _}} ->
             ets:delete(?REMOTE, Mount),
+            ets:delete(?SETTINGS, Mount),
             erlang:demonitor(Ref, [flush]),
             ice_stats:source_remote_down(Mount),
             {noreply, State#{remote := maps:remove(Mount, Remote)}};
@@ -127,7 +157,9 @@ handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info({'DOWN', Ref, process, Pid, _}, #{remote := Remote} = State) ->
-    Lost = [M || {M, {P, R}} <- maps:to_list(Remote), P =:= Pid, R =:= Ref],
+    Lost = [M || {M, {P, R, _}} <- maps:to_list(Remote), P =:= Pid, R =:= Ref],
+    %% The settings stay: a listener on this node is about to resolve the
+    %% fallback of exactly this mount, and the home node cannot tell it.
     lists:foreach(fun(M) ->
                           ets:delete(?REMOTE, M),
                           ice_stats:source_remote_down(M)

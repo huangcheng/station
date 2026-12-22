@@ -60,29 +60,38 @@ attach(Mount, Source, Props, Kind) ->
             {error, mount_in_use};
         Existing when is_pid(Existing) ->
             %% A fallback file streams under the mount's own name; a real
-            %% source with fallback-override takes the mount over.
-            case gen_server:call(Existing, is_file_source) of
+            %% source with fallback-override takes the mount over. A mount
+            %% that was just killed can still be in the registry for the
+            %% moment before its monitor drops it: its call exits noproc,
+            %% and the name is ours.
+            case call(Existing, is_file_source, dead) of
                 true ->
                     ice_log:info("mount: ~ts taken over from its fallback file", [Mount]),
                     %% Listeners stay: they re-attach to the new source below.
                     gen_server:call(Existing, {resume_listeners, Mount}),
                     gen_server:stop(Existing, shutdown, infinity),
                     attach(Mount, Source, Props, Kind);
+                dead ->
+                    start_new(Mount, Source, Props, Kind);
                 _ ->
                     {error, mount_in_use}
             end;
         undefined ->
-            case supervisor:start_child(ice_mount_sup, [Mount, Source, Props, Kind]) of
-                {ok, Pid} ->
-                    case ice_mount_registry:register(Mount, Pid) of
-                        {ok, _} -> {ok, Pid};
-                        {error, _} -> gen_server:stop(Pid, shutdown, infinity), {error, mount_in_use}
-                    end;
-                Error ->
-                    {error, Error}
-            end;
+            start_new(Mount, Source, Props, Kind);
         _ ->
             {error, mount_in_use}
+    end.
+
+%% Supervisor-start a fresh mount and register it under Mount.
+start_new(Mount, Source, Props, Kind) ->
+    case supervisor:start_child(ice_mount_sup, [Mount, Source, Props, Kind]) of
+        {ok, Pid} ->
+            case ice_mount_registry:register(Mount, Pid) of
+                {ok, _} -> {ok, Pid};
+                {error, _} -> gen_server:stop(Pid, shutdown, infinity), {error, mount_in_use}
+            end;
+        Error ->
+            {error, Error}
     end.
 
 -spec detach(binary()) -> ok.
@@ -224,7 +233,7 @@ init([Mount, Source, Props0, Kind]) ->
     Props = apply_mount_overrides(Mount, Props0),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
-    ice_mount_registry:announce(Mount, Props),
+    ice_mount_registry:announce(Mount, Props, portable_settings(Mount)),
     Dump = open_dump(Mount),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
@@ -245,6 +254,8 @@ handle_call(listeners, _From, State) ->
     {reply, lists:sort(Rows), State};
 handle_call(fallback, _From, State) ->
     {reply, State#state.fallback, State};
+handle_call(settings, _From, State) ->
+    {reply, portable_settings(State#state.mount), State};
 handle_call({resume_listeners, Same}, _From, State) ->
     %% fallback-override takeover: listeners re-attach to the same name
     %% once the new source's mount is up.
@@ -369,6 +380,17 @@ apply_mount_overrides(Mount, Props) ->
                       end, Props, M);
         _ ->
             Props
+    end.
+
+%% The <mount> settings that travel with the mount to the peers. Whatever
+%% is a credential or names a node-local authenticator stays home: a
+%% peer never sees a password, and could not use a path or URL to one of
+%% our files or services anyway.
+portable_settings(Mount) ->
+    case ice_config:mount(Mount) of
+        {ok, M} -> maps:without([password, username, authentication, 'authentication',
+                                 mount_type, mount_name], M);
+        default -> #{}
     end.
 
 override_key(stream_name) -> <<"ice-name">>;

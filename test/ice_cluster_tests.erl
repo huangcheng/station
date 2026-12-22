@@ -21,7 +21,9 @@ cluster_test_() ->
       {timeout, 20, {"moveclients across nodes", fun moveclients_across_nodes/0}},
       {timeout, 20, {"same mount on two nodes refused", fun same_mount_on_two_nodes_refused/0}},
       {timeout, 20, {"listclients across nodes", fun listclients_across_nodes/0}},
-      {timeout, 20, {"fallback when home node is lost", fun fallback_when_home_node_is_lost/0}}]}.
+      {timeout, 20, {"fallback when home node is lost", fun fallback_when_home_node_is_lost/0}},
+      {timeout, 20, {"home-only fallback followed across nodes", fun home_only_fallback_followed_across_nodes/0}},
+      {timeout, 20, {"late-joining peer gets the mount replay", fun late_joining_peer_gets_mount_replay/0}}]}.
 
 start() ->
     {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}),
@@ -103,6 +105,49 @@ fallback_when_home_node_is_lost() ->
         exit(MP, kill),
         ok = ice_test_helpers:send_peer_audio(<<"/fb">>, <<"PEERFB">>),
         ?assertEqual({ok, <<"PEERFB">>}, gen_tcp:recv(L, 6, 8000))
+    end).
+
+%%% Home-node-only fallback: the <mount> block lives on the node the
+%%% source connected to; a listener on another node must still follow it
+%%% when that node is lost. This is the configuration the earlier tests
+%%% did not exercise: the peer's config has NO /live block.
+home_only_fallback_followed_across_nodes() ->
+    %% The fixture's peer config carries /live -> /fb for the older tests;
+    %% this test needs a peer WITHOUT it, so it uses a different mount.
+    HomeFallback = [{mount, [{'mount-name', "/home"}, {'fallback-mount', "/fb"}]}],
+    ice_test_helpers:with_peer_config(HomeFallback, fun() ->
+        {ok, _} = ice_test_helpers:source(<<"/home">>, #{}),
+        {ok, _} = ice_test_helpers:peer_source(<<"/fb">>, #{}),
+        {ok, L} = ice_test_helpers:peer_listen(<<"/home">>),
+        MP = ice_mount:whereis_mount(<<"/home">>),
+        exit(MP, kill),
+        ok = ice_test_helpers:send_peer_audio(<<"/fb">>, <<"PEERFB">>),
+        ?assertEqual({ok, <<"PEERFB">>}, gen_tcp:recv(L, 6, 8000))
+    end).
+
+%%% A peer that connects after the source is already up must still learn
+%%% the mount (the nodeup replay). The fixture's peer is up before any
+%%% test, so this exercises the replay directly: disconnect the peer from
+%%% the distribution, let it reconnect, and check it still resolves.
+late_joining_peer_gets_mount_replay() ->
+    %% A third node boots after /live is already up on the origin: it
+    %% never saw the announcement, so the nodeup replay must tell it.
+    %% (A deliberate disconnect_node is sticky in Erlang and the wrong
+    %% primitive for this; a node that arrives late is the real case.)
+    ice_test_helpers:with_peer_config([], fun() ->
+        {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
+        Late = ice_test_helpers:start_late_peer(),
+        try
+            ?assertEqual(ok, ice_test_helpers:await(
+                                 fun() -> erpc:call(Late, ice_mount_registry, whereis, [<<"/live">>]) end,
+                                 ice_mount:whereis_mount(<<"/live">>), 400)),
+            %% and it is a full member: a listener there hears the origin.
+            {ok, L, _} = ice_test_helpers:listen_on_node(Late, <<"/live">>),
+            ok = ice_test_helpers:send_audio(<<"/live">>, <<"LATE">>),
+            ?assertEqual({ok, <<"LATE">>}, gen_tcp:recv(L, 4, 5000))
+        after
+            ice_test_helpers:stop_late_peer(Late)
+        end
     end).
 
 %%% Task 5

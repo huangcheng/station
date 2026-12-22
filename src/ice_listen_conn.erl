@@ -170,14 +170,14 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
 
 %% <max-listener-duration> in seconds.
 max_duration(Mount) ->
-    case ice_config:mount(Mount) of
+    case ice_mount_registry:settings(Mount) of
         {ok, #{max_listener_duration := N}} -> to_int(N);
         _ -> undefined
     end.
 
 %% <intro> names a file under webroot.
 intro(Mount) ->
-    case ice_config:mount(Mount) of
+    case ice_mount_registry:settings(Mount) of
         {ok, #{intro := Name}} ->
             Web = maps:get(webroot, ice_config:get(paths), "./web"),
             Path = filename:join(Web, Name),
@@ -209,7 +209,7 @@ response_head(Mount, Headers, Props) ->
     end,
     %% Streams have no length; emit the head ourselves rather than via
     %% ice_http:respond, which adds Content-Length.
-    MountHeaders = case ice_config:mount(Mount) of
+    MountHeaders = case ice_mount_registry:settings(Mount) of
         {ok, #{http_headers := Hs}} ->
             [[unicode:characters_to_binary(N), <<": ">>, unicode:characters_to_binary(V), <<"\r\n">>]
              || #{name := N, value := V} <- Hs];
@@ -225,7 +225,7 @@ metaint(Headers, Mount) ->
     case ice_http:header(Headers, <<"icy-metadata">>) of
         <<"1">> ->
             %% Mount setting, else a root-level default, else Icecast's 16000.
-            case ice_config:mount(Mount) of
+            case ice_mount_registry:settings(Mount) of
                 {ok, #{mp3_metadata_interval := N}} -> to_int(N);
                 _ -> to_int(ice_config:get(mp3_metadata_interval, 16000))
             end;
