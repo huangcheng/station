@@ -35,7 +35,6 @@
     master = #{} :: map(),
     relays = [] :: [map()],
     aliases = [] :: [{string(), string()}],
-    cluster = [] :: [string()],
     mp3_metadata_interval = 16000 :: pos_integer()
 }).
 
@@ -50,6 +49,8 @@ load(Path) ->
     try parse(Path) of
         Config ->
             store(Config),
+            %% Extensions re-read what they own from the new config.
+            ice_hooks:config_loaded(),
             Warnings = lists:reverse(erlang:get(ice_config_warnings)),
             erase(ice_config_warnings),
             {ok, Warnings}
@@ -147,9 +148,6 @@ fold_root(#xmlElement{name = mount, attributes = A, content = C}, S) ->
     S#ice_config{mounts = S#ice_config.mounts ++ [mount_block(A, C)]};
 fold_root(#xmlElement{name = paths, content = C}, S) ->
     S#ice_config{paths = kv(C), aliases = aliases(C)};
-%% <cluster>: station-only, one <node> per peer this node connects to.
-fold_root(#xmlElement{name = cluster, content = C}, S) ->
-    S#ice_config{cluster = [text(Node#xmlElement.content) || #xmlElement{name = node} = Node <- elements(C)]};
 fold_root(#xmlElement{name = logging, content = C}, S) ->
     S#ice_config{logging = integers(kv(C))};
 fold_root(#xmlElement{name = security, content = C}, S) ->
@@ -160,9 +158,15 @@ fold_root(#xmlElement{name = Name, content = C}, S) when
       Name =:= 'master-server'; Name =:= 'master-server-port'; Name =:= 'master-update-interval';
       Name =:= 'master-username'; Name =:= 'master-password'; Name =:= 'relays-on-demand' ->
     S#ice_config{master = maps:put(tag_to_atom(Name), to_int(text(C), text(C)), S#ice_config.master)};
-fold_root(#xmlElement{name = Name}, S) ->
-    warn("config: unknown element ~ts ignored", [atom_to_list(Name)]),
-    S.
+fold_root(#xmlElement{name = Name} = E, S) ->
+    %% An extension may own an element the Icecast config does not have;
+    %% it parses it and keeps the result itself.
+    case [Parse || {N, Parse} <- ice_hooks:config_elements(), N =:= Name] of
+        [Parse | _] -> Parse(E), S;
+        [] ->
+            warn("config: unknown element ~ts ignored", [atom_to_list(Name)]),
+            S
+    end.
 
 fold_auth(#xmlElement{name = 'source-password', content = C}, S) ->
     auth(S, source_password, text(C));
@@ -318,8 +322,7 @@ record_index(security) -> 16;
 record_index(master) -> 17;
 record_index(relays) -> 18;
 record_index(aliases) -> 19;
-record_index(cluster) -> 20;
-record_index(mp3_metadata_interval) -> 21;
+record_index(mp3_metadata_interval) -> 20;
 record_index(Key) -> error({unknown_config_key, Key}).
 
 %% ------------------------------------------------------------------

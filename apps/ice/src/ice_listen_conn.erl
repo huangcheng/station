@@ -172,14 +172,14 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
 
 %% <max-listener-duration> in seconds.
 max_duration(Mount) ->
-    case ice_mount_registry:settings(Mount) of
+    case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{max_listener_duration := N}} -> to_int(N);
         _ -> undefined
     end.
 
 %% <intro> names a file under webroot.
 intro(Mount) ->
-    case ice_mount_registry:settings(Mount) of
+    case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{intro := Name}} ->
             Web = maps:get(webroot, ice_config:get(paths), "./web"),
             Path = filename:join(Web, Name),
@@ -211,7 +211,7 @@ response_head(Mount, Headers, Props) ->
     end,
     %% Streams have no length; emit the head ourselves rather than via
     %% ice_http:respond, which adds Content-Length.
-    MountHeaders = case ice_mount_registry:settings(Mount) of
+    MountHeaders = case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{http_headers := Hs}} ->
             [[unicode:characters_to_binary(N), <<": ">>, unicode:characters_to_binary(V), <<"\r\n">>]
              || #{name := N, value := V} <- Hs];
@@ -227,7 +227,7 @@ metaint(Headers, Mount) ->
     case ice_http:header(Headers, <<"icy-metadata">>) of
         <<"1">> ->
             %% Mount setting, else a root-level default, else Icecast's 16000.
-            case ice_mount_registry:settings(Mount) of
+            case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
                 {ok, #{mp3_metadata_interval := N}} -> to_int(N);
                 _ -> to_int(ice_config:get(mp3_metadata_interval, 16000))
             end;
@@ -277,35 +277,24 @@ loop(Socket, Mount, Id, State) ->
             end;
         {mount_fallback, From, Dest} when From =:= Mount ->
             %% The source went away: follow the fallback chain. Dest was
-            %% resolved on the mount's node; when it has none, a listener
-            %% on another node still has its own chain to try.
+            %% resolved on the mount's node; an extension may know a
+            %% chain this node can still follow when there is none.
             ok = ice_mount:unsubscribe(From, self()),
-            case {Dest, node(State#client.mount_pid)} of
-                {none, N} when N =/= node() ->
-                    case ice_fallback:resolve(From) of
-                        {mount, OwnDest} -> move_to(Socket, From, OwnDest, State, State#client.headers);
-                        _ -> finish(From, State)
-                    end;
-                {none, _} ->
-                    finish(From, State);
-                _ ->
-                    move_to(Socket, From, Dest, State, State#client.headers)
-            end;
+            follow_or_finish(Socket, From, Dest, State);
         {mount_fallback, _StaleFrom, _} ->
             %% The DOWN for the old mount was handled first and the
             %% listener has already moved on; this one is late.
             loop(Socket, Mount, Id, State);
         {'DOWN', MRef, process, _Pid, _Reason} when MRef =:= State#client.mount_ref ->
-            %% The mount is gone (stopped normally, killed, or its node
-            %% lost) and its mount_fallback message may not arrive.
-            %% Resolve the fallback chain on this node and follow it.
-            case ice_fallback:resolve(Mount) of
-                {mount, Dest} ->
-                    ok = ice_mount:unsubscribe(Mount, self()),
-                    move_to(Socket, Mount, Dest, State, State#client.headers);
-                _ ->
-                    finish(Mount, State)
-            end;
+            %% The mount is gone and its mount_fallback message may not
+            %% arrive (it was killed, or its node was lost). Resolve what
+            %% this node can still follow, then ask the hooks.
+            ok = ice_mount:unsubscribe(Mount, self()),
+            Dest = case ice_fallback:resolve(Mount) of
+                      {mount, D} -> D;
+                      _ -> none
+                  end,
+            follow_or_finish(Socket, Mount, Dest, State);
         {mount_down, _} ->
             finish(Mount, State);
         {tcp_closed, Socket} -> finish(Mount, State);
@@ -336,6 +325,14 @@ finish(Mount, State) ->
     end,
     ok.
 
+%% Dest is the fallback this node resolved for a mount that is gone;
+%% the hooks may name another. Follow it, or finish the listener.
+follow_or_finish(Socket, From, Dest, State) ->
+    case ice_hooks:mount_lost(From, Dest) of
+        {mount, D} -> move_to(Socket, From, D, State, State#client.headers);
+        none -> finish(From, State)
+    end.
+
 %% Watch the mount pid: a DOWN for noproc or noconnection means the
 %% mount is gone and no mount_fallback message will come.
 monitor_mount(State, Pid) when is_pid(Pid) ->
@@ -365,13 +362,13 @@ send_framed(Bytes, #client{metaint = Interval, offset = Offset, pending_title = 
 write(Data, #client{socket = Socket, queue_size = Queue} = State) ->
     case queued_audio_bytes() + iolist_size(Data) > Queue of
         true ->
-            ok = ice_stats:remote_bump(State#client.mount, State#client.mount_pid, slow_listeners, 1),
+            ok = ice_hooks:listener_bump(State#client.mount, State#client.mount_pid, slow_listeners, 1),
             stop;
         false ->
             case ice_http:send(Socket, Data) of
                 ok ->
-                    ok = ice_stats:remote_bump(State#client.mount, State#client.mount_pid,
-                                               bytes_sent, iolist_size(Data)),
+                    ok = ice_hooks:listener_bump(State#client.mount, State#client.mount_pid,
+                                                 bytes_sent, iolist_size(Data)),
                     {ok, State};
                 {error, _} -> stop
             end

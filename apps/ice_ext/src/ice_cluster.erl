@@ -12,7 +12,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, peers/0, mounts/0]).
+-export([start_link/0, peers/0, mounts/0, nodes/0, set_nodes/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -39,21 +39,54 @@ peers() ->
         _ -> lists:delete(erlang:whereis(?SERVER), pg:get_members(?SCOPE, ?GROUP))
     end.
 
+-define(NODES, ice_cluster_nodes).
+
+%% The peers this node connects to, from its <cluster> element.
+-spec nodes() -> [string()].
+nodes() ->
+    case ets:info(?NODES) of
+        undefined -> [];
+        _ -> lists:sort([N || {N} <- ets:tab2list(?NODES)])
+    end.
+
+-spec set_nodes([string()]) -> ok.
+set_nodes(Names) ->
+    case ets:info(?NODES) of
+        undefined ->
+            Owner = case erlang:whereis(ice_sup) of undefined -> self(); Pid -> Pid end,
+            ets:new(?NODES, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
+        _ ->
+            ets:delete_all_objects(?NODES)
+    end,
+    ets:insert(?NODES, [{N} || N <- Names]),
+    ok.
+
 %% Every mount this node knows about, local and remote.
 -spec mounts() -> [{binary(), pid()}].
 mounts() ->
-    ice_mount_registry:local_mounts() ++ ice_mount_registry:remote_mounts().
+    ice_mount_registry:local_mounts() ++ ice_cluster_registry:remote_mounts().
 
 %% ------------------------------------------------------------------
 
 init([]) ->
+    %% This node's <cluster> peers, as parse_cluster/1 stored them.
+    Nodes = case ets:info(?NODES) of
+                undefined -> [];
+                _ -> [N || {N} <- ets:tab2list(?NODES)]
+            end,
+    %% The registry that holds peer mounts and their settings is this
+    %% process's child so it lives exactly as long.
+    {ok, _} = ice_cluster_registry:start_link(),
     %% The scope is linked here so it lives exactly as long as this
     %% process; a scope started by a transient caller never converges.
     {ok, _} = pg:start_link(?SCOPE),
     ok = pg:join(?SCOPE, ?GROUP, self()),
     ok = net_kernel:monitor_nodes(true),
+    ok = ice_hooks:register(ice_cluster_hooks,
+                            [mount_up, mount_down, whereis_mount, mount_settings,
+                             listener_bump, mount_lost, stats_changed]),
     self() ! connect,
-    {ok, #{}}.
+    {ok, #{nodes => Nodes}}.
 
 handle_call(_Request, _From, S) ->
     {reply, ok, S}.
@@ -84,35 +117,37 @@ handle_info({nodeup, Node}, S) ->
     %% Asking is the late joiner's job, because nodeup arrives before pg
     %% has converged and the peer's ice_cluster pid may not be in peers().
     ask_mounts(Node, ?ASK_TRIES),
-    [gen_server:cast(P, publish) || {_, P} <- mounts(), node(P) =:= node()],
+    [ice_hooks:stats_changed(N, [listeners]) || {N, P} <- mounts(), node(P) =:= node()],
     {noreply, S};
 %% A peer asks for this node's mounts (it just connected): answer it
 %% directly, as if each mount had just announced itself to that peer, and
 %% ask each mount to publish its counters so the asker has numbers too.
 handle_info({mounts_request, From}, S) ->
-    case lists:member(node(From), nodes()) of
+    %% Any connected node may ask, not only a configured peer: the
+    %% cluster is a mesh, and a node may reach this one through another.
+    case lists:member(node(From), erlang:nodes()) of
         true ->
             [From ! {mount_up, N, P, Props, Settings}
              || {N, P} <- mounts(), node(P) =:= node(),
                 Props <- [ice_stats:get_source(N)], is_map(Props),
                 Settings <- [mount_settings(P)]],
-            [gen_server:cast(P, publish) || {_, P} <- mounts(), node(P) =:= node()];
+            [ice_hooks:stats_changed(N, [listeners]) || {N, P} <- mounts(), node(P) =:= node()];
         false ->
             ok
     end,
     {noreply, S};
 %% Peers send their mount announcements here; the registry is the owner.
 handle_info({mount_up, _, _, _, _} = Msg, S) ->
-    gen_server:cast(ice_mount_registry, Msg),
+    gen_server:cast(ice_cluster_registry, Msg),
     {noreply, S};
 handle_info({mount_down, _, _} = Msg, S) ->
-    gen_server:cast(ice_mount_registry, Msg),
+    gen_server:cast(ice_cluster_registry, Msg),
     {noreply, S};
 handle_info({stats_publish, Mount, Counters, Props}, S) ->
-    ice_stats:publish_apply(Mount, Counters, Props),
+    ice_stats:apply_source(Mount, Counters, Props),
     {noreply, S};
 handle_info({nodedown, Node}, S) ->
-    case lists:member(atom_to_list(Node), ice_config:get(cluster)) of
+    case lists:member(atom_to_list(Node), nodes()) of
         true ->
             ice_log:info("cluster: node down ~s; reconnecting every ~B s", [Node, ?RETRY_MS div 1000]),
             erlang:send_after(?RETRY_MS, self(), {retry, Node});
@@ -156,7 +191,7 @@ mount_settings(P) ->
 %% Connect every configured peer that is not already connected; the
 %% ones that refuse are retried by the nodedown path on their timer.
 connect_missing(S) ->
-    Missing = [N || Name <- ice_config:get(cluster),
+    Missing = [N || Name <- nodes(),
                     begin
                         N = list_to_atom(Name),
                         not lists:member(N, [node() | nodes()])
@@ -175,7 +210,7 @@ connect_missing(S) ->
 
 %% Configured peers that are connected right now.
 configured_up() ->
-    [N || Name <- ice_config:get(cluster),
+    [N || Name <- nodes(),
           begin
               N = list_to_atom(Name),
               lists:member(N, nodes())

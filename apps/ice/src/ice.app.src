@@ -12,7 +12,7 @@
         ssl
     ]},
     {env, [
-        {config_file, "config/icecast.xml"}
+        {config_file, "apps/ice/config/icecast.xml"}
     ]},
     {modules, []},
     {licenses, ["Apache-2.0"]},

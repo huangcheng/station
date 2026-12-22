@@ -19,14 +19,23 @@ See `AGENTS.md` for the project's two principles and conventions, and
 
 No other dependencies.
 
+## Layout
+
+Two applications in one repository (`docs/adr/0001-core-and-extensions-are-separate-apps.md`):
+
+- `apps/ice/` — the Icecast 2.4.4 server, and nothing else. Complete on its own.
+- `apps/ice_ext/` — station-only features, hooked into the core through `ice_hooks`.
+  Today the cluster. A release without it is a plain Icecast server.
+
 ## Build and test
 
 ```bash
 rebar3 compile
 rebar3 eunit          # wire-level suite: real sockets, test-owned sources
 rebar3 xref
-rebar3 as prod release
-scripts/e2e-cluster.sh  # two real release processes, ffmpeg sources, cluster
+rebar3 as prod release   # station: the core and the extensions
+rebar3 as core release   # the core alone: an Icecast server with no station-only feature
+scripts/e2e-cluster.sh   # two real release processes, ffmpeg sources, cluster
 ```
 
 `scripts/e2e-cluster.sh` boots two copies of the release with distinct node
@@ -37,7 +46,7 @@ the source node's config. It needs `ffmpeg` and `curl`.
 ## Run
 
 ```bash
-rebar3 shell          # reads config/icecast.xml
+rebar3 shell          # reads apps/ice/config/icecast.xml
 ```
 
 or the release:
@@ -47,7 +56,7 @@ _build/prod/rel/station/bin/station foreground
 ```
 
 Override the config with `ICE_CONFIG=/path/to/icecast.xml`. Edit
-`config/icecast.xml` for the listen port, passwords, webroot and logdir.
+`apps/ice/config/icecast.xml` for the listen port, passwords, webroot and logdir.
 
 ## Connect a source
 

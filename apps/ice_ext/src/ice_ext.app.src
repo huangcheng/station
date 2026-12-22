@@ -1,0 +1,16 @@
+{application, ice_ext, [
+    {description, "Station-only extensions to the Icecast core"},
+    {vsn, "0.1.0"},
+    {registered, [ice_ext_sup, ice_cluster]},
+    {mod, {ice_ext_app, []}},
+    {applications, [
+        kernel,
+        stdlib,
+        ice
+    ]},
+    %% Named for ice_hooks:config_elements/0, which runs before this app starts.
+    {env, [{hooks, [ice_cluster_hooks]}]},
+    {modules, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+]}.

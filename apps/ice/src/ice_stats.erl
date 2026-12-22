@@ -14,8 +14,7 @@
 -export([start_link/0, stop/0]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
--export([source_remote/2, source_remote_down/1, get_source/1, remote_bump/3, remote_bump/4,
-         publish_apply/3]).
+-export([get_source/1, apply_source/3]).
 -export([icestats/0, sources/0, listenurl/1, source_tags/1, global_tags/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
@@ -119,38 +118,13 @@ get_source(Mount) ->
         [] -> undefined
     end.
 
-%% A peer's mount is live: apply its props and start its counters at
-%% zero. The home node owns the counters and the source-connection
-%% count; this node only mirrors them.
--spec source_remote(binary(), #{binary() => binary()}) -> ok.
-source_remote(Mount, Props) ->
-    gen_server:call(?SERVER, {source_remote, Mount, Props}).
+%% Apply a mount's counters and props as absolute values: plain inserts,
+%% no bumps, so order never matters. Used by anything that mirrors a
+%% mount's stats from elsewhere (the core itself never does).
+-spec apply_source(binary(), [{atom(), integer()}], #{binary() => binary()}) -> ok.
+apply_source(Mount, Counters, Props) ->
+    gen_server:call(?SERVER, {apply_source, Mount, Counters, Props}).
 
--spec source_remote_down(binary()) -> ok.
-source_remote_down(Mount) ->
-    gen_server:call(?SERVER, {source_down, Mount}).
-
-%% Apply a mount's counters and props as its home node published them:
-%% absolute values, plain inserts, no bumps, so order never matters.
--spec publish_apply(binary(), [{atom(), integer()}], #{binary() => binary()}) -> ok.
-publish_apply(Mount, Counters, Props) ->
-    gen_server:call(?SERVER, {publish_apply, Mount, Counters, Props}).
-
-%% Count something for a listener of Mount. The mount's home node owns
-%% its counters: a remote listener sends the bump to the mount (the pid
-%% the listener already holds, so no registry read per chunk), a local
-%% one bumps directly, so the single-node path is unchanged.
--spec remote_bump(binary(), pid() | undefined, atom(), integer()) -> ok.
-remote_bump(_Mount, MountPid, Key, N) when is_pid(MountPid), node(MountPid) =/= node() ->
-    MountPid ! {stats_bump, Key, N},
-    ok;
-remote_bump(Mount, _MountPid, Key, N) ->
-    bump({Key, Mount}, N).
-
-%% remote_bump/4 for a caller with no pid at hand.
--spec remote_bump(binary(), atom(), integer()) -> ok.
-remote_bump(Mount, Key, N) ->
-    remote_bump(Mount, ice_mount:whereis_mount(Mount), Key, N).
 
 %% ------------------------------------------------------------------
 %% The stats tree
@@ -213,7 +187,7 @@ source_tags(Mount) ->
     end.
 
 max_listeners(Mount) ->
-    case ice_mount_registry:settings(Mount) of
+    case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{max_listeners := N}} -> to_int(N);
         _ -> <<"unlimited">>
     end.
@@ -268,7 +242,7 @@ source_xml(Mount, Props) ->
     Read = get({bytes_read, Mount}),
     Sent = get({bytes_sent, Mount}),
     Started = get({stream_start, Mount}),
-    MaxListeners = case ice_mount_registry:settings(Mount) of
+    MaxListeners = case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{max_listeners := N}} -> integer_to_binary(to_int(N));
         _ -> <<"unlimited">>
     end,
@@ -371,19 +345,16 @@ handle_call({source_up, Mount, Props, Kind}, _From, State) ->
         client -> incr(source_client_connections)
     end,
     {reply, ok, State};
-handle_call({publish_apply, Mount, Counters, Props}, _From, State) ->
+handle_call({apply_source, Mount, Counters, Props}, _From, State) ->
+    New = not ets:member(?TABLE, Mount),
     ets:insert(?TABLE, source(Mount, Props)),
     [ets:insert(?TABLE, counter_value(K, Mount, V)) || {K, V} <- Counters],
-    {reply, ok, State};
-handle_call({source_remote, Mount, Props}, _From, State) ->
-    case ets:member(?TABLE, Mount) of
-        true ->
-            %% Props may refresh (title change); counters stay as published.
-            ets:insert(?TABLE, source(Mount, Props));
-        false ->
-            ets:insert(?TABLE, source(Mount, Props)),
-            [ets:insert(?TABLE, counter_value(K, Mount, 0))
-             || K <- [listeners, listener_peak, slow_listeners, bytes_read, bytes_sent]]
+    %% A mount mirrored for the first time starts every per-mount counter
+    %% at zero, as a local one does; later applies only touch what they name.
+    case New of
+        true -> [ets:insert(?TABLE, counter_value(K, Mount, 0))
+                 || K <- [listeners, listener_peak, slow_listeners, bytes_read, bytes_sent]];
+        false -> ok
     end,
     {reply, ok, State};
 handle_call({source_down, Mount}, _From, State) ->

@@ -60,6 +60,11 @@ source_on_origin_heard_on_peer() ->
 same_mount_on_two_nodes_refused() ->
     ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
+        %% The peer refuses the name once it has learned the mount; the
+        %% announcement is a message, so wait for it before trying.
+        ok = ice_test_helpers:await(
+               fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, whereis, [<<"/live">>]) end,
+               ice_mount:whereis_mount(<<"/live">>), 150),
         ?assertMatch({error, {source_rejected, <<"HTTP/1.0 403", _/binary>>}},
                      ice_test_helpers:peer_source(<<"/live">>, #{}))
     end).
@@ -160,9 +165,9 @@ late_joining_peer_gets_mount_replay() ->
 default_block_does_not_mask_replicated_settings() ->
     ice_test_helpers:with_station([{mount, [{type, "default"}, {mp3_metadata_interval, "8192"}]}], fun() ->
         ets:insert(ice_mount_settings, {<<"/remote">>, #{fallback_mount => "/fb"}}),
-        ?assertEqual({ok, #{fallback_mount => "/fb"}}, ice_mount_registry:settings(<<"/remote">>)),
+        ?assertEqual({ok, #{fallback_mount => "/fb"}}, ice_hooks:mount_settings(<<"/remote">>, ice_config:mount(<<"/remote">>))),
         %% A mount with no replicated settings still gets the default block.
-        ?assertMatch({ok, #{mp3_metadata_interval := "8192"}}, ice_mount_registry:settings(<<"/other">>))
+        ?assertMatch({ok, #{mp3_metadata_interval := "8192"}}, ice_hooks:mount_settings(<<"/other">>, ice_config:mount(<<"/other">>)))
     end).
 
 %%% The home node resolves its own fallback chain, and may report none
@@ -189,13 +194,13 @@ remote_home_with_no_fallback_lets_listener_try_its_own() ->
 replicated_settings_expire_after_grace() ->
     %% The grace env is read on the node whose registry owns the row.
     Late = ice_test_helpers:peer_node(),
-    _ = erpc:call(Late, application, set_env, [ice, settings_grace_ms, 300]),
+    _ = erpc:call(Late, application, set_env, [ice_ext, settings_grace_ms, 300]),
     try
         ice_test_helpers:with_peer_config(
           [{mount, [{'mount-name', "/home"}, {'fallback-mount', "/fb"}]}], fun() ->
             {ok, S} = ice_test_helpers:source(<<"/home">>, #{}),
             ok = ice_test_helpers:await(
-                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, settings, [<<"/home">>]) end,
+                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_hooks, mount_settings, [<<"/home">>, default]) end,
                    {ok, #{fallback_mount => "/fb"}}, 100),
             %% A clean stop retracts the mount: the peer drops the pid but
             %% keeps the settings for the grace period.
@@ -204,14 +209,14 @@ replicated_settings_expire_after_grace() ->
                    fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, whereis, [<<"/home">>]) end,
                    undefined, 100),
             ?assertMatch({ok, #{fallback_mount := "/fb"}},
-                         erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, settings, [<<"/home">>])),
+                         erpc:call(ice_test_helpers:peer_node(), ice_hooks, mount_settings, [<<"/home">>, default])),
             %% After the grace period the row is gone.
             ok = ice_test_helpers:await(
-                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, settings, [<<"/home">>]) end,
+                   fun() -> erpc:call(ice_test_helpers:peer_node(), ice_hooks, mount_settings, [<<"/home">>, default]) end,
                    default, 100)
         end)
     after
-        erpc:call(Late, application, unset_env, [ice, settings_grace_ms])
+        erpc:call(Late, application, unset_env, [ice_ext, settings_grace_ms])
     end.
 
 %%% Task 5%%% Task 5%%% Task 5

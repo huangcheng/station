@@ -99,7 +99,7 @@ directories() ->
 %% <public> forces 0 or 1.
 public(Mount) ->
     Source = ice_stats:get({source, Mount}, <<"ice-public">>),
-    case ice_mount_registry:settings(Mount) of
+    case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{public := "0"}} -> false;
         {ok, #{public := "1"}} -> true;
         _ ->
@@ -168,7 +168,7 @@ audio_info(Mount) ->
 
 do_touch(#{sid := Sid, url := Url, mount := Mount}) ->
     Listeners = integer_to_binary(ice_stats:get({listeners, Mount})),
-    Max = case ice_mount_registry:settings(Mount) of
+    Max = case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
         {ok, #{max_listeners := N}} -> N;
         _ -> <<"unlimited">>
     end,

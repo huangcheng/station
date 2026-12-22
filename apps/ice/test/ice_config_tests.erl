@@ -46,13 +46,3 @@ queue_size_below_burst_test() ->
     Cfg = ice_test_helpers:write_config([{'burst-size', "100"}, {'queue-size', "50"}]),
     {ok, _} = ice_config:load(Cfg),
     ?assertEqual(101, maps:get(queue_size, ice_config:get(limits))).
-
-cluster_config_test() ->
-    Path = ice_test_helpers:write_config([{cluster, [{node, "b.radio.example.com"}, {node, "c.radio.example.com"}]}]),
-    {ok, _} = ice_config:load(Path),
-    ?assertEqual(["b.radio.example.com", "c.radio.example.com"], ice_config:get(cluster)).
-
-no_cluster_config_test() ->
-    Path = ice_test_helpers:write_config([]),
-    {ok, _} = ice_config:load(Path),
-    ?assertEqual([], ice_config:get(cluster)).

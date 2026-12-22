@@ -27,7 +27,6 @@ init([]) ->
         #{id => ice_stats, start => {ice_stats, start_link, []}},
         #{id => ice_auth, start => {ice_auth, start_link, []}},
         #{id => ice_mount_registry, start => {ice_mount_registry, start_link, []}},
-        #{id => ice_cluster, start => {ice_cluster, start_link, []}},
         #{id => ice_mount_sup, start => {ice_mount_sup, start_link, []}},
         #{id => ice_relay_sup, start => {ice_relay_sup, start_link, []}},
         #{id => ice_yp, start => {ice_yp, start_link, []}}

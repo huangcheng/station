@@ -68,15 +68,20 @@ use what OTP is good at, not simulate a single-threaded C server.
 |---------|----------------|
 | `rebar3 eunit` | Wire-level suite: real sockets, test-owned sources |
 | `rebar3 xref` | No undefined or deprecated calls |
-| `rebar3 as prod release` | Release builds |
+| `rebar3 as prod release` | Release builds: the core and the extensions |
+| `rebar3 as core release` | The core alone builds and is a complete Icecast server |
 
 ## Layout
 
 ```
-src/ice_*.erl            one module per responsibility; module prefix ice_
-test/ice_*_tests.erl     eunit; drive the real wire protocol
-test/ice_test_helpers.erl boots a station on an ephemeral port; not a test module
-config/icecast.xml       the sample config, Icecast-shaped
+apps/ice/                the core: Icecast 2.4.4, and nothing else
+  src/ice_*.erl          one module per responsibility; module prefix ice_
+  src/ice_hooks.erl      the only extension point; every hook has an Icecast default
+  test/ice_*_tests.erl   eunit; drive the real wire protocol
+  test/ice_test_helpers.erl boots a station on an ephemeral port; not a test module
+  config/icecast.xml     the sample config, Icecast-shaped
+apps/ice_ext/            station-only features; depends on ice, never the reverse
+  src/ice_cluster*.erl   the cluster (see docs/adr/0001-...)
 docs/design.md           the design
 docs/superpowers/plans/  implementation plans, one file per plan
 ```
@@ -85,6 +90,10 @@ docs/superpowers/plans/  implementation plans, one file per plan
 
 - Four-space indent. `-spec` on every export. English user-visible strings.
 - Module prefix `ice_`; application `ice`; release `station`.
+- The core obeys the spec and nothing else: no module in `apps/ice` names an
+  extension, and `apps/ice` must pass the full suite with no extension loaded.
+  A station-only feature goes in `apps/ice_ext` and reaches the core only
+  through `ice_hooks`.
 - Config keys: hyphenated XML tags become underscore atoms (`queue_size`,
   `mp3_metadata_interval`). Attributes (`type`, `name`, `value`) are read
   from attributes; child elements of the same name are tolerated.

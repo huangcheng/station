@@ -26,7 +26,7 @@ stop(_State) ->
 config_path() ->
     case os:getenv("ICE_CONFIG") of
         P when is_list(P), P =/= "" -> P;
-        _ -> application:get_env(ice, config_file, "config/icecast.xml")
+        _ -> application:get_env(ice, config_file, "apps/ice/config/icecast.xml")
     end.
 
 start_supervisor() ->

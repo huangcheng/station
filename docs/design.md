@@ -57,9 +57,11 @@ ffmpeg inside the server.
 
 ```
 station/
-  rebar.config            release 0.1.0, no deps
+  rebar.config            releases station (core + extensions) and the core alone; no deps
+  apps/ice/               the core: Icecast 2.4.4, and nothing else
   config/icecast.xml      the sample config, Icecast-shaped
   src/
+    ice_hooks             the one extension point; every hook has an Icecast default
     ice_app, ice_sup
     ice_config            parses icecast.xml; re-read on SIGHUP
     ice_listener          N listen sockets (bind, TLS, shoutcast port+1),
@@ -86,7 +88,13 @@ station/
                           status-json.xsl, auth.xsl, admin XSL pages
     ice_log               error.log / access.log / playlist.log,
                           logsize / logarchive, reopen on HUP
+  apps/ice_ext/           station-only features, hooked in through ice_hooks
+    ice_cluster           peers, pg scope, the mount replay between nodes
+    ice_cluster_registry  peer mounts and the settings they carried
+    ice_cluster_hooks     the cluster's answers to the core's hooks
 ```
+
+The split is `docs/adr/0001-core-and-extensions-are-separate-apps.md`.
 
 ## Behaviour
 

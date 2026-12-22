@@ -58,14 +58,23 @@ with_station(Overrides, Fun) ->
         %% so a station may still be running with the previous test's
         %% config. Stop it here, or ensure_all_started would be a no-op and
         %% this test would silently run against the wrong config.
+        case lists:keyfind(ice_ext, 1, application:which_applications()) of
+            {ice_ext, _, _} -> application:stop(ice_ext);
+            false -> ok
+        end,
         case lists:keyfind(ice, 1, application:which_applications()) of
             {ice, _, _} -> application:stop(ice);
             false -> ok
         end,
         application:load(ice),
         {ok, _} = application:ensure_all_started(ice),
+        %% Extensions are optional for the core; the cluster tests need
+        %% them, and a core test is unaffected by their presence.
+        {ok, _} = application:ensure_all_started(ice_ext),
         Fun()
     after
+        application:stop(ice_ext),
+        application:unload(ice_ext),
         application:stop(ice),
         application:unload(ice),
         stop_peer_sources(),
@@ -469,7 +478,8 @@ write_peer_config(Name) ->
 %% call by name (spawn_source/2).
 -spec code_path() -> [string()].
 code_path() ->
-    [filename:join(code:lib_dir(ice), "ebin"), filename:dirname(code:which(?MODULE))].
+    [filename:join(code:lib_dir(App), "ebin") || App <- [ice, ice_ext]]
+    ++ [filename:dirname(code:which(?MODULE))].
 
 -spec peer_node() -> node().
 peer_node() ->
@@ -478,7 +488,7 @@ peer_node() ->
 %% Start the ice application on the peer node.
 -spec start_app_on(node()) -> {ok, [atom()]}.
 start_app_on(Node) ->
-    {ok, _} = erpc:call(Node, application, ensure_all_started, [ice]),
+    {ok, _} = erpc:call(Node, application, ensure_all_started, [ice_ext]),
     %% Wait for the peer's station to connect back to the origin, so a
     %% test that starts at once finds the cluster formed.
     await(fun() -> lists:member(Node, nodes()) end, true, 200),

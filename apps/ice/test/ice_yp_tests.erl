@@ -149,6 +149,9 @@ directory_error_test() ->
     Dir = start_directory([]),   %% no Sid header: the add fails
     Mount = [{'mount-name', "/live"}, {public, "1"}],
     ice_test_helpers:with_station([{directory, [{yp_url, Dir}]}, {'source-password', "pw"}, {mount, Mount}], fun() ->
+        %% A previous test's teardown may have posted a remove into this
+        %% mailbox after its own check; only this test's posts count.
+        _ = posts(),
         {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
         timer:sleep(1500),
         %% One add attempt, no touches.

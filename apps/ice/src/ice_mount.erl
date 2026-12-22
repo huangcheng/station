@@ -27,14 +27,10 @@
     next_id = 1 :: pos_integer(),
     title = <<>> :: binary(),
     fallback = undefined :: binary() | undefined,
-    dump :: file:fd() | undefined,
-    published = 0 :: integer()
+    dump :: file:fd() | undefined
 }).
 
 -define(DUMP_CHUNK, 65536).
-%% Byte counters are republished to peers at most this often; listener
-%% and title changes publish at once.
--define(PUBLISH_MIN_MS, 250).
 
 %% ------------------------------------------------------------------
 %% Lifecycle
@@ -233,7 +229,7 @@ init([Mount, Source, Props0, Kind]) ->
     Props = apply_mount_overrides(Mount, Props0),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
-    ice_mount_registry:announce(Mount, Props, portable_settings(Mount)),
+    ice_hooks:mount_up(Mount, self(), Props, portable_settings(Mount)),
     Dump = open_dump(Mount),
     erlang:monitor(process, Source),
     ice_auth:mount_event(add, Mount),
@@ -289,7 +285,8 @@ handle_call({subscribe, Pid, Peer, Agent, _NodeName}, _From, State) ->
             State1 = State#state{subscribers = Subs, next_id = max(State#state.next_id, Id + 1)},
             ok = ice_stats:bump({listeners, State#state.mount}),
             ok = ice_stats:bump(listeners),
-            {reply, {ok, Id, burst(State1), source_props(State#state.mount)}, publish_now(State1)}
+            ice_hooks:stats_changed(State#state.mount, [listeners, listener_connections]),
+            {reply, {ok, Id, burst(State1), source_props(State#state.mount)}, State1}
     end;
 handle_call(_Request, _From, State) ->
     {reply, ok, State}.
@@ -302,7 +299,8 @@ handle_cast({audio, Bytes}, State) ->
     State1 = ring_push(Bytes, State),
     lists:foreach(fun(P) -> P ! {audio, Bytes} end, maps:keys(State#state.subscribers)),
     ok = ice_stats:bump({bytes_read, M}, byte_size(Bytes)),
-    {noreply, publish_throttled(State1)};
+    ice_hooks:stats_changed(M, [bytes_read]),
+    {noreply, State1};
 handle_cast({title, Title}, State) ->
     ok = ice_stats:source_set(State#state.mount, <<"title">>, Title),
     lists:foreach(fun(P) -> P ! {title, Title} end, maps:keys(State#state.subscribers)),
@@ -310,16 +308,15 @@ handle_cast({title, Title}, State) ->
     %% playlistlog: "CLF-date|mount|listeners|metadata", as logging.c writes it.
     ice_log:playlist("~s|~ts|~B|~ts", [clf_time(), State#state.mount,
                                         map_size(State#state.subscribers), Title]),
-    {noreply, publish_now(State#state{title = Title})};
+    ice_hooks:stats_changed(State#state.mount, [title]),
+    {noreply, State#state{title = Title}};
 handle_cast({unsubscribe, Pid}, State) ->
-    {noreply, publish_now(drop(Pid, State))};
-handle_cast(publish, State) ->
-    %% ice_cluster asks local mounts to publish after a peer comes up.
-    {noreply, publish_now(State)};
+    {noreply, drop(Pid, State)};
 handle_cast({stats_bump, Key, N}, State) ->
-    %% A remote listener counts here: the home node owns the counters.
+    %% A listener on another node counts here: this node owns the counters.
     ok = ice_stats:bump({Key, State#state.mount}, N),
-    {noreply, publish_throttled(State)};
+    ice_hooks:stats_changed(State#state.mount, [Key]),
+    {noreply, State};
 handle_cast({set_fallback, Fallback}, State) ->
     {noreply, State#state{fallback = Fallback}};
 handle_cast({move_listeners, Dest}, State) ->
@@ -331,7 +328,7 @@ handle_cast(_Msg, State) ->
 handle_info({'DOWN', Ref, process, Pid, _}, #state{subscribers = Subs} = State)
   when is_map_key(Pid, Subs) ->
     case maps:get(Pid, Subs) of
-        {_, Ref, _, _, _} -> {noreply, publish_now(drop(Pid, State))};
+        {_, Ref, _, _, _} -> {noreply, drop(Pid, State)};
         _ -> {noreply, State}
     end;
 handle_info({'DOWN', _, process, Source, _}, #state{source = Source} = State) ->
@@ -359,7 +356,7 @@ terminate(_Reason, #state{mount = M, source = Source, subscribers = Subs, fallba
     ice_log:info("mount: ~ts down (~p); ~B listener(s) -> ~p", [M, _Reason, map_size(Subs), Dest]),
     lists:foreach(fun(P) -> P ! {mount_fallback, M, Dest} end, maps:keys(Subs)),
     ice_mount_registry:unregister(M),
-    ice_mount_registry:retract(M),
+    ice_hooks:mount_down(M, self()),
     ice_auth:mount_event(remove, M),
     ice_yp:mount_down(M),
     run_hook(M, on_disconnect),
@@ -503,36 +500,10 @@ drop(Pid, #state{subscribers = Subs} = State) ->
             ok = ice_stats:bump({listeners, State#state.mount}, -1),
             ok = ice_stats:bump(listeners, -1),
             demonitor(element(2, maps:get(Pid, Subs)), [flush]),
+            ice_hooks:stats_changed(State#state.mount, [listeners]),
             State#state{subscribers = Rest};
         error ->
             State
-    end.
-
-%% Publish this mount's counters and props to every peer, so each node
-%% renders the same numbers from its own table. Listener and title
-%% changes (publish_now) go at once; the byte counters that move on
-%% every chunk (publish_throttled) at most every ?PUBLISH_MIN_MS.
-publish_now(#state{mount = M} = State) ->
-    do_publish(M),
-    State#state{published = erlang:monotonic_time(millisecond)}.
-
-publish_throttled(#state{mount = M, published = At} = State) ->
-    Now = erlang:monotonic_time(millisecond),
-    case Now - At >= ?PUBLISH_MIN_MS of
-        true -> do_publish(M), State#state{published = Now};
-        false -> State
-    end.
-
-do_publish(M) ->
-    case ice_cluster:peers() of
-        [] -> ok;
-        Peers ->
-            Keys = [listeners, listener_peak, slow_listeners, bytes_read, bytes_sent],
-            Counters = [{K, ice_stats:get({K, M})} || K <- Keys] ++
-                       [{stream_start, ice_stats:get({stream_start, M})}],
-            Props = case ice_stats:get_source(M) of undefined -> #{}; P -> P end,
-            [P ! {stats_publish, M, Counters, Props} || P <- Peers],
-            ok
     end.
 
 ring_push(Bytes, #state{ring = Ring, ring_bytes = Total, burst_size = Max} = State) ->
