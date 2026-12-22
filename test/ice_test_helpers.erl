@@ -6,7 +6,11 @@
          render/1, basic/2, await/3]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
          start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1, get_body/1,
-         self_signed_cert/0, port/1]).
+         self_signed_cert/0, port/1, send_audio/2]).
+%% The peer node: a second station started with peer:start/1 by the cluster tests.
+-export([write_peer_config/0, code_path/0, start_app_on/1, peer_node/0, peer_port/0, peer_connect/0,
+         peer_source/2, peer_listen/1, peer_request/2, peer_request_full/2, send_peer_audio/2,
+         with_peer_config/2]).
 
 -define(STATION, ice_test_station).
 
@@ -49,6 +53,14 @@ with_station(Overrides, Fun) ->
     true = os:putenv("ICE_CONFIG", Path),
     put(?STATION, #{root => Root, logdir => LogDir, webroot => Web}),
     try
+        %% A test killed by an eunit timeout never reaches its after-block,
+        %% so a station may still be running with the previous test's
+        %% config. Stop it here, or ensure_all_started would be a no-op and
+        %% this test would silently run against the wrong config.
+        case lists:keyfind(ice, 1, application:which_applications()) of
+            {ice, _, _} -> application:stop(ice);
+            false -> ok
+        end,
         application:load(ice),
         {ok, _} = application:ensure_all_started(ice),
         Fun()
@@ -62,6 +74,7 @@ with_station(Overrides, Fun) ->
         erase(?STATION),
         file:del_dir_r(Root)
     end.
+
 
 -spec port() -> inet:port_number().
 port() ->
@@ -216,10 +229,15 @@ source(Mount, Headers) ->
                           "Authorization: Basic ", b64("source:" ++ Pass), "\r\n",
                           "Content-Type: audio/mpeg\r\n", Hdr, "\r\n"]),
     case gen_tcp:recv(S, 0, 2000) of
-        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, S};
+        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> put({ice_source, Mount}, S), {ok, S};
         {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
         Other -> gen_tcp:close(S), Other
     end.
+
+%% Send audio on the source socket a test opened for Mount.
+-spec send_audio(binary(), binary()) -> ok.
+send_audio(Mount, Bytes) ->
+    gen_tcp:send(get({ice_source, Mount}), Bytes).
 
 %% Open a listener connection and read the response head.
 -spec listen(binary()) -> {ok, gen_tcp:socket()} | {error, term()}.
@@ -413,6 +431,138 @@ await(F, Expected, Tries) ->
         Expected -> ok;
         _ when Tries > 0 -> receive after 20 -> await(F, Expected, Tries - 1) end;
         Other -> erlang:error({await_failed, Expected, Other})
+    end.
+
+%% ------------------------------------------------------------------
+%% The peer node (cluster tests). The origin is the eunit node; the peer
+%% is a separate Erlang node started with peer:start/1, running the same
+%% ice application from the test build with its own config and port.
+%% ------------------------------------------------------------------
+
+-define(PEER, "station_peer").
+-define(ORIGIN, 'station_test@localhost').
+
+%% The peer's icecast.xml: the base config plus a cluster naming the
+%% origin, and the fallback the cluster tests need (/live -> /fb). The
+%% peer's config never changes, so the peer's application is never
+%% restarted between tests. Returns {Path, Root} so the caller can clean up.
+-spec write_peer_config() -> {file:filename(), file:filename()}.
+write_peer_config() ->
+    Root = tmp_root(),
+    ok = file:make_dir(Root),
+    Path = filename:join(Root, "icecast.xml"),
+    Xml = render([{cluster, [{node, atom_to_list(?ORIGIN)}]},
+                  {mount, [{'mount-name', "/live"}, {'fallback-mount', "/fb"}]}],
+                 filename:join(Root, "log"), filename:join(Root, "web"), filename:join(Root, "admin")),
+    ok = file:write_file(Path, Xml),
+    {Path, Root}.
+
+%% The test build's ebin, passed to the peer with -pa.
+-spec code_path() -> string().
+code_path() ->
+    filename:join(code:lib_dir(ice), "ebin").
+
+-spec peer_node() -> node().
+peer_node() ->
+    list_to_atom(?PEER ++ "@localhost").
+
+%% Start the ice application on the peer node.
+-spec start_app_on(node()) -> {ok, [atom()]}.
+start_app_on(Node) ->
+    {ok, _} = erpc:call(Node, application, ensure_all_started, [ice]),
+    %% Wait for the peer's station to connect back to the origin, so a
+    %% test that starts at once finds the cluster formed.
+    await(fun() -> lists:member(Node, nodes()) end, true, 200),
+    {ok, [ice]}.
+
+-spec peer_port() -> inet:port_number().
+peer_port() ->
+    erpc:call(peer_node(), ice_listener, port, []).
+
+-spec peer_connect() -> {ok, gen_tcp:socket()} | {error, term()}.
+peer_connect() ->
+    gen_tcp:connect({127, 0, 0, 1}, peer_port(), [binary, {packet, raw}, {active, false}], 2000).
+
+%% source/2, listen/1, request/2 and send_audio/2 against the peer.
+-spec peer_source(binary(), #{binary() => binary()}) -> {ok, gen_tcp:socket()} | {error, term()}.
+peer_source(Mount, Headers) ->
+    source_on(peer_node(), Mount, Headers).
+
+-spec peer_listen(binary()) -> {ok, gen_tcp:socket()} | {error, term()}.
+peer_listen(Mount) ->
+    listen_on(peer_port(), Mount).
+
+-spec peer_request(string(), [{string(), string()}]) -> {ok, binary()} | {error, term()}.
+peer_request(Line, Headers) ->
+    case peer_request_full(Line, Headers) of
+        {ok, Status, Hdr, Body} -> {ok, <<Status/binary, "\r\n", (iolist_to_binary([[L, "\r\n"] || L <- Hdr]))/binary, "\r\n", Body/binary>>};
+        Err -> Err
+    end.
+
+-spec peer_request_full(string(), [{string(), string()}]) -> {ok, binary(), [binary()], binary()} | {error, term()}.
+peer_request_full(Line, Headers) ->
+    request_on(peer_port(), Line, Headers).
+
+-spec send_peer_audio(binary(), binary()) -> ok.
+send_peer_audio(Mount, Bytes) ->
+    gen_tcp:send(get({ice_peer_source, Mount}), Bytes).
+
+%% Run Fun with the origin's station up, configured to cluster with the peer.
+-spec with_peer_config([{atom() | string(), string() | [{atom() | string(), string()}]}], fun(() -> term())) -> term().
+with_peer_config(Overrides, Fun) ->
+    with_station([{cluster, [{node, ?PEER ++ "@localhost"}]} | Overrides], Fun).
+
+%% source/2 against a given node: the handshake runs on that node so the
+%% source socket belongs to the peer's node, as a real remote source would.
+source_on(Node, Mount, Headers) ->
+    Pass = case ice_config:mount(Mount) of
+        {ok, #{password := P}} -> P;
+        _ -> maps:get(source_password, ice_config:get(auth), "hackme")
+    end,
+    Hdr = [["ice-", K, ": ", V, "\r\n"] || {K, V} <- maps:to_list(Headers)],
+    Req = ["SOURCE ", Mount, " ICE/1.0\r\n",
+           "Authorization: Basic ", b64("source:" ++ Pass), "\r\n",
+           "Content-Type: audio/mpeg\r\n", Hdr, "\r\n"],
+    Socket = erpc:call(Node, fun connect_source/1, [Req]),
+    put({ice_peer_source, Mount}, Socket),
+    case erpc:call(Node, gen_tcp, recv, [Socket, 0, 2000]) of
+        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, Socket};
+        {ok, Bad} -> erpc:call(Node, gen_tcp, close, [Socket]), {error, {source_rejected, Bad}};
+        Other -> erpc:call(Node, gen_tcp, close, [Socket]), Other
+    end.
+
+connect_source(Req) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, ice_listener:port(), [binary, {packet, raw}, {active, false}], 2000),
+    ok = gen_tcp:send(S, Req),
+    S.
+
+%% listen/1 against a given port (the peer's listener).
+listen_on(Port, Mount) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 2000),
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, S};
+        {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
+        Other -> gen_tcp:close(S), Other
+    end.
+
+%% request_full/2 against a given port.
+request_on(Port, Line, Headers) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 2000),
+    Hdr = [[K, ": ", V, "\r\n"] || {K, V} <- Headers],
+    ok = gen_tcp:send(S, [Line, " HTTP/1.1\r\nHost: x\r\n", Hdr, "Connection: close\r\n\r\n"]),
+    case recv_all(S, 2000) of
+        {ok, Bin} ->
+            gen_tcp:close(S),
+            [Head, Body] = case binary:split(Bin, <<"\r\n\r\n">>) of
+                [H, B] -> [H, B];
+                [H] -> [H, <<>>]
+            end,
+            [StatusLine | HeaderLines] = binary:split(Head, <<"\r\n">>, [global]),
+            {ok, StatusLine, HeaderLines, Body};
+        Err ->
+            gen_tcp:close(S),
+            Err
     end.
 
 tmp_root() ->

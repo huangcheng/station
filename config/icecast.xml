@@ -46,4 +46,14 @@
         <loglevel>3</loglevel>
         <logsize>10000</logsize>
     </logging>
+
+    <!-- Cluster (station only; Icecast has no equivalent). Each node lists
+         the peers it connects to. The node must be named (-name/-sname) and
+         its distribution must be allowed to reach the peers. -->
+    <!--
+    <cluster>
+        <node>b.radio.example.com</node>
+        <node>c.radio.example.com</node>
+    </cluster>
+    -->
 </icecast>
