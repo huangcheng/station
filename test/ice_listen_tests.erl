@@ -23,6 +23,25 @@ listen_with_meta_test() ->
         gen_tcp:close(Src)
     end).
 
+%% A title set before a listener connects is in that listener's first
+%% metadata block: a late listener must hear what is playing now, not
+%% only the next change.
+title_seeded_for_new_listener_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}, {'mp3-metadata-interval', "16"}], fun() ->
+        {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
+        ok = ice_mount:set_title(<<"/live">>, <<"Now Playing">>),
+        {ok, L} = ice_test_helpers:connect(),
+        ok = gen_tcp:send(L, "GET /live HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\n\r\n"),
+        {ok, _Head} = gen_tcp:recv(L, 0, 2000),
+        ok = gen_tcp:send(Src, binary:copy(<<"x">>, 16)),
+        %% 16 audio bytes, then one metadata block: length byte + padded text.
+        {ok, Data} = gen_tcp:recv(L, 0, 3000),
+        Expected = binary:match(Data, <<"StreamTitle='Now Playing';">>),
+        ?assertNotEqual(nomatch, Expected),
+        gen_tcp:close(L),
+        gen_tcp:close(Src)
+    end).
+
 no_source_test() ->
     ice_test_helpers:with_station([], fun() ->
         {ok, L} = ice_test_helpers:connect(),

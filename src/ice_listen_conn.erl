@@ -112,7 +112,8 @@ move_to(Socket, _From, Dest, State, Headers, New) ->
             State1 = monitor_mount(#client{socket = Socket, mount = Dest, id = NewId,
                                            metaint = metaint(Headers, Dest), queue_size = Queue,
                                            headers = Headers, mount_pid = NewPid,
-                                           peer = State#client.peer, agent = State#client.agent}, NewPid),
+                                           peer = State#client.peer, agent = State#client.agent,
+                                           pending_title = maps:get(<<"title">>, Props, <<>>)}, NewPid),
             _ = inet_setopts(Socket, [{active, once}]),
             case send_framed(Burst, State1) of
                 {ok, State2} -> loop(Socket, Dest, NewId, State2);
@@ -136,7 +137,8 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
             State = (monitor_mount(#client{socket = Socket, mount = Mount, id = Id,
                                            metaint = metaint(Headers, Mount), queue_size = Queue,
                                            headers = Headers, mount_pid = MountPid,
-                                           peer = Peer, agent = Agent}, MountPid)),
+                                           peer = Peer, agent = Agent,
+                                           pending_title = maps:get(<<"title">>, Props, <<>>)}, MountPid)),
             %% URL-auth timelimit, then the mount's max-listener-duration:
             %% whichever comes first closes the listener.
             Timers = [T || T <- [Timelimit, max_duration(Mount)], T =/= undefined],
@@ -253,11 +255,12 @@ loop(Socket, Mount, Id, State) ->
             ok = ice_mount:unsubscribe(Mount, self()),
             case ice_mount:subscribe(Dest, self(), State#client.peer, State#client.agent,
                                      atom_to_binary(node(), utf8)) of
-                {ok, NewId, Burst, _Props} ->
+                {ok, NewId, Burst, NewProps} ->
                     erlang:put(ice_backlog, 0),
                     MovePid = ice_mount:whereis_mount(Dest),
                     State0 = monitor_mount(State#client{mount = Dest, id = NewId, offset = 0,
-                                                        metaint = metaint([], Dest), mount_pid = MovePid}, MovePid),
+                                                        metaint = metaint([], Dest), mount_pid = MovePid,
+                                                        pending_title = maps:get(<<"title">>, NewProps, <<>>)}, MovePid),
                     case send_framed(Burst, State0) of
                         {ok, State1} -> loop(Socket, Dest, NewId, State1);
                         stop -> finish(Dest, State0)
