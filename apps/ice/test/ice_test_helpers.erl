@@ -49,7 +49,15 @@ with_station(Overrides, Fun) ->
     [ok = file:write_file(filename:join(Web, N), C)
      || {T, Files} <- Overrides, tag(T) =:= "web_files", {N, C} <- Files],
     Path = filename:join(Root, "icecast.xml"),
-    ok = file:write_file(Path, render(Overrides, LogDir, Web, Admin)),
+    Xml = iolist_to_binary(render(Overrides, LogDir, Web, Admin)),
+    ok = file:write_file(Path, Xml),
+    %% The app parses this in another process; a truncated document is a
+    %% harness bug, so catch it here with the path in the error.
+    case file:read_file(Path) of
+        {ok, Xml} -> ok;
+        {ok, Other} -> error({config_readback_differs, Path, byte_size(Xml), byte_size(Other)});
+        E -> error({config_readback, Path, E})
+    end,
     Old = os:getenv("ICE_CONFIG"),
     true = os:putenv("ICE_CONFIG", Path),
     put(?STATION, #{root => Root, logdir => LogDir, webroot => Web}),
