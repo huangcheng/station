@@ -3,6 +3,30 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+-record(fd, {path :: file:filename(), handle :: file:fd() | undefined}).
+
+%% A failed write must not crash the logger: a streaming server keeps
+%% serving when its log cannot be written, and the logger must still be
+%% alive to try the next line and to reopen. The failure is injected in
+%% the logger's own process (the handle must be closed by its owner), so
+%% this is a real write on a dead handle, as after an I/O error.
+write_failure_does_not_kill_logger_test() ->
+    ice_test_helpers:with_station([], fun() ->
+        %% Close the access handle behind the logger's back, in its process.
+        Close = fun(S) -> #fd{handle = H} = element(7, S), _ = file:close(H), S end,
+        sys:replace_state(ice_log, Close),
+        ice_log:access("a line that cannot be written"),
+        timer:sleep(100),
+        ?assert(is_process_alive(whereis(ice_log))),
+        %% And it logs again once the handles are reopened.
+        ice_log:reopen(),
+        ice_log:access("a line after reopen"),
+        timer:sleep(100),
+        ?assert(is_process_alive(whereis(ice_log))),
+        {ok, Bin} = file:read_file(filename:join(ice_test_helpers:logdir(), "access.log")),
+        ?assertNotEqual(nomatch, binary:match(Bin, <<"a line after reopen">>))
+    end).
+
 log_test() ->
     ice_test_helpers:with_station([], fun() ->
         ice_log:info("hello ~p", [1]),

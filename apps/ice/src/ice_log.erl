@@ -197,14 +197,35 @@ write_fd(playlist, #state{playlist = Fd} = S, Line) -> put_fd(S, Fd, Line, fun(F
 
 put_fd(S, undefined, _Line, _Set) -> {undefined, S};
 put_fd(#state{size_kb = KB, archive = Archive} = S, #fd{path = Path, handle = H} = Fd, Line, Set) ->
-    ok = file:write(H, [stamp(), Line, "\n"]),
-    %% Rotate after the write that pushed the file past the cap.
-    case rotate(Path, H, KB, Archive) of
-        {ok, H1} ->
-            Fd1 = Fd#fd{handle = H1},
-            {Fd1, Set(Fd1)};
-        {error, _} ->
+    %% A failed write (disk full, a bad handle) drops the line and keeps
+    %% the logger alive: a streaming server must not be taken down by its
+    %% own log, and the logger has to be there to try the next line. The
+    %% failure is reported to the error logger once per fd, not to the
+    %% file that just failed.
+    case file:write(H, [stamp(), Line, "\n"]) of
+        ok ->
+            %% Rotate after the write that pushed the file past the cap.
+            case rotate(Path, H, KB, Archive) of
+                {ok, H1} ->
+                    Fd1 = Fd#fd{handle = H1},
+                    {Fd1, Set(Fd1)};
+                {error, _} ->
+                    {Fd, S}
+            end;
+        {error, Reason} ->
+            report_write_failure(Path, Reason),
             {Fd, S}
+    end.
+
+%% One error-logger line per path, so a full disk does not flood.
+report_write_failure(Path, Reason) ->
+    Key = {ice_log_write_failed, Path},
+    case erlang:get(Key) of
+        Reason -> ok;
+        _ ->
+            erlang:put(Key, Reason),
+            logger:error("log: cannot write ~ts: ~p (further failures to this file are not reported)",
+                         [Path, Reason])
     end.
 
 stamp() ->
