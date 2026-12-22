@@ -8,7 +8,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/4, attach/3, attach/4, detach/1, push/2, subscribe/2, unsubscribe/2,
+-export([start_link/4, attach/3, attach/4, detach/1, push/2, subscribe/2, subscribe/5, unsubscribe/2,
          listeners/1, listener_count/1, set_title/2, title/1, whereis_mount/1, ping/1,
          set_fallback/2, move_listeners/2, kill_listener/2, fallback/1, override_back/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -21,7 +21,9 @@
     ring = queue:new() :: queue:queue(binary()),
     ring_bytes = 0 :: non_neg_integer(),
     burst_size :: pos_integer(),
-    subscribers = #{} :: #{pid() => {Id :: pos_integer(), reference()}},
+    %% subscriber pid => {Id, MonitorRef, Since, Peer, Agent}
+    subscribers = #{} :: #{pid() => {Id :: pos_integer(), reference(), erlang:monotonic_time(),
+                                      binary(), binary()}},
     next_id = 1 :: pos_integer(),
     title = <<>> :: binary(),
     fallback = undefined :: binary() | undefined,
@@ -121,7 +123,7 @@ set_title(Mount, Title) ->
 title(Mount) ->
     case whereis_mount(Mount) of
         undefined -> <<>>;
-        Pid -> gen_server:call(Pid, title)
+        Pid -> call(Pid, title, <<>>)
     end.
 
 %% ------------------------------------------------------------------
@@ -133,9 +135,16 @@ title(Mount) ->
 -spec subscribe(binary(), pid()) -> {ok, Id :: pos_integer(), Burst :: binary(), Props :: map()} |
                                     {error, full | no_mount}.
 subscribe(Mount, Pid) ->
+    subscribe(Mount, Pid, <<>>, <<>>, <<>>).
+
+%% Peer is the listener's address and Agent its user-agent as sent, kept
+%% for /admin/listclients. NodeName is the listener's node.
+-spec subscribe(binary(), pid(), binary(), binary(), binary()) ->
+          {ok, Id :: pos_integer(), Burst :: binary(), Props :: map()} | {error, full | no_mount}.
+subscribe(Mount, Pid, Peer, Agent, NodeName) ->
     case whereis_mount(Mount) of
         undefined -> {error, no_mount};
-        MountPid -> gen_server:call(MountPid, {subscribe, Pid})
+        MountPid -> gen_server:call(MountPid, {subscribe, Pid, Peer, Agent, NodeName})
     end.
 
 -spec unsubscribe(binary(), pid()) -> ok.
@@ -158,7 +167,11 @@ listeners(Mount) ->
 fallback(Mount) ->
     case whereis_mount(Mount) of
         undefined -> undefined;
-        Pid -> gen_server:call(Pid, fallback)
+        Pid ->
+            %% A mount that was killed can still be in the registry for
+            %% the moment before its monitor drops it; a call to it then
+            %% exits, which must not take the resolver down with it.
+            call(Pid, fallback, undefined)
     end.
 
 %% Called by ice_fallback:override when this mount's fallbacks hold listeners.
@@ -192,8 +205,15 @@ kill_listener(Mount, Id) ->
 listener_count(Mount) ->
     case whereis_mount(Mount) of
         undefined -> 0;
-        Pid -> gen_server:call(Pid, listener_count)
+        Pid -> call(Pid, listener_count, 0)
     end.
+
+%% A call to a mount whose pid a kill left stale in the registry for a
+%% moment exits instead of answering; callers that only read an answer
+%% get Default rather than a crash.
+call(Pid, Request, Default) ->
+    try gen_server:call(Pid, Request)
+    catch exit:_ -> Default end.
 
 %% ------------------------------------------------------------------
 
@@ -217,9 +237,12 @@ init([Mount, Source, Props0, Kind]) ->
 handle_call(ping, _From, State) -> {reply, pong, State};
 handle_call(title, _From, State) -> {reply, State#state.title, State};
 handle_call(listener_count, _From, State) -> {reply, map_size(State#state.subscribers), State};
+%% {Id, Peer, Agent, ConnectedSeconds} for admin listclients, in id order.
 handle_call(listeners, _From, State) ->
     Now = erlang:monotonic_time(),
-    {reply, lists:sort([{Id, P, (Now - Since) div 1000000000} || {P, {Id, _, Since}} <- maps:to_list(State#state.subscribers)]), State};
+    Rows = [{Id, Peer, Agent, (Now - Since) div 1000000000}
+            || {_P, {Id, _, Since, Peer, Agent}} <- maps:to_list(State#state.subscribers)],
+    {reply, lists:sort(Rows), State};
 handle_call(fallback, _From, State) ->
     {reply, State#state.fallback, State};
 handle_call({resume_listeners, Same}, _From, State) ->
@@ -230,14 +253,14 @@ handle_call({resume_listeners, Same}, _From, State) ->
 handle_call(is_file_source, _From, State) ->
     {reply, maps:get(<<"user_agent">>, source_props(State#state.mount), <<>>) =:= <<"Fallback">>, State};
 handle_call({kill_listener, Id}, _From, State) ->
-    case [{P, Ref} || {P, {I, Ref, _}} <- maps:to_list(State#state.subscribers), I =:= to_int(Id)] of
+    case [{P, Ref} || {P, {I, Ref, _, _, _}} <- maps:to_list(State#state.subscribers), I =:= to_int(Id)] of
         [{P, _} | _] ->
             P ! {kick, State#state.mount},
             {reply, ok, drop(P, State)};
         [] ->
             {reply, error, State}
     end;
-handle_call({subscribe, Pid}, _From, State) ->
+handle_call({subscribe, Pid, Peer, Agent, _NodeName}, _From, State) ->
     case full(State) of
         true ->
             {reply, {error, full}, State};
@@ -248,7 +271,7 @@ handle_call({subscribe, Pid}, _From, State) ->
                 error ->
                     Id0 = State#state.next_id,
                     Ref0 = monitor(process, Pid),
-                    Entry = {Id0, Ref0, erlang:monotonic_time()},
+                    Entry = {Id0, Ref0, erlang:monotonic_time(), Peer, Agent},
                     Subs0 = maps:put(Pid, Entry, State#state.subscribers),
                     {Subs0, Id0}
             end,
@@ -297,7 +320,7 @@ handle_cast(_Msg, State) ->
 handle_info({'DOWN', Ref, process, Pid, _}, #state{subscribers = Subs} = State)
   when is_map_key(Pid, Subs) ->
     case maps:get(Pid, Subs) of
-        {_, Ref} -> {noreply, drop(Pid, State)};
+        {_, Ref, _, _, _} -> {noreply, publish_now(drop(Pid, State))};
         _ -> {noreply, State}
     end;
 handle_info({'DOWN', _, process, Source, _}, #state{source = Source} = State) ->
@@ -306,8 +329,18 @@ handle_info({'DOWN', _, process, Source, _}, #state{source = Source} = State) ->
 handle_info(_Info, State) ->
     {noreply, State}.
 
-terminate(_Reason, #state{mount = M, subscribers = Subs, fallback = FB, dump = Dump}) ->
+terminate(_Reason, #state{mount = M, source = Source, subscribers = Subs, fallback = FB, dump = Dump}) ->
     close_dump(Dump),
+    %% The mount is the source's owner on the wire: when the mount stops
+    %% (killsource, a takeover), the source connection closes with it, as
+    %% Icecast's command_kill_source destroys the source client. The
+    %% source is only monitored, so it would otherwise keep streaming
+    %% into a mount that no longer exists. A source that is already gone
+    %% (it caused this terminate) is skipped.
+    case is_process_alive(Source) of
+        true -> exit(Source, shutdown);
+        false -> ok
+    end,
     Dest = case ice_fallback:resolve(M, FB, [M]) of
         {mount, D} -> D;
         _ -> none

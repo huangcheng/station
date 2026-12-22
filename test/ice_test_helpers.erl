@@ -9,8 +9,8 @@
          self_signed_cert/0, port/1, send_audio/2]).
 %% The peer node: a second station started with peer:start/1 by the cluster tests.
 -export([write_peer_config/0, code_path/0, start_app_on/1, peer_node/0, peer_port/0, peer_connect/0,
-         peer_source/2, peer_listen/1, peer_listen_head/1, peer_request/2, peer_request_full/2,
-         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2, reconnect/1]).
+         peer_source/2, peer_listen/1, peer_listen_head/1, peer_listen_head/2, peer_request/2, peer_request_full/2,
+         send_peer_audio/2, with_peer_config/2, spawn_source/2, send_to_source/2, reconnect/1, stop_peer_sources/0]).
 
 -define(STATION, ice_test_station).
 
@@ -503,10 +503,16 @@ peer_listen(Mount) ->
 %% test can assert on the head without reading it twice.
 -spec peer_listen_head(binary()) -> {ok, gen_tcp:socket(), binary()} | {error, term()}.
 peer_listen_head(Mount) ->
+    peer_listen_head(Mount, <<>>).
+
+%% peer_listen_head/1 with a User-Agent header (empty sends none).
+-spec peer_listen_head(binary(), binary()) -> {ok, gen_tcp:socket(), binary()} | {error, term()}.
+peer_listen_head(Mount, Agent) ->
     ok = await(fun() -> erpc:call(peer_node(), ice_mount_registry, whereis, [Mount]) end,
                ice_mount:whereis_mount(Mount), 150),
     {ok, S} = peer_connect(),
-    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
+    UA = case Agent of <<>> -> []; _ -> ["User-Agent: ", Agent, "\r\n"] end,
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n", UA, "\r\n"]),
     case gen_tcp:recv(S, 0, 2000) of
         {ok, <<"HTTP/1.0 200 OK", _/binary>> = Head} -> {ok, S, Head};
         {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};

@@ -12,6 +12,9 @@
 
 -behaviour(gen_server).
 
+%% This module's whereis/1 shadows the BIF; make every bare call the local one.
+-compile({no_auto_import, [whereis/1]}).
+
 -export([start_link/0, whereis/1, register/2, unregister/1, announce/2, retract/1, remote_mounts/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -69,7 +72,7 @@ remote_mounts() ->
 %% ------------------------------------------------------------------
 
 init([]) ->
-    %% erlang:whereis/1: this module's own whereis/1 shadows the builtin.
+    %% erlang:whereis/1: the process registry, not the mount table.
     Owner = case erlang:whereis(ice_sup) of undefined -> self(); Pid -> Pid end,
     case ets:info(?TABLE) of
         undefined -> ets:new(?TABLE, [named_table, public, set, {read_concurrency, true}, {heir, Owner, none}]);
@@ -112,9 +115,8 @@ handle_cast({mount_down, Mount, Pid}, #{remote := Remote} = State) ->
     %% Only the mount's own node may retract it; a stale message from a
     %% previous incarnation of the name must not drop a live one.
     case maps:find(Mount, Remote) of
-        {ok, {Pid, _}} ->
+        {ok, {Pid, Ref}} ->
             ets:delete(?REMOTE, Mount),
-            {Ref, _} = maps:get(Mount, Remote),
             erlang:demonitor(Ref, [flush]),
             ice_stats:source_remote_down(Mount),
             {noreply, State#{remote := maps:remove(Mount, Remote)}};

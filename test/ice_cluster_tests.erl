@@ -127,12 +127,15 @@ moveclients_across_nodes() ->
 listclients_across_nodes() ->
     ice_test_helpers:with_peer_config([], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
-        {ok, L} = ice_test_helpers:peer_listen(<<"/live">>),
-        Found = ice_test_helpers:await(
-                  fun() -> has_listeners_row(ice_test_helpers:request("GET /admin/listclients?mount=/live",
-                                                                      [basic("admin", "hackme")])) end,
-                  true, 100),
-        ?assertEqual(true, Found),
+        {ok, L, _Head} = ice_test_helpers:peer_listen_head(<<"/live">>, <<"cluster-listener/1">>),
+        Resp = fun() -> ice_test_helpers:request("GET /admin/listclients?mount=/live",
+                                                 [basic("admin", "hackme")]) end,
+        ok = ice_test_helpers:await(fun() -> has_listeners_row(Resp()) end, true, 100),
+        {ok, Body} = Resp(),
+        %% The docs' listclients shows each listener's own IP and user
+        %% agent, which for a cluster live on the listener's node.
+        ?assertNotEqual(nomatch, binary:match(Body, <<"<UserAgent>cluster-listener/1</UserAgent>">>)),
+        ?assertEqual(nomatch, binary:match(Body, <<"<UserAgent>Unknown</UserAgent>">>)),
         {ok, _} = ice_test_helpers:request("GET /admin/killclient?mount=/live&id=1", [basic("admin", "hackme")]),
         ?assertEqual({error, closed}, gen_tcp:recv(L, 0, 5000))
     end).

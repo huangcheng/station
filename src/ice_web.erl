@@ -53,6 +53,10 @@ route(Socket, Method, P, Headers, Peer) ->
 %% ------------------------------------------------------------------
 
 route_missing(Socket, Method, Path, Headers, Peer) ->
+    Agent = case ice_http:header(Headers, <<"user-agent">>) of
+                undefined -> <<"Unknown">>;
+                A -> A
+            end,
     case ice_relay:wake(alias(Path)) of
         true ->
             wait_and_stream(Socket, Method, Path, Headers, Peer, 20);
@@ -60,7 +64,7 @@ route_missing(Socket, Method, Path, Headers, Peer) ->
             case ice_fallback:resolve(alias(Path)) of
                 {mount, Dest} ->
                     ok = ice_stats:bump(listener_connections),
-                    ice_listen_conn:move_to_new(Socket, Dest, Headers);
+                    ice_listen_conn:move_to_new(Socket, Dest, Headers, Peer, Agent);
                 {file, File} ->
                     case ice_file_source:ensure(alias(Path), File) of
                         {ok, _} -> ice_listen_conn:handle(Socket, Method, alias(Path), Headers, Peer);

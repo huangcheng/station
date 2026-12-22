@@ -265,11 +265,13 @@ xml_response(Socket, Status, Body) ->
 xml_response_body(Root, Children) ->
     [<<"<">>, Root, <<">">>, Children, <<"</">>, Root, <<">">>].
 
+%% Each listener's own IP and user agent, as the docs' listclients shows;
+%% in a cluster they may be on another node than the mount.
 listclients(Mount) ->
     Listeners = ice_mount:listeners(Mount),
-    Items = [["<listener><IP>127.0.0.1</IP><UserAgent>Unknown</UserAgent><Connected>",
+    Items = [["<listener><IP>", escape(Peer), "</IP><UserAgent>", escape(Agent), "</UserAgent><Connected>",
               integer_to_binary(Secs), "</Connected><ID>", integer_to_binary(Id),
-              "</ID></listener>"] || {Id, _Pid, Secs} <- Listeners],
+              "</ID></listener>"] || {Id, Peer, Agent, Secs} <- Listeners],
     xml_response_body(<<"icestats">>,
         [["<source mount=\"", escape(Mount), "\"><Listeners>",
           integer_to_binary(length(Listeners)), "</Listeners>"], Items, ["</source>"]]).

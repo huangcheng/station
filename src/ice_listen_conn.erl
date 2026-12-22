@@ -7,7 +7,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_listen_conn).
 
--export([handle/5, move_to_new/3]).
+-export([handle/5, move_to_new/5]).
 
 -define(MAX_META_BYTES, (255 * 16)).
 
@@ -27,6 +27,8 @@ inet_setopts(Socket, Opts) ->
     headers = [] :: [{binary(), binary()}],
     mount_pid :: pid() | undefined,
     mount_ref = undefined :: reference() | undefined,
+    peer = <<>> :: binary(),
+    agent = <<>> :: binary(),
     queue_size :: pos_integer(),
     started :: erlang:monotonic_time()
 }).
@@ -39,7 +41,7 @@ handle(Socket, Method, Mount, Headers, Peer) ->
         undefined -> <<"Unknown">>;
         A -> A
     end,
-    case ice_mount:subscribe(Mount, self()) of
+    case ice_mount:subscribe(Mount, self(), Peer, Agent, atom_to_binary(node(), utf8)) of
         {ok, Id, Burst, Props} ->
             %% Authenticate before sending anything. A rejection undoes the
             %% subscribe so the listener count stays honest.
@@ -57,7 +59,8 @@ handle(Socket, Method, Mount, Headers, Peer) ->
             case ice_fallback:when_full(Mount) andalso ice_fallback:resolve(Mount) of
                 {mount, Dest} ->
                     ice_stats:bump(listener_connections),
-                    move_to(Socket, Mount, Dest, #client{socket = Socket, headers = Headers}, Headers, true);
+                    move_to(Socket, Mount, Dest, #client{socket = Socket, headers = Headers,
+                                                         peer = Peer, agent = Agent}, Headers, true);
                 _ ->
                     ice_http:respond(Socket, <<"503 Service Unavailable">>, [], <<"Server is full\n">>)
             end;
@@ -80,9 +83,9 @@ not_found(Socket) ->
 
 %% A listener that arrived while the mount had no source and was routed
 %% here by the fallback chain: send Dest's head and stream from it.
--spec move_to_new(ice_http:socket(), binary(), [{binary(), binary()}]) -> ok.
-move_to_new(Socket, Dest, Headers) ->
-    move_to(Socket, Dest, Dest, #client{socket = Socket}, Headers, true).
+-spec move_to_new(ice_http:socket(), binary(), [{binary(), binary()}], binary(), binary()) -> ok.
+move_to_new(Socket, Dest, Headers, Peer, Agent) ->
+    move_to(Socket, Dest, Dest, #client{socket = Socket, peer = Peer, agent = Agent}, Headers, true).
 
 %% Wait up to Tries*100ms for Mount to be served by a process other
 %% than Old. Old = undefined means any mount will do.
@@ -101,14 +104,15 @@ move_to(Socket, From, Dest, State, Headers) ->
     move_to(Socket, From, Dest, State, Headers, false).
 
 move_to(Socket, _From, Dest, State, Headers, New) ->
-    case ice_mount:subscribe(Dest, self()) of
+    case ice_mount:subscribe(Dest, self(), State#client.peer, State#client.agent, atom_to_binary(node(), utf8)) of
         {ok, NewId, Burst, Props} ->
             New andalso ice_http:send(Socket, response_head(Dest, Headers, Props)),
             #{queue_size := Queue} = ice_config:get(limits),
             NewPid = ice_mount:whereis_mount(Dest),
             State1 = monitor_mount(#client{socket = Socket, mount = Dest, id = NewId,
                                            metaint = metaint(Headers, Dest), queue_size = Queue,
-                                           headers = Headers, mount_pid = NewPid}, NewPid),
+                                           headers = Headers, mount_pid = NewPid,
+                                           peer = State#client.peer, agent = State#client.agent}, NewPid),
             _ = inet_setopts(Socket, [{active, once}]),
             case send_framed(Burst, State1) of
                 {ok, State2} -> loop(Socket, Dest, NewId, State2);
@@ -131,7 +135,8 @@ start_stream(Socket, Method, Mount, Headers, Peer, Agent, Timelimit, Id, Burst, 
             MountPid = ice_mount:whereis_mount(Mount),
             State = (monitor_mount(#client{socket = Socket, mount = Mount, id = Id,
                                            metaint = metaint(Headers, Mount), queue_size = Queue,
-                                           headers = Headers, mount_pid = MountPid}, MountPid)),
+                                           headers = Headers, mount_pid = MountPid,
+                                           peer = Peer, agent = Agent}, MountPid)),
             %% URL-auth timelimit, then the mount's max-listener-duration:
             %% whichever comes first closes the listener.
             Timers = [T || T <- [Timelimit, max_duration(Mount)], T =/= undefined],
@@ -246,7 +251,8 @@ loop(Socket, Mount, Id, State) ->
             %% /admin/moveclients: leave this mount and join Dest, which the
             %% admin has verified is live. The new burst goes out framed.
             ok = ice_mount:unsubscribe(Mount, self()),
-            case ice_mount:subscribe(Dest, self()) of
+            case ice_mount:subscribe(Dest, self(), State#client.peer, State#client.agent,
+                                     atom_to_binary(node(), utf8)) of
                 {ok, NewId, Burst, _Props} ->
                     erlang:put(ice_backlog, 0),
                     MovePid = ice_mount:whereis_mount(Dest),

@@ -67,4 +67,36 @@ curl -s -u admin:hackme "http://127.0.0.1:8000/admin/metadata?mount=/live&mode=u
 Send the server `SIGHUP` to re-read `icecast.xml` and reopen the logs. A
 config that fails to parse leaves the previous one running and logs the error.
 
+## Cluster
+
+`<cluster>` is a station-only element (Icecast has no equivalent): it names
+the Erlang nodes this node connects to. A source that connects to one node is
+served, with the same stats and admin API, on every node.
+
+```xml
+<cluster>
+    <node>b.radio.example.com</node>
+    <node>c.radio.example.com</node>
+</cluster>
+```
+
+Each node lists its own peers. The node must be named (`-name`/`-sname`; the
+release's `vm.args` uses `-sname station@localhost`) and its distribution must
+be allowed to reach them: `vm.args` pins `inet_dist_use_interface` to the
+loopback address, so a multi-host cluster changes that line. Nodes must share
+the Erlang cookie. A node without `<cluster>` connects to nothing and behaves
+as a single server.
+
+Shared across the cluster: the mount list (a listener, a fallback chain or an
+admin call on any node finds a mount wherever its source connected), and each
+mount's statistics, which the source's node owns and publishes to the others.
+Per node: `<hostname>`, `<mount>` blocks (a block applies on the node the
+source connects to), logs, and YP listing (only the source's node lists a
+mount, so the directory has one entry with one listener count).
+
+When a source's node is lost, listeners on other nodes follow the fallback
+chain configured on their own node. There is no replication of a mount's
+audio: Icecast promises a listener the fallback chain on source loss, and a
+cluster does not promise more.
+
 Examples use `radio.example.com`; do not commit operator hostnames.
