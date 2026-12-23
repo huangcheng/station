@@ -9,6 +9,8 @@
 #   3. listclients on b shows the listener's own user agent
 #   4. killing a's mount makes b's listener follow the fallback that is
 #      configured ONLY on a (the mount's settings travel with it)
+#   5. program (the release's own source client) streams a music
+#      directory into a, and a listener on b hears it
 #
 # Usage: scripts/e2e-cluster.sh
 # Requires: ffmpeg, curl. Leaves logs in a temp dir printed at the end.
@@ -79,8 +81,21 @@ XML
 write_cfg a "$PORT_A" b '    <mount><mount-name>/live</mount-name><fallback-mount>/fb</fallback-mount></mount>'
 write_cfg b "$PORT_B" a ''
 
+say "a music directory for program (generated, under the temp dir)"
+mkdir -p "$WORK/music"
+ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:duration=20" \
+    -metadata title="Program One" -c:a flac "$WORK/music/one.flac"
+ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=550:duration=20" \
+    -metadata title="Program Two" -c:a flac "$WORK/music/two.flac"
+
 say "boot both nodes"
-(cd "$WORK/rel-a" && ICE_CONFIG="$WORK/node-a.xml" ./bin/station daemon)
+# node a also runs program: the release's own source client, reading the
+# music directory and pushing a SOURCE into a's own server.
+(cd "$WORK/rel-a" && ICE_CONFIG="$WORK/node-a.xml" \
+    PROGRAM_DIR="$WORK/music" PROGRAM_URL="http://127.0.0.1:$PORT_A" \
+    PROGRAM_MOUNT="/program" PROGRAM_PASSWORD="$PASS" PROGRAM_ADMIN_PASSWORD="$PASS" \
+    PROGRAM_NAME="program e2e" PROGRAM_ORDER="sorted" PROGRAM_SCAN_MS=1000 \
+    ./bin/station daemon)
 sleep 4
 (cd "$WORK/rel-b" && ICE_CONFIG="$WORK/node-b.xml" ./bin/station daemon)
 for _ in $(seq 1 20); do
@@ -135,6 +150,27 @@ FB_AFTER=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
 [[ "$FB_AFTER" != "" ]] || die "b has no /fb"
 curl -s -o /dev/null "http://127.0.0.1:$PORT_A/status.xsl" || die "a did not survive its mount's crash"
 ok "b moved its listener(s) to /fb (before: ${FB_BEFORE:-0}, after: $FB_AFTER); a is still up"
+
+say "5. program (in the release) streams the music dir; a listener on b hears it"
+for _ in $(seq 1 30); do
+    P_B=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
+          | awk '/<source mount="\/program"/,/<\/source>/' | grep -oE '<server_name>[^<]*' | head -1)
+    [[ -n "$P_B" ]] && break
+    sleep 0.5
+done
+[[ "$P_B" == "<server_name>program e2e" ]] || die "node b does not see /program from a (got: ${P_B:-none})"
+ok "b sees /program from a: $P_B"
+PROG=$( (curl -s --max-time 3 "http://127.0.0.1:$PORT_B/program" || true) | wc -c | tr -d ' ')
+[[ "$PROG" -gt 5000 ]] || die "listener on b received only $PROG bytes from /program"
+ok "listener on b received $PROG bytes from /program"
+PT=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
+     | awk '/<source mount="\/program"/,/<\/source>/' | grep -oE '<title>[^<]*' | head -1)
+# Either track: the 20 s clip may already have rolled on by the time we ask.
+case "$PT" in
+    "<title>Program One"|"<title>Program Two") ;;
+    *) die "program's title not on the mount (got: ${PT:-none})" ;;
+esac
+ok "title on the mount: $PT"
 
 echo
 echo "ALL CHECKS PASSED"
