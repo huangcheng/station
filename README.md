@@ -84,6 +84,23 @@ curl -s -u admin:hackme "http://127.0.0.1:8000/admin/metadata?mount=/live&mode=u
 Send the server `SIGHUP` to re-read `icecast.xml` and reopen the logs. A
 config that fails to parse leaves the previous one running and logs the error.
 
+## Upgrades
+
+Every `gen_server` implements `code_change/3` and a patch is applied in
+place with `release_handler`, so listeners keep their sockets across a
+version switch:
+
+```bash
+./scripts/build-release.sh          # fresh install -> _build/releases/station-<vsn>.tar.gz
+./scripts/prepare-upgrade.sh 0.1.1  # patch against the installed 0.1.0
+RELEASE_ROOT="$HOME/station" ./scripts/upgrade.sh 0.1.1
+```
+
+Compatible patches only — module code, no change to startup, supervision,
+`vm.args` or the app layout; anything else is a fresh install. The policy,
+the refusals and the Docker caveat are in [`deploy/UPGRADES.md`](deploy/UPGRADES.md).
+`./scripts/test-upgrade.sh` proves a live relup with a real source and listener.
+
 ## playout — stream a music directory
 
 `playout` is a separate application (`apps/playout`) and a separate source

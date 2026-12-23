@@ -60,3 +60,18 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://radio.example.com/status.xsl
 curl -sS https://radio.example.com/status-json.xsl | jq '.icestats.source | {mount, listeners, server_name, title}'
 curl -sS -D - --max-time 3 https://radio.example.com/stream -o /tmp/x.mp3 && file /tmp/x.mp3
 ```
+
+## Upgrade
+
+The container runs one version per image, so a new version is a rebuild and
+a restart — listeners reconnect from their players:
+
+```bash
+rsync -a --delete --exclude _build ./ <host>:/opt/stacks/station/source/
+ssh <host> 'cd /opt/stacks/station && docker compose build && docker compose up -d'
+```
+
+That is **not** a hot code upgrade: the node restarts and the mount re-mounts
+when `playout` reconnects. An in-place relup (listeners keep their sockets)
+needs a long-lived `RELEASE_ROOT` on the host, outside Docker; the scripts
+and the policy for that are in [`deploy/UPGRADES.md`](UPGRADES.md).

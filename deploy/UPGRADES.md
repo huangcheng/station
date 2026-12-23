@@ -1,0 +1,94 @@
+# Upgrades
+
+station is released as a self-contained archive and upgraded in place with
+OTP's `release_handler`. Two rules keep that safe:
+
+- **Never extract over an installation.** Each version lives in its own
+  directory tree under `RELEASE_ROOT`; the release handler switches between
+  them.
+- **Keep every archive you have installed.** A patch is built against the
+  exact preceding archive and refuses to run without it.
+
+## Fresh install
+
+```bash
+# From the repo root
+./scripts/build-release.sh           # -> _build/releases/station-<vsn>.tar.gz
+export RELEASE_ROOT="$HOME/station"  # a new, empty directory outside _build
+mkdir -p "$RELEASE_ROOT" && tar -xzf _build/releases/station-<vsn>.tar.gz -C "$RELEASE_ROOT"
+export ICE_CONFIG=/absolute/path/to/icecast.xml
+"$RELEASE_ROOT/bin/station" foreground
+```
+
+`build-release.sh` publishes atomically and **refuses to replace an existing
+archive**: a version number is a promise that the bytes behind it never
+change. To rebuild a version that was never installed, move its archive out
+of `_build/releases` first.
+
+Use the same account and a private, writable `HOME` for every command: the
+launcher and the node share `$HOME/.erlang.cookie` for `eval`, `upgrade`
+and `versions`.
+
+## Compatible patches
+
+A patch is an **adjacent** version (`0.1.0` → `0.1.1`) that changes only
+module code. Every `gen_server` implements `code_change/3`, so a module can
+be reloaded under a live process; today every one is the identity, meaning
+**no process state changes shape** in a patch.
+
+```bash
+export RELEASE_ROOT="$HOME/station"  # the running installation
+./scripts/prepare-upgrade.sh 0.1.1    # builds the patch against 0.1.0
+./scripts/upgrade.sh 0.1.1            # installs it on the running node
+"$RELEASE_ROOT/bin/station" versions  # 0.1.1 permanent, 0.1.0 old
+```
+
+Patches are **not standalone** and install in order (`0.1.0` → `0.1.1` →
+`0.1.2`). `upgrade.sh` checks that the node is rooted at `RELEASE_ROOT`, that
+the expected version is permanent, and that the installed files still match
+the base archive; relx then unpacks, checks, installs and makes the new
+version permanent. Listeners keep their sockets and mounts keep their
+sources across the switch: `scripts/test-upgrade.sh` proves it with a real
+`SOURCE` and a listener.
+
+### What `prepare-upgrade.sh` refuses
+
+The script stops with "use a fresh install" when the patch would change
+something a relup cannot do safely:
+
+- `vm.args` or the OTP version;
+- the application layout (an app added or removed);
+- any `*_app` or `*_sup` module — startup and supervision are not reloaded
+  into running processes.
+
+A fresh install is also the answer for a change to `icecast.xml` structure,
+a mount's state record, or the Erlang/OTP release. Stop the old node, install
+the new version into a **new** `RELEASE_ROOT`, and start it there.
+
+### Downgrade
+
+The same package carries the downgrade instructions. `"$RELEASE_ROOT/bin/station"
+downgrade 0.1.0` runs them: verified to restore the previous code and make
+the previous version permanent. It reloads code only; it does not undo
+anything the newer version wrote to disk or to process state.
+
+## Development
+
+For iteration without a release, `rebar3 shell` and `code:load_file/1` or
+`c:c/1` are enough; restart the shell after a state-record change or when
+modules are added or removed.
+
+`./scripts/test-upgrade.sh` is the offline proof: it builds 0.1.0, boots it
+with a private node name, port and `HOME`, patches to 0.1.1 while a source
+and a listener are connected, and checks the listener keeps receiving audio,
+the mount survives, and the new version is permanent after a restart. Run it
+before publishing a patch.
+
+## In Docker
+
+The production container runs `station foreground` from a single-version
+image, so a patch is applied by rebuilding the image (`docker compose build
+&& up -d`) and restarting: that is a **restart**, not a relup, and listeners
+are reconnected by their clients. A true in-place relup needs a long-lived
+`RELEASE_ROOT` on the host, which the container does not have. Use the
+procedure above when running the release directly on a host.
