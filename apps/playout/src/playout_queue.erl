@@ -158,11 +158,6 @@ refill(Cat) ->
         _ -> playout_order:sort(Cat)
     end.
 
-shuffle([], Acc) -> lists:reverse(Acc);
-shuffle(L, Acc) ->
-    N = rand:uniform(length(L)),
-    {Before, [T | After]} = lists:split(N - 1, L),
-    shuffle(Before ++ After, [T | Acc]).
 
 %% Pull the next track and start its decoder; an empty catalog leaves
 %% the stream silent until the scanner finds something.
