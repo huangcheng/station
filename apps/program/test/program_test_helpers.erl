@@ -2,7 +2,8 @@
 %%% real music library. Not a test module.
 -module(program_test_helpers).
 
--export([tmpdir/1, make_flac/3, make_zip/2, ffmpeg/0]).
+-export([tmpdir/1, make_flac/3, make_zip/2, ffmpeg/0, with_program/2, with_program/3, api_port/0,
+         api_get/1, api_post/1, await_title/1, await_mount/0]).
 
 -define(ROOT, "program-test").
 
@@ -19,7 +20,7 @@ tmpdir(Name) ->
 -spec make_flac(file:filename(), string(), string()) -> ok.
 make_flac(Path, Artist, Title) ->
     ok = filelib:ensure_dir(Path),
-    Args = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+    Args = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
             "-metadata", "artist=" ++ Artist, "-metadata", "title=" ++ Title,
             "-c:a", "flac", Path],
     run(Args).
@@ -57,3 +58,87 @@ collect(Port) ->
         {Port, closed} -> {0, []}
     after 30000 -> {timeout, []}
     end.
+
+%% ------------------------------------------------------------------
+%% Running program against the test station.
+%% ------------------------------------------------------------------
+
+%% Run Fun with program playing Dir into the station the test booted
+%% (the one on ice_test_helpers:port/0), stopped afterwards.
+-spec with_program(file:filename(), fun(() -> term())) -> term().
+with_program(Dir, Fun) ->
+    with_program(Dir, ice_test_helpers:port(), Fun).
+
+%% with_program/2 against a station on ServerPort.
+-spec with_program(file:filename(), inet:port_number(), fun(() -> term())) -> term().
+with_program(Dir, ServerPort, Fun) ->
+    {ok, Api} = free_port(),
+    %% The station's own credentials, whatever the test set them to.
+    Auth = ice_config:get(auth),
+    Env = [{dir, Dir}, {url, "http://127.0.0.1:" ++ integer_to_list(ServerPort)},
+           {mount, "/program"},
+           {password, maps:get(source_password, Auth, "hackme")},
+           {admin_password, maps:get(admin_password, Auth, "hackme")},
+           {order, sorted}, {api_port, Api}, {scan_ms, 500}],
+    application:load(program),
+    Old = [{Key, application:get_env(program, Key)} || {Key, _} <- Env],
+    %% After load: the .app.src's defaults would override these otherwise.
+    [application:set_env(program, K, V) || {K, V} <- Env],
+    try
+        {ok, _} = application:ensure_all_started(program),
+        Fun()
+    after
+        %% Stop the app, then make sure no decoder or encoder port is left
+        %% running: a test that started a decoder directly (not through
+        %% the supervisor) would otherwise leave ffmpeg streaming for the
+        %% rest of the suite.
+        application:stop(program),
+        stop_ports(),
+        [case Prev of
+             {_, {ok, V}} -> application:set_env(program, K, V);
+             _ -> application:unset_env(program, K)
+         end || {K, Prev} <- Old]
+    end.
+
+-spec api_port() -> inet:port_number().
+api_port() ->
+    program_api:port().
+
+-spec api_get(string()) -> {ok, binary()} | {error, term()}.
+api_get(Path) ->
+    request(["GET ", Path, " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"]).
+
+-spec api_post(string()) -> {ok, binary()} | {error, term()}.
+api_post(Path) ->
+    request(["POST ", Path, " HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"]).
+
+request(Req) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, api_port(), [binary, {packet, raw}, {active, false}], 2000),
+    ok = gen_tcp:send(S, Req),
+    Res = ice_test_helpers:recv_all(S, 3000),
+    gen_tcp:close(S),
+    Res.
+
+%% Poll until the station's /program mount carries Title.
+-spec await_title(binary()) -> ok | no_return().
+await_title(Title) ->
+    ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/program">>}, <<"title">>) end, Title, 500).
+
+-spec await_mount() -> ok | no_return().
+await_mount() ->
+    ice_test_helpers:await(fun() -> is_pid(ice_mount:whereis_mount(<<"/program">>)) end, true, 500).
+
+free_port() ->
+    {ok, L} = gen_tcp:listen(0, [{ip, {127, 0, 0, 1}}]),
+    {ok, P} = inet:port(L),
+    ok = gen_tcp:close(L),
+    {ok, P}.
+
+%% Kill any decoder this test started outside the supervisor and close
+%% its ffmpeg; the supervisor's own children are gone after stop.
+stop_ports() ->
+    case whereis(program_decoder_current) of
+        undefined -> ok;
+        P when is_pid(P) -> gen_server:stop(P, normal, 2000)
+    end,
+    ok.

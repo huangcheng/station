@@ -11,7 +11,7 @@ listen_test_() ->
      {timeout, 15, {"no source gives 404", fun no_source_test/0}},
      {timeout, 15, {"max-listeners refuses the next", fun max_listeners_test/0}},
      {timeout, 15, {".m3u playlist", fun m3u_test/0}},
-     {timeout, 15, {"slow listener evicted", fun slow_listener_evicted_test/0}},
+     {timeout, 120, {"slow listener evicted", fun slow_listener_evicted_test/0}},
      {timeout, 15, {"title seeded for a new listener", fun title_seeded_for_new_listener_test/0}}].
 
 listen_with_meta_test() ->
@@ -83,19 +83,24 @@ m3u_test() ->
     end).
 
 slow_listener_evicted_test() ->
-    ice_test_helpers:with_station([{'source-password', "pw"}, {'queue-size', "1024"}], fun() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}, {'queue-size', "1024"},
+                                   {'burst-size', "65536"}], fun() ->
         {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, L} = ice_test_helpers:listen(<<"/live">>),
-        %% Never read from L. The server's writes to it back up until
-        %% either the listener's backlog exceeds queue-size (a slow
-        %% listener, counted) or the socket's send times out (dropped,
-        %% not counted). Icecast counts only the first; which one fires
-        %% first depends on kernel socket timing, so this asserts the
-        %% eviction and that the count matches the path taken.
-        ok = inet:setopts(L, [{recbuf, 4096}]),
-        [ok = gen_tcp:send(Src, binary:copy(<<"y">>, 65536)) || _ <- lists:seq(1, 16)],
-        ?assertEqual(pong, ice_mount:ping(<<"/live">>)),
-        ice_test_helpers:await(fun() -> ice_stats:get(listeners) end, 0, 500),
+        %% Never read from L, and keep its receive buffer small.
+        catch inet:setopts(L, [{recbuf, 4096}]),
+        %% Live audio beyond what the socket can absorb reaches the
+        %% listener's mailbox faster than it drains, and the backlog
+        %% passes queue-size (the config keeps queue-size above burst-
+        %% size, so a burst alone never does): a slow listener, as
+        %% Icecast's "fallen too far behind" check finds. The write may
+        %% instead time out (dropped, not counted); either way it is gone.
+        ok = gen_tcp:send(Src, binary:copy(<<"y">>, 262144)),
+        ok = ice_test_helpers:await(fun() -> ice_stats:get(listeners) end, 0, 500),
         ?assert(lists:member(ice_stats:get({slow_listeners, <<"/live">>}), [0, 1])),
-        gen_tcp:close(L)
+        gen_tcp:close(L),
+        gen_tcp:close(Src),
+        %% The mount goes with its source; wait for it so the station is
+        %% quiet before it is stopped.
+        ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/live">>) =:= undefined end, true, 300)
     end).

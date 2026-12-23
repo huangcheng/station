@@ -9,7 +9,8 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, set_catalog/1, next/0, skip/0, now/0, upcoming/0, catalog/0]).
+-export([start_link/0, set_catalog/1, next/0, skip/0, now/0, upcoming/0, catalog/0, play/0, track_done/1,
+         decoder/0, source_connected/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -44,6 +45,10 @@ next() ->
 skip() ->
     gen_server:cast(?SERVER, skip).
 
+%% The pid of the decoder playing now, for tests.
+-spec decoder() -> pid() | undefined.
+decoder() -> gen_server:call(?SERVER, decoder).
+
 %% What is playing: #{title, ref, since_ms}, or idle.
 -spec now() -> map() | idle.
 now() ->
@@ -58,7 +63,23 @@ catalog() ->
     gen_server:call(?SERVER, catalog).
 
 init([]) ->
+    process_flag(trap_exit, true),
     {ok, #state{}}.
+
+%% The source client connected: start playing if nothing is.
+-spec source_connected() -> ok.
+source_connected() ->
+    gen_server:cast(?SERVER, play).
+
+%% Start the next track when nothing is playing; the queue is the
+%% decoder's owner, so a track that ends or fails comes back here.
+-spec play() -> ok.
+play() ->
+    gen_server:cast(?SERVER, play).
+
+-spec track_done(pid()) -> ok.
+track_done(Pid) ->
+    gen_server:cast(?SERVER, {track_done, Pid}).
 
 handle_call(next, _From, #state{pending = [T | Rest]} = S) ->
     {reply, {ok, T}, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}};
@@ -73,6 +94,7 @@ handle_call(now, _From, #state{current = T, since = Since} = S) ->
     {reply, T#{since_ms => erlang:monotonic_time() - Since}, S};
 handle_call(upcoming, _From, S) ->
     {reply, S#state.pending, S};
+handle_call(decoder, _From, S) -> {reply, S#state.decoder, S};
 handle_call(catalog, _From, S) ->
     {reply, S#state.catalog, S};
 handle_call(_Request, _From, S) ->
@@ -94,9 +116,29 @@ handle_cast(skip, #state{decoder = D} = S) ->
     {noreply, S};
 handle_cast({set_decoder, Pid}, S) ->
     {noreply, S#state{decoder = Pid}};
+handle_cast(play, #state{decoder = undefined} = S) ->
+    {noreply, maybe_start(S)};
+handle_cast(play, S) ->
+    {noreply, S};
+handle_cast({track_done, _}, S) ->
+    {noreply, S};
 handle_cast(_Msg, S) ->
     {noreply, S}.
 
+%% A decoder that exited (normally at the end of its track, or with a
+%% failure the queue logs) hands over to the next one. Nothing stops
+%% the queue: an undecodable file is a skipped track, not a crash.
+%% Tracks do not advance while nobody can hear: the source client tells
+%% the queue when it connects, and the queue only starts a track then.
+handle_info({'EXIT', Pid, Reason}, #state{decoder = Pid} = S) ->
+    case Reason of
+        normal -> ok;
+        shutdown -> ok;
+        _ -> logger:warning("program: track ended abnormally: ~p", [Reason])
+    end,
+    {noreply, maybe_start(S#state{decoder = undefined})};
+handle_info({'EXIT', _, _}, S) ->
+    {noreply, S};
 handle_info(_Info, S) ->
     {noreply, S}.
 
@@ -117,3 +159,33 @@ shuffle(L, Acc) ->
     N = rand:uniform(length(L)),
     {Before, [T | After]} = lists:split(N - 1, L),
     shuffle(Before ++ After, [T | Acc]).
+
+%% Pull the next track and start its decoder; an empty catalog leaves
+%% the stream silent until the scanner finds something.
+start_track(S) ->
+    case next_track(S) of
+        {ok, T, S1} ->
+            {ok, Pid} = program_decoder:start_link(T),
+            _ = program_source:title(maps:get(title, T)),
+            S1#state{decoder = Pid};
+        {empty, S1} ->
+            S1#state{decoder = undefined}
+    end.
+
+next_track(S) ->
+    case S#state.pending of
+        [T | Rest] -> {ok, T, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}};
+        [] when S#state.catalog =:= [] -> {empty, S#state{current = undefined}};
+        [] ->
+            [T | Rest] = refill(S#state.catalog),
+            {ok, T, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}}
+    end.
+
+%% Start the next track only when a listener could hear it. Anything but
+%% an explicit true means not connected: the source client answers during
+%% its own shutdown too, and the queue must never crash on that.
+maybe_start(S) ->
+    case program_source:connected() =:= true of
+        true -> start_track(S);
+        false -> S
+    end.

@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, subscribe/1, pcm/1, idle/0]).
+-export([start_link/0, subscribe/1, pcm/1, idle/0, feeding/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -39,7 +39,11 @@ pcm(Bytes) ->
 %% No decoder is feeding the encoder: silence until one does.
 -spec idle() -> ok.
 idle() ->
-    gen_server:cast(?SERVER, idle).
+    gen_server:cast(?SERVER, {feeding, false}).
+
+-spec feeding(boolean()) -> ok.
+feeding(On) ->
+    gen_server:cast(?SERVER, {feeding, On}).
 
 init([]) ->
     process_flag(trap_exit, true),
@@ -63,8 +67,8 @@ handle_cast({subscribe, Pid}, #state{subscribers = Subs} = S) ->
 handle_cast({pcm, Bytes}, #state{port = Port} = S) ->
     ok = feed(Port, Bytes),
     {noreply, S#state{fed = true}, ?TICK_MS};
-handle_cast(idle, S) ->
-    {noreply, S#state{fed = false}, ?TICK_MS};
+handle_cast({feeding, On}, S) ->
+    {noreply, S#state{fed = On}, ?TICK_MS};
 handle_cast(_Msg, S) -> {noreply, S, ?TICK_MS}.
 
 handle_info(timeout, #state{port = Port, fed = Fed} = S) ->

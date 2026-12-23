@@ -53,7 +53,7 @@ handle_info(timeout, S) ->
     end,
     case Cat =:= maps:get(catalog, S) of
         true -> ok;
-        false -> program_queue:set_catalog(Cat)
+        false -> program_queue:set_catalog(Cat), program_queue:play()
     end,
     {noreply, S#{catalog => Cat}, program_env:get(scan_ms, 5000)};
 handle_info(_Info, S) -> {noreply, S, program_env:get(scan_ms, 5000)}.
@@ -81,7 +81,14 @@ entry(Path, Name, Acc) ->
                 ".zip" -> zip_members(Path) ++ Acc;
                 Ext ->
                     case program_audio:is_audio(Name) of
-                        true -> [#{ref => filename:absname(Path), title => filename:basename(Name, Ext), kind => file} | Acc];
+                        true ->
+                            Abs = filename:absname(Path),
+                            %% The title tag when the file has one, else the stem.
+                            Title = case program_audio:title(Abs) of
+                                        undefined -> filename:basename(Name, Ext);
+                                        T -> T
+                                    end,
+                            [#{ref => Abs, title => Title, kind => file} | Acc];
                         false -> Acc
                     end
             end;

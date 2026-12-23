@@ -499,7 +499,7 @@ start_app_on(Node) ->
     {ok, _} = erpc:call(Node, application, ensure_all_started, [ice_ext]),
     %% Wait for the peer's station to connect back to the origin, so a
     %% test that starts at once finds the cluster formed.
-    await(fun() -> lists:member(Node, nodes()) end, true, 200),
+    await(fun() -> lists:member(Node, nodes()) end, true, 500),
     {ok, [ice]}.
 
 -spec peer_port() -> inet:port_number().
@@ -513,7 +513,17 @@ peer_connect() ->
 %% source/2, listen/1, request/2 and send_audio/2 against the peer.
 -spec peer_source(binary(), #{binary() => binary()}) -> {ok, gen_tcp:socket()} | {error, term()}.
 peer_source(Mount, Headers) ->
-    source_on(peer_node(), Mount, Headers).
+    case source_on(peer_node(), Mount, Headers) of
+        {ok, S} = Ok ->
+            %% The mount is live on the peer; the origin learns of it by
+            %% message. Wait for that, so a test that acts on it from the
+            %% origin does not race the announcement. A refusal is returned
+            %% as it is: the name was already taken.
+            ok = await(fun() -> ice_mount:whereis_mount(Mount) =/= undefined end, true, 400),
+            Ok;
+        Err ->
+            Err
+    end.
 
 %% Listen on the peer, after the mount has been replicated there: the
 %% announcement is a message, so a listener arriving in the first moments
@@ -532,8 +542,11 @@ peer_listen_head(Mount) ->
 %% peer_listen_head/1 with a User-Agent header (empty sends none).
 -spec peer_listen_head(binary(), binary()) -> {ok, gen_tcp:socket(), binary()} | {error, term()}.
 peer_listen_head(Mount, Agent) ->
+    %% The announcement is a message between nodes; under a loaded suite
+    %% (program's real-time audio runs alongside) it can take a few
+    %% seconds. Polled, so a healthy run returns as soon as it lands.
     ok = await(fun() -> erpc:call(peer_node(), ice_mount_registry, whereis, [Mount]) end,
-               ice_mount:whereis_mount(Mount), 150),
+               ice_mount:whereis_mount(Mount), 400),
     {ok, S} = peer_connect(),
     UA = case Agent of <<>> -> []; _ -> ["User-Agent: ", Agent, "\r\n"] end,
     ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n", UA, "\r\n"]),

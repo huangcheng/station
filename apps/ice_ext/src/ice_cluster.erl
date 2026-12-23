@@ -80,6 +80,12 @@ init([]) ->
     %% process; a scope started by a transient caller never converges.
     {ok, _} = pg:start_link(?SCOPE),
     ok = pg:join(?SCOPE, ?GROUP, self()),
+    %% Watch the group: when a peer's ice_cluster joins (a station that
+    %% started before us, or one that restarted), announcements between
+    %% us may have been lost. The joiner and the existing members then
+    %% exchange mounts, so neither side can be left out of date.
+    {_PgRef, Existing} = pg:monitor(?SCOPE, ?GROUP),
+    [exchange(P) || P <- lists:delete(self(), Existing)],
     ok = net_kernel:monitor_nodes(true),
     ok = ice_hooks:register(ice_cluster_hooks,
                             [mount_up, mount_down, whereis_mount, mount_settings,
@@ -95,6 +101,13 @@ handle_cast(_Msg, S) ->
 
 handle_info(connect, S) ->
     {noreply, connect_missing(S)};
+%% A peer's ice_cluster joined the group (or left): exchange mounts so a
+%% lost announcement is repaired from either side.
+handle_info({_PgRef, join, _Group, Pids}, S) ->
+    [exchange(P) || P <- Pids, P =/= self()],
+    {noreply, S};
+handle_info({_PgRef, leave, _Group, _Pids}, S) ->
+    {noreply, S};
 handle_info({ask_mounts, Node, Tries}, S) ->
     ask_mounts(Node, Tries),
     {noreply, S};
@@ -218,3 +231,14 @@ configured_up() ->
 %% The registered table heir; this process if it is not running yet.
 heir() ->
     case ice_hooks:table_heir() of undefined -> self(); H -> H end.
+
+%% Exchange mount lists with a peer: send ours (so it learns what it
+%% missed) and ask for its (so we learn what we missed).
+exchange(Peer) ->
+    MyPid = self(),
+    [Peer ! {mount_up, N, P, Props, Settings}
+     || {N, P} <- mounts(), node(P) =:= node(),
+        {ok, Props} <- [ice_stats:get_source(N)], Props =/= undefined,
+        Settings <- [mount_settings(P)]],
+    Peer ! {mounts_request, MyPid},
+    ok.

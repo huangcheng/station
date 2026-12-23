@@ -13,8 +13,8 @@ scan_finds_files_and_zip_members_test() ->
     Refs = [maps:get(ref, T) || T <- Cat],
     ?assertEqual([2, 2], [length([R || R <- Refs, string:str(R, "zip:") =:= 1]),
                           length([R || R <- Refs, string:str(R, "zip:") =:= 0])]),
-    %% Titles come from the file stem until the decoder reads the tag.
-    ?assertEqual(["a", "b", "one", "two"], [maps:get(title, T) || T <- Cat]),
+    %% Files carry their title tag; zip members their stem until decoded.
+    ?assertEqual(["A", "B", "one", "two"], [maps:get(title, T) || T <- Cat]),
     ?assertEqual([file, file, zip_member, zip_member], [maps:get(kind, T) || T <- Cat]).
 
 missing_directory_is_empty_not_fatal_test() ->
@@ -25,4 +25,5 @@ zip_that_is_not_an_archive_is_skipped_test() ->
     ok = filelib:ensure_dir(filename:join(Dir, "x.zip")),
     ok = file:write_file(filename:join(Dir, "x.zip"), <<"this is not a zip">>),
     ok = program_test_helpers:make_flac(filename:join(Dir, "ok.flac"), "A", "Ok"),
-    ?assertMatch([#{title := "ok"}], program_scanner:scan(Dir)).
+    %% The title comes from the file's tag.
+    ?assertMatch([#{title := "Ok"}], program_scanner:scan(Dir)).

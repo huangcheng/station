@@ -21,6 +21,7 @@ encoder_emits_mp3_frames() ->
     ?assert(byte_size(Mp3) > 10000),
     ?assertMatch(<<255, _/binary>>, Mp3),
     ?assertEqual(nomatch, binary:match(Mp3, <<"Xing">>)),
+    %% The track may have ended already; the harness cleans up either way.
     gen_server:stop(program_encoder).
 
 %% With no decoder the encoder is fed silence so a mount stays up.

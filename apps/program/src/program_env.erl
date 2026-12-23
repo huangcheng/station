@@ -40,13 +40,20 @@ validate() ->
         [E | _] -> {error, E}
     end.
 
+%% The value, or undefined when unset (the bare form, not {ok, V}).
 -spec get(atom()) -> term().
 get(Key) ->
-    application:get_env(program, Key).
+    case application:get_env(program, Key) of
+        {ok, V} -> V;
+        undefined -> undefined
+    end.
 
 -spec get(atom(), term()) -> term().
 get(Key, Default) ->
-    application:get_env(program, Key, Default).
+    case get(Key) of
+        undefined -> Default;
+        V -> V
+    end.
 
 convert(string, V) -> V;
 convert(atom, V) -> list_to_atom(V);

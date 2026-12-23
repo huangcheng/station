@@ -6,7 +6,7 @@
 %%%-------------------------------------------------------------------
 -module(program_audio).
 
--export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0]).
+-export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0, title/1]).
 
 -define(RATE, 44100).
 -define(CHANNELS, 2).
@@ -67,3 +67,34 @@ close(Port) ->
         {Port, closed} -> ok
     after 1000 -> ok
     end.
+
+%% The title tag of a file, or undefined when it has none or ffprobe
+%% cannot read it. One short ffprobe per track, at scan time.
+-spec title(file:filename()) -> string() | undefined.
+title(Path) ->
+    case os:find_executable("ffprobe") of
+        false -> undefined;
+        Probe ->
+            Args = ["-v", "error", "-show_entries", "format_tags=title", "-of", "default=nw=1:nk=1", Path],
+            try open_port({spawn_executable, unicode:characters_to_binary(Probe)},
+                          [{args, Args}, binary, exit_status, stderr_to_stdout, eof]) of
+                Port -> probe(Port, <<>>)
+            catch error:_ -> undefined
+            end
+    end.
+
+probe(Port, Acc) ->
+    receive
+        {Port, {data, Data}} -> probe(Port, <<Acc/binary, Data/binary>>);
+        {Port, eof} ->
+            port_close(Port),
+            case string:trim(unicode:characters_to_list(Acc)) of
+                "" -> undefined;
+                T -> T
+            end
+    after 5000 -> collect_port(Port), undefined
+    end.
+
+collect_port(Port) ->
+    receive {Port, _} -> collect_port(Port)
+    after 100 -> ok end.

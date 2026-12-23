@@ -56,6 +56,10 @@ load(Path) ->
             {ok, Warnings}
     catch
         throw:Reason -> erase(ice_config_warnings), {error, Reason};
+        %% parse/1 already names the path and size for a document that
+        %% does not parse; keep that detail for the caller.
+        exit:{parse_failed, _, _, _} = Reason -> erase(ice_config_warnings), {error, Reason};
+        error:{parse_failed, _, _, _} = Reason -> erase(ice_config_warnings), {error, Reason};
         exit:Reason -> erase(ice_config_warnings), {error, {parse_failed, Reason}};
         error:Reason -> erase(ice_config_warnings), {error, {parse_failed, Reason}}
     end.
@@ -104,12 +108,21 @@ mount(MountName) ->
 parse(Path) ->
     case file:read_file(Path) of
         {ok, Bin} ->
-            {Root, _} = xmerl_scan:string(binary_to_list(Bin), [{space, normalize}]),
-            Config = lists:foldl(fun fold_root/2, #ice_config{path = Path}, elements(Root)),
-            validate(paths_defaults(logging_defaults(limits_defaults(Config))));
+            %% A document that does not parse is reported with its path and
+            %% size: xmerl's own message names neither, and a truncated
+            %% read looks the same as a truncated write without them.
+            try xmerl_scan:string(binary_to_list(Bin), [{space, normalize}]) of
+                {Root, _} = Parsed -> parsed(Path, Parsed)
+            catch
+                Class:Reason -> throw({parse_failed, Path, byte_size(Bin), Class, Reason})
+            end;
         {error, Reason} ->
             throw({read_failed, Path, Reason})
     end.
+
+parsed(Path, {Root, _}) ->
+    Config = lists:foldl(fun fold_root/2, #ice_config{path = Path}, elements(Root)),
+    validate(paths_defaults(logging_defaults(limits_defaults(Config)))).
 
 validate(#ice_config{limits = L} = S) ->
     #{burst_size := Burst, queue_size := Queue} = L,

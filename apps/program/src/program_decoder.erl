@@ -10,7 +10,6 @@
 -export([start_link/1, current/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
--define(TICK_MS, 50).
 
 -type track() :: #{ref := string(), title := string(), kind := file | zip_member}.
 
@@ -18,6 +17,9 @@
 %% the track ends or is skipped.
 -spec start_link(track()) -> {ok, pid()} | {error, term()}.
 start_link(Track) ->
+    %% Linked, so the queue sees a crash; a decoder that FAILS stops with
+    %% an error reason, which the queue treats as a finished track
+    %% (program_queue's handle_info catches the EXIT), not as its own end.
     gen_server:start_link(?MODULE, Track, []).
 
 -spec current() -> track() | undefined.
@@ -35,7 +37,9 @@ init(#{ref := Ref} = Track) ->
     case program_audio:open_decoder(Path) of
         {ok, Port} ->
             try register(program_decoder_current, self()) catch error:_ -> ok end,
-            {ok, #{track => Track, port => Port}, ?TICK_MS};
+            %% From now on the stream is this track, not silence.
+            program_encoder:feeding(true),
+            {ok, #{track => Track, port => Port}};
         {error, Reason} ->
             {stop, {decoder_failed, Reason}}
     end.
@@ -47,42 +51,31 @@ handle_cast(skip, S) ->
     {stop, normal, S};
 handle_cast(_Msg, S) -> {noreply, S}.
 
-handle_info(timeout, #{port := Port} = S) ->
-    N = program_audio:pcm_bytes_per_sec() * ?TICK_MS div 1000,
-    case read(Port, N) of
-        {ok, Data} ->
-            ok = program_encoder:pcm(Data),
-            {noreply, S, ?TICK_MS};
-        eof ->
-            {stop, normal, S};
-        {exit, Status} ->
-            {stop, {decoder_failed, {ffmpeg_exit, Status}}, S};
-        empty ->
-            {noreply, S, ?TICK_MS}
-    end;
+%% ffmpeg's -re paces the output in real time, so data arrives at about
+%% the stream rate; every chunk is forwarded as it comes. Port data is
+%% matched here, in its own clause: a receive inside a timeout handler
+%% would race the mailbox and lose chunks to the catch-all.
+handle_info({Port, {data, Data}}, #{port := Port} = S) ->
+    ok = program_encoder:pcm(Data),
+    {noreply, S};
+handle_info({Port, eof}, #{port := Port} = S) ->
+    {stop, normal, S};
+handle_info({Port, {exit_status, 0}}, #{port := Port} = S) ->
+    %% ffmpeg exits 0 at the end of the file: the track is done.
+    {stop, normal, S};
+handle_info({Port, {exit_status, Status}}, #{port := Port} = S) ->
+    {stop, {decoder_failed, {ffmpeg_exit, Status}}, S};
 handle_info(skip, S) ->
     {stop, normal, S};
-handle_info(_Info, S) -> {noreply, S, ?TICK_MS}.
+handle_info(_Info, S) ->
+    {noreply, S}.
 
-terminate(_Reason, #{port := Port}) -> program_audio:close(Port);
+terminate(Reason, #{track := T, port := Port}) ->
+    program_audio:close(Port),
+    %% The queue links to this process and moves on when it exits.
+    program_encoder:idle(),
+    case Reason of
+        normal -> ok;
+        _ -> logger:warning("program: cannot play ~ts: ~p", [maps:get(title, T), Reason])
+    end;
 terminate(_Reason, _) -> ok.
-
-
-%% One tick of PCM: whatever the port has, bounded by one tick's worth
-%% so a fast start cannot flood the encoder. -re paces ffmpeg in real
-%% time, so this stays close to N on average.
-read(Port, N) ->
-    receive
-        {Port, {data, Data}} when byte_size(Data) > N ->
-            Rest = binary:part(Data, N, byte_size(Data) - N),
-            self() ! {Port, {data, Rest}},
-            {ok, binary:part(Data, 0, N)};
-        {Port, {data, Data}} ->
-            {ok, Data};
-        {Port, eof} ->
-            eof;
-        {Port, {exit_status, Status}} ->
-            {exit, Status}
-    after ?TICK_MS ->
-        empty
-    end.

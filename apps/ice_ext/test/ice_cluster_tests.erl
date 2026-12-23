@@ -23,7 +23,9 @@ cluster_test_() ->
       {timeout, 20, {"listclients across nodes", fun listclients_across_nodes/0}},
       {timeout, 20, {"fallback when home node is lost", fun fallback_when_home_node_is_lost/0}},
       {timeout, 20, {"home-only fallback followed across nodes", fun home_only_fallback_followed_across_nodes/0}},
-      {timeout, 20, {"late-joining peer gets the mount replay", fun late_joining_peer_gets_mount_replay/0}},
+      %% Boots a third OS process, which can take well over 10 s on a
+      %% loaded machine; the test itself needs seconds after that.
+      {timeout, 60, {"late-joining peer gets the mount replay", fun late_joining_peer_gets_mount_replay/0}},
       {timeout, 20, {"a default block does not mask replicated settings", fun default_block_does_not_mask_replicated_settings/0}},
       {timeout, 20, {"remote home with no fallback lets the listener try its own",
                      fun remote_home_with_no_fallback_lets_listener_try_its_own/0}},
@@ -64,7 +66,7 @@ same_mount_on_two_nodes_refused() ->
         %% announcement is a message, so wait for it before trying.
         ok = ice_test_helpers:await(
                fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, whereis, [<<"/live">>]) end,
-               ice_mount:whereis_mount(<<"/live">>), 150),
+               ice_mount:whereis_mount(<<"/live">>), 400),
         ?assertMatch({error, {source_rejected, <<"HTTP/1.0 403", _/binary>>}},
                      ice_test_helpers:peer_source(<<"/live">>, #{}))
     end).
@@ -224,7 +226,14 @@ replicated_settings_expire_after_grace() ->
 killsource_on_peer_drops_origin_source() ->
     ice_test_helpers:with_peer_config([], fun() ->
         {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
-        {ok, _} = ice_test_helpers:peer_request("GET /admin/killsource?mount=/live", [basic("admin", "hackme")]),
+        %% The peer acts on the mount once it has learned of it; the
+        %% announcement is a message. Without this the admin call can
+        %% answer "Mount does not exist" and the test would only time out.
+        ok = ice_test_helpers:await(
+               fun() -> erpc:call(ice_test_helpers:peer_node(), ice_mount_registry, whereis, [<<"/live">>]) end,
+               ice_mount:whereis_mount(<<"/live">>), 400),
+        {ok, Reply} = ice_test_helpers:peer_request("GET /admin/killsource?mount=/live", [basic("admin", "hackme")]),
+        ?assertNotEqual(nomatch, binary:match(Reply, <<"<return>1</return>">>)),
         ?assertEqual({error, closed}, gen_tcp:recv(S, 0, 5000))
     end).
 
