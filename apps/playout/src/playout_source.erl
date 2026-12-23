@@ -1,12 +1,12 @@
 %%%-------------------------------------------------------------------
 %% @doc The SOURCE client. Owns the connection to the server: the
-%% handshake with program's ice-* headers, every MP3 frame the encoder
+%% handshake with playout's ice-* headers, every MP3 frame the encoder
 %% produces, and the reconnect with backoff whenever the socket closes.
 %% The encoder keeps running across reconnects, so the audio does not
 %% restart at the top of a track when the server does.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_source).
+-module(playout_source).
 
 -behaviour(gen_server).
 
@@ -49,9 +49,9 @@ connected() ->
 
 init([]) ->
     process_flag(trap_exit, true),
-    #{"host" := Host, "port" := Port} = parse_url(program_env:get(url, "http://127.0.0.1:8000")),
+    #{"host" := Host, "port" := Port} = parse_url(playout_env:get(url, "http://127.0.0.1:8000")),
     self() ! connect,
-    {ok, #state{url = Host, port = Port, mount = program_env:get(mount, "/program")}}.
+    {ok, #state{url = Host, port = Port, mount = playout_env:get(mount, "/playout")}}.
 
 handle_call(connected, _From, #state{socket = Socket} = S) -> {reply, is_port(Socket), S};
 handle_call(_Request, _From, S) -> {reply, ok, S}.
@@ -66,7 +66,7 @@ handle_info(connect, #state{socket = undefined} = S) ->
         {ok, Socket} ->
             {noreply, S#state{socket = Socket, backoff = 1000}};
         {error, Reason} ->
-            logger:warning("program: cannot connect to ~s:~p: ~p; retrying in ~p ms",
+            logger:warning("playout: cannot connect to ~s:~p: ~p; retrying in ~p ms",
                            [S#state.url, S#state.port, Reason, S#state.backoff]),
             erlang:send_after(S#state.backoff, self(), connect),
             {noreply, S#state{backoff = next_backoff(S#state.backoff)}}
@@ -101,7 +101,7 @@ code_change(_OldVsn, S, _Extra) -> {ok, S}.
 %% touched, so what it produces meanwhile is simply not delivered.
 lost(#state{socket = Socket, backoff = B} = S) ->
     case is_port(Socket) of true -> gen_tcp:close(Socket); false -> ok end,
-    logger:info("program: connection to ~s:~p lost; reconnecting in ~p ms", [S#state.url, S#state.port, B]),
+    logger:info("playout: connection to ~s:~p lost; reconnecting in ~p ms", [S#state.url, S#state.port, B]),
     erlang:send_after(B, self(), connect),
     S#state{socket = undefined, backoff = next_backoff(B)}.
 
@@ -116,8 +116,8 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
                 ok ->
                     case read_response(Socket) of
                         ok ->
-                            logger:info("program: connected to ~s:~p as source for ~s", [Host, Port, Mount]),
-                            ok = program_encoder:subscribe(self()),
+                            logger:info("playout: connected to ~s:~p as source for ~s", [Host, Port, Mount]),
+                            ok = playout_encoder:subscribe(self()),
                             %% A (re)connected mount has no title stat yet: the
                             %% handshake's ice-title is a source stat of its own.
                             %% Send the current title through /admin/metadata.
@@ -126,7 +126,7 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
                                 _ -> ok = send_metadata(Title, S)
                             end,
                             %% Now someone can hear: let the queue play.
-                            program_queue:source_connected(),
+                            playout_queue:source_connected(),
                             {ok, Socket};
                         {error, Reason} ->
                             gen_tcp:close(Socket),
@@ -142,17 +142,17 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
 
 %% SOURCE /mount ICE/1.0 with the headers the station reads at attach.
 handshake(Mount, Title, _S) ->
-    Password = program_env:get(password, ""),
-    Name = program_env:get(name, "program"),
-    Bitrate = integer_to_list(program_env:get(bitrate, 192)),
+    Password = playout_env:get(password, ""),
+    Name = playout_env:get(name, "playout"),
+    Bitrate = integer_to_list(playout_env:get(bitrate, 192)),
     TitleHeader = case Title of <<>> -> []; _ -> ["ice-title: ", Title, "\r\n"] end,
     ["SOURCE ", Mount, " ICE/1.0\r\n",
      "Authorization: Basic ", base64:encode("source:" ++ Password), "\r\n",
      "Content-Type: audio/mpeg\r\n",
      "ice-name: ", Name, "\r\n",
-     "ice-genre: program\r\n",
+     "ice-genre: playout\r\n",
      "ice-url: ", "http://radio.example.com", "\r\n",
-     "ice-description: ", "program: a music directory, broadcast\r\n",
+     "ice-description: ", "playout: a music directory, broadcast\r\n",
      "ice-public: 0\r\n",
      "bitrate: ", Bitrate, "\r\n",
      TitleHeader,
@@ -170,10 +170,10 @@ read_response(Socket) ->
     end.
 
 %% /admin/metadata with the admin credentials: the core accepts admin or
-%% the mount's own credentials for mount-specific commands, and program
+%% the mount's own credentials for mount-specific commands, and playout
 %% has no <mount> block of its own unless the operator writes one.
 send_metadata(Title, #state{url = Host, port = Port, mount = Mount}) ->
-    Admin = program_env:get(admin_password, ""),
+    Admin = playout_env:get(admin_password, ""),
     Song = uri_string:quote(Title),
     Req = ["GET /admin/metadata?mount=", Mount, "&mode=updinfo&song=", Song, " HTTP/1.1\r\n",
            "Host: ", Host, "\r\n",

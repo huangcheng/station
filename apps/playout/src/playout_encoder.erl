@@ -5,7 +5,7 @@
 %% fed silence at the stream's pace, so the mount never goes idle.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_encoder).
+-module(playout_encoder).
 
 -behaviour(gen_server).
 
@@ -47,8 +47,8 @@ feeding(On) ->
 
 init([]) ->
     process_flag(trap_exit, true),
-    Bitrate = program_env:get(bitrate, 192),
-    case program_audio:open_encoder(Bitrate) of
+    Bitrate = playout_env:get(bitrate, 192),
+    case playout_audio:open_encoder(Bitrate) of
         {ok, Port} ->
             {ok, #state{port = Port}, ?TICK_MS};
         {error, Reason} ->
@@ -89,7 +89,7 @@ handle_info({'DOWN', _, process, Pid, _}, #state{subscribers = Subs} = S) ->
 handle_info(_Info, S) -> {noreply, S, ?TICK_MS}.
 
 terminate(_Reason, #state{port = Port}) ->
-    program_audio:close(Port),
+    playout_audio:close(Port),
     ok.
 
 code_change(_OldVsn, S, _Extra) -> {ok, S}.
@@ -100,4 +100,4 @@ feed(Port, Bytes) ->
 
 %% One tick of zero PCM.
 silence() ->
-    binary:copy(<<0>>, program_audio:pcm_bytes_per_sec() * ?TICK_MS div 1000).
+    binary:copy(<<0>>, playout_audio:pcm_bytes_per_sec() * ?TICK_MS div 1000).

@@ -1,8 +1,8 @@
-# station — an Icecast 2.4.4 server in Erlang/OTP plus program, a source
+# station — an Icecast 2.4.4 server in Erlang/OTP plus playout, a source
 # client that streams a music directory into it.
 #
 # Multi-stage: the builder assembles the release, the runtime carries
-# only the release, ffmpeg/ffprobe (program decodes with them) and the
+# only the release, ffmpeg/ffprobe (playout decodes with them) and the
 # station config bind-mounted by the compose stack.
 FROM erlang:27-alpine AS builder
 
@@ -21,8 +21,8 @@ RUN apk --no-cache --repositories-file /dev/null \
       add --quiet bash curl ffmpeg && \
     addgroup -S -g 10001 station && \
     adduser -S -D -u 10001 -G station -h /home/station station && \
-    mkdir -p /var/cache/program && \
-    chown station:station /var/cache/program
+    mkdir -p /var/cache/playout && \
+    chown station:station /var/cache/playout
 
 WORKDIR /opt/station
 COPY --from=builder /build/_build/prod/rel/station/ ./

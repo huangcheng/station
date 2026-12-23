@@ -1,11 +1,11 @@
-%%% Test harness for program: generated audio under $TMPDIR, never a
+%%% Test harness for playout: generated audio under $TMPDIR, never a
 %%% real music library. Not a test module.
--module(program_test_helpers).
+-module(playout_test_helpers).
 
--export([tmpdir/1, make_flac/3, make_zip/2, ffmpeg/0, with_program/2, with_program/3, api_port/0,
+-export([tmpdir/1, make_flac/3, make_zip/2, ffmpeg/0, with_playout/2, with_playout/3, api_port/0,
          api_get/1, api_post/1, await_title/1, await_mount/0]).
 
--define(ROOT, "program-test").
+-define(ROOT, "playout-test").
 
 %% A fresh directory under $TMPDIR for one test, created and returned.
 -spec tmpdir(string()) -> file:filename().
@@ -60,53 +60,53 @@ collect(Port) ->
     end.
 
 %% ------------------------------------------------------------------
-%% Running program against the test station.
+%% Running playout against the test station.
 %% ------------------------------------------------------------------
 
-%% Run Fun with program playing Dir into the station the test booted
+%% Run Fun with playout playing Dir into the station the test booted
 %% (the one on ice_test_helpers:port/0), stopped afterwards.
--spec with_program(file:filename(), fun(() -> term())) -> term().
-with_program(Dir, Fun) ->
-    with_program(Dir, ice_test_helpers:port(), Fun).
+-spec with_playout(file:filename(), fun(() -> term())) -> term().
+with_playout(Dir, Fun) ->
+    with_playout(Dir, ice_test_helpers:port(), Fun).
 
-%% with_program/2 against a station on ServerPort.
--spec with_program(file:filename(), inet:port_number(), fun(() -> term())) -> term().
-with_program(Dir, ServerPort, Fun) ->
+%% with_playout/2 against a station on ServerPort.
+-spec with_playout(file:filename(), inet:port_number(), fun(() -> term())) -> term().
+with_playout(Dir, ServerPort, Fun) ->
     {ok, Api} = free_port(),
     %% The station's own credentials when it is running; the base test
-    %% config's when it is not (program started before the server).
+    %% config's when it is not (playout started before the server).
     Auth = case ets:info(ice_config) of
                undefined -> #{};
                _ -> ice_config:get(auth)
            end,
     Env = [{dir, Dir}, {url, "http://127.0.0.1:" ++ integer_to_list(ServerPort)},
-           {mount, "/program"},
+           {mount, "/playout"},
            {password, maps:get(source_password, Auth, "pw")},
            {admin_password, maps:get(admin_password, Auth, "pw")},
            {order, sorted}, {api_port, Api}, {scan_ms, 500}],
-    application:load(program),
-    Old = [{Key, application:get_env(program, Key)} || {Key, _} <- Env],
+    application:load(playout),
+    Old = [{Key, application:get_env(playout, Key)} || {Key, _} <- Env],
     %% After load: the .app.src's defaults would override these otherwise.
-    [application:set_env(program, K, V) || {K, V} <- Env],
+    [application:set_env(playout, K, V) || {K, V} <- Env],
     try
-        {ok, _} = application:ensure_all_started(program),
+        {ok, _} = application:ensure_all_started(playout),
         Fun()
     after
         %% Stop the app, then make sure no decoder or encoder port is left
         %% running: a test that started a decoder directly (not through
         %% the supervisor) would otherwise leave ffmpeg streaming for the
         %% rest of the suite.
-        application:stop(program),
+        application:stop(playout),
         stop_ports(),
         [case Prev of
-             {_, {ok, V}} -> application:set_env(program, K, V);
-             _ -> application:unset_env(program, K)
+             {_, {ok, V}} -> application:set_env(playout, K, V);
+             _ -> application:unset_env(playout, K)
          end || {K, Prev} <- Old]
     end.
 
 -spec api_port() -> inet:port_number().
 api_port() ->
-    program_api:port().
+    playout_api:port().
 
 -spec api_get(string()) -> {ok, binary()} | {error, term()}.
 api_get(Path) ->
@@ -123,14 +123,14 @@ request(Req) ->
     gen_tcp:close(S),
     Res.
 
-%% Poll until the station's /program mount carries Title.
+%% Poll until the station's /playout mount carries Title.
 -spec await_title(binary()) -> ok | no_return().
 await_title(Title) ->
-    ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/program">>}, <<"title">>) end, Title, 500).
+    ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/playout">>}, <<"title">>) end, Title, 500).
 
 -spec await_mount() -> ok | no_return().
 await_mount() ->
-    ice_test_helpers:await(fun() -> is_pid(ice_mount:whereis_mount(<<"/program">>)) end, true, 500).
+    ice_test_helpers:await(fun() -> is_pid(ice_mount:whereis_mount(<<"/playout">>)) end, true, 500).
 
 free_port() ->
     {ok, L} = gen_tcp:listen(0, [{ip, {127, 0, 0, 1}}]),
@@ -141,7 +141,7 @@ free_port() ->
 %% Kill any decoder this test started outside the supervisor and close
 %% its ffmpeg; the supervisor's own children are gone after stop.
 stop_ports() ->
-    case whereis(program_decoder_current) of
+    case whereis(playout_decoder_current) of
         undefined -> ok;
         P when is_pid(P) -> gen_server:stop(P, normal, 2000)
     end,

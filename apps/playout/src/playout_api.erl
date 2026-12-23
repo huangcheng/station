@@ -7,7 +7,7 @@
 %% it listens on 127.0.0.1 only.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_api).
+-module(playout_api).
 
 -behaviour(gen_server).
 
@@ -30,7 +30,7 @@ port() ->
     end.
 
 init([]) ->
-    Port = program_env:get(api_port, 0),
+    Port = playout_env:get(api_port, 0),
     case gen_tcp:listen(Port, [binary, {packet, raw}, {active, false}, {ip, {127, 0, 0, 1}},
                                   {reuseaddr, true}, {backlog, 16}]) of
         {ok, L} ->
@@ -82,19 +82,19 @@ drain(S) ->
     end.
 
 respond(S, 'GET', <<"/now">>) ->
-    Body = case program_queue:now() of
+    Body = case playout_queue:now() of
                idle -> <<"{}">>;
                Now -> json:encode(#{title => unicode:characters_to_binary(maps:get(title, Now)),
                                    ref => unicode:characters_to_binary(maps:get(ref, Now)),
                                    since_ms => maps:get(since_ms, Now, 0),
-                                   queue_len => length(program_queue:upcoming())})
+                                   queue_len => length(playout_queue:upcoming())})
            end,
     reply(S, <<"200 OK">>, Body);
 respond(S, 'GET', <<"/queue">>) ->
     reply(S, <<"200 OK">>, json:encode([unicode:characters_to_binary(maps:get(title, T))
-                                        || T <- program_queue:upcoming()]));
+                                        || T <- playout_queue:upcoming()]));
 respond(S, 'POST', <<"/skip">>) ->
-    ok = program_queue:skip(),
+    ok = playout_queue:skip(),
     reply(S, <<"200 OK">>, <<"{}">>);
 respond(S, _, _) ->
     reply(S, <<"404 Not Found">>, <<"{}">>).

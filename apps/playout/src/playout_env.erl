@@ -1,31 +1,31 @@
 %%%-------------------------------------------------------------------
-%% @doc program's settings: the application env, with PROGRAM_* variables
+%% @doc playout's settings: the application env, with PLAYOUT_* variables
 %% from the OS environment taking precedence, read once at start.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_env).
+-module(playout_env).
 
 -compile({no_auto_import, [get/1]}).
 
 -export([import/0, validate/0, get/1, get/2]).
 
 %% OS variable -> application env key -> type
--define(VARS, [{"PROGRAM_DIR", dir, string},
-               {"PROGRAM_URL", url, string},
-               {"PROGRAM_MOUNT", mount, string},
-               {"PROGRAM_PASSWORD", password, string},
-               {"PROGRAM_ADMIN_PASSWORD", admin_password, string},
-               {"PROGRAM_BITRATE", bitrate, integer},
-               {"PROGRAM_ORDER", order, atom},
-               {"PROGRAM_SCAN_MS", scan_ms, integer},
-               {"PROGRAM_NAME", name, string},
-               {"PROGRAM_API_PORT", api_port, integer}]).
+-define(VARS, [{"PLAYOUT_DIR", dir, string},
+               {"PLAYOUT_URL", url, string},
+               {"PLAYOUT_MOUNT", mount, string},
+               {"PLAYOUT_PASSWORD", password, string},
+               {"PLAYOUT_ADMIN_PASSWORD", admin_password, string},
+               {"PLAYOUT_BITRATE", bitrate, integer},
+               {"PLAYOUT_ORDER", order, atom},
+               {"PLAYOUT_SCAN_MS", scan_ms, integer},
+               {"PLAYOUT_NAME", name, string},
+               {"PLAYOUT_API_PORT", api_port, integer}]).
 
 -spec import() -> ok.
 import() ->
     [case os:getenv(Os) of
          false -> ok;
-         Value -> application:set_env(program, Key, convert(Type, Value))
+         Value -> application:set_env(playout, Key, convert(Type, Value))
      end || {Os, Key, Type} <- ?VARS],
     ok.
 
@@ -43,7 +43,7 @@ validate() ->
 %% The value, or undefined when unset (the bare form, not {ok, V}).
 -spec get(atom()) -> term().
 get(Key) ->
-    case application:get_env(program, Key) of
+    case application:get_env(playout, Key) of
         {ok, V} -> V;
         undefined -> undefined
     end.

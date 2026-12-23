@@ -4,7 +4,7 @@
 %% any point (no bit reservoir, no Xing header).
 %% @end
 %%%-------------------------------------------------------------------
--module(program_audio).
+-module(playout_audio).
 
 -export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0, title/1]).
 

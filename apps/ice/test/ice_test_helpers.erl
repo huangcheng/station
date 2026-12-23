@@ -543,7 +543,7 @@ peer_listen_head(Mount) ->
 -spec peer_listen_head(binary(), binary()) -> {ok, gen_tcp:socket(), binary()} | {error, term()}.
 peer_listen_head(Mount, Agent) ->
     %% The announcement is a message between nodes; under a loaded suite
-    %% (program's real-time audio runs alongside) it can take a few
+    %% (playout's real-time audio runs alongside) it can take a few
     %% seconds. Polled, so a healthy run returns as soon as it lands.
     ok = await(fun() -> erpc:call(peer_node(), ice_mount_registry, whereis, [Mount]) end,
                ice_mount:whereis_mount(Mount), 400),

@@ -5,7 +5,7 @@
 %% has played. New tracks append to what is already queued.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_queue).
+-module(playout_queue).
 
 -behaviour(gen_server).
 
@@ -135,7 +135,7 @@ handle_info({'EXIT', Pid, Reason}, #state{decoder = Pid} = S) ->
     case Reason of
         normal -> ok;
         shutdown -> ok;
-        _ -> logger:warning("program: track ended abnormally: ~p", [Reason])
+        _ -> logger:warning("playout: track ended abnormally: ~p", [Reason])
     end,
     {noreply, maybe_start(S#state{decoder = undefined})};
 handle_info({'EXIT', _, _}, S) ->
@@ -150,7 +150,7 @@ code_change(_OldVsn, S, _Extra) -> {ok, S}.
 %% A fresh pass through the catalog in play order: by title, or drawn
 %% from a shuffle of everything.
 refill(Cat) ->
-    case program_env:get(order, sorted) of
+    case playout_env:get(order, sorted) of
         shuffle -> shuffle(Cat, []);
         _ -> lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end, Cat)
     end.
@@ -170,12 +170,12 @@ start_track(S) ->
             %% missing file) must not take the queue with it: log, and go on
             %% to the next track. The counter bounds a directory of broken
             %% files so the queue cannot spin.
-            case program_decoder:start_link(T) of
+            case playout_decoder:start_link(T) of
                 {ok, Pid} ->
-                    _ = program_source:title(maps:get(title, T)),
+                    _ = playout_source:title(maps:get(title, T)),
                     S1#state{decoder = Pid};
                 {error, Reason} ->
-                    logger:warning("program: cannot start ~ts: ~p", [maps:get(title, T), Reason]),
+                    logger:warning("playout: cannot start ~ts: ~p", [maps:get(title, T), Reason]),
                     case maps:get(failures, S1, 0) + 1 of
                         N when N >= 3 -> S1#state{decoder = undefined, failures = 0};
                         N -> start_track(S1#state{failures = N})
@@ -198,7 +198,7 @@ next_track(S) ->
 %% an explicit true means not connected: the source client answers during
 %% its own shutdown too, and the queue must never crash on that.
 maybe_start(S) ->
-    case program_source:connected() =:= true of
+    case playout_source:connected() =:= true of
         true -> start_track(S);
         false -> S
     end.

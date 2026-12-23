@@ -5,7 +5,7 @@
 %% at once. A file ffmpeg cannot decode exits {decoder_failed, Reason}.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_decoder).
+-module(playout_decoder).
 
 -export([start_link/1, current/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -19,26 +19,26 @@
 start_link(Track) ->
     %% Linked, so the queue sees a crash; a decoder that FAILS stops with
     %% an error reason, which the queue treats as a finished track
-    %% (program_queue's handle_info catches the EXIT), not as its own end.
+    %% (playout_queue's handle_info catches the EXIT), not as its own end.
     gen_server:start_link(?MODULE, Track, []).
 
 -spec current() -> track() | undefined.
 current() ->
-    case whereis(program_decoder_current) of
+    case whereis(playout_decoder_current) of
         undefined -> undefined;
         P -> gen_server:call(P, current, 500)
     end.
 
 init(#{ref := Ref} = Track) ->
-    Path = case program_zip:is_ref(Ref) of
-               true -> case program_zip:extract(Ref) of {ok, P} -> P; {error, R} -> exit({decoder_failed, R}) end;
+    Path = case playout_zip:is_ref(Ref) of
+               true -> case playout_zip:extract(Ref) of {ok, P} -> P; {error, R} -> exit({decoder_failed, R}) end;
                false -> Ref
            end,
-    case program_audio:open_decoder(Path) of
+    case playout_audio:open_decoder(Path) of
         {ok, Port} ->
-            try register(program_decoder_current, self()) catch error:_ -> ok end,
+            try register(playout_decoder_current, self()) catch error:_ -> ok end,
             %% From now on the stream is this track, not silence.
-            program_encoder:feeding(true),
+            playout_encoder:feeding(true),
             {ok, #{track => Track, port => Port}};
         {error, Reason} ->
             {stop, {decoder_failed, Reason}}
@@ -56,7 +56,7 @@ handle_cast(_Msg, S) -> {noreply, S}.
 %% matched here, in its own clause: a receive inside a timeout handler
 %% would race the mailbox and lose chunks to the catch-all.
 handle_info({Port, {data, Data}}, #{port := Port} = S) ->
-    ok = program_encoder:pcm(Data),
+    ok = playout_encoder:pcm(Data),
     {noreply, S};
 handle_info({Port, eof}, #{port := Port} = S) ->
     {stop, normal, S};
@@ -71,11 +71,11 @@ handle_info(_Info, S) ->
     {noreply, S}.
 
 terminate(Reason, #{track := T, port := Port}) ->
-    program_audio:close(Port),
+    playout_audio:close(Port),
     %% The queue links to this process and moves on when it exits.
-    program_encoder:idle(),
+    playout_encoder:idle(),
     case Reason of
         normal -> ok;
-        _ -> logger:warning("program: cannot play ~ts: ~p", [maps:get(title, T), Reason])
+        _ -> logger:warning("playout: cannot play ~ts: ~p", [maps:get(title, T), Reason])
     end;
 terminate(_Reason, _) -> ok.

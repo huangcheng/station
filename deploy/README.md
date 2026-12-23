@@ -1,7 +1,7 @@
 # Deploying station
 
 The stack on the host runs one container: the `station` release (the
-Icecast core, the cluster hooks idle on one node, and `program` as a
+Icecast core, the cluster hooks idle on one node, and `playout` as a
 source client), serving a music directory and reachable from Caddy over
 the external `caddy-net`.
 

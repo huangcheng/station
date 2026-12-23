@@ -1,9 +1,9 @@
 %%%-------------------------------------------------------------------
-%% @doc program supervisor: the queue and the scanner first, then the
+%% @doc playout supervisor: the queue and the scanner first, then the
 %% encoder, the source client, and the control API.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_sup).
+-module(playout_sup).
 
 -behaviour(supervisor).
 
@@ -22,11 +22,11 @@ start_link(Children) ->
 
 children() ->
     [
-        #{id => program_queue, start => {program_queue, start_link, []}},
-        #{id => program_encoder, start => {program_encoder, start_link, []}},
-        #{id => program_source, start => {program_source, start_link, []}},
-        #{id => program_scanner, start => {program_scanner, start_link, []}},
-        #{id => program_api, start => {program_api, start_link, []}}
+        #{id => playout_queue, start => {playout_queue, start_link, []}},
+        #{id => playout_encoder, start => {playout_encoder, start_link, []}},
+        #{id => playout_source, start => {playout_source, start_link, []}},
+        #{id => playout_scanner, start => {playout_scanner, start_link, []}},
+        #{id => playout_api, start => {playout_api, start_link, []}}
     ].
 
 init(Children) ->

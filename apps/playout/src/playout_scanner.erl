@@ -4,7 +4,7 @@
 %% scan_ms. A missing directory is an empty catalog, not a crash.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_scanner).
+-module(playout_scanner).
 
 -behaviour(gen_server).
 
@@ -41,22 +41,22 @@ handle_call(_Request, _From, S) -> {reply, ok, S}.
 handle_cast(_Msg, S) -> {noreply, S}.
 
 handle_info(timeout, S) ->
-    Dir = program_env:get(dir),
+    Dir = playout_env:get(dir),
     Cat = scan(Dir),
     case Dir of
         D when D =/= undefined, D =/= "" ->
             case filelib:is_dir(D) of
-                false -> warn_once(missing_dir, "program: directory ~ts does not exist; waiting", [D]);
+                false -> warn_once(missing_dir, "playout: directory ~ts does not exist; waiting", [D]);
                 true -> clear_warning(missing_dir)
             end;
         _ -> ok
     end,
     case Cat =:= maps:get(catalog, S) of
         true -> ok;
-        false -> program_queue:set_catalog(Cat), program_queue:play()
+        false -> playout_queue:set_catalog(Cat), playout_queue:play()
     end,
-    {noreply, S#{catalog => Cat}, program_env:get(scan_ms, 5000)};
-handle_info(_Info, S) -> {noreply, S, program_env:get(scan_ms, 5000)}.
+    {noreply, S#{catalog => Cat}, playout_env:get(scan_ms, 5000)};
+handle_info(_Info, S) -> {noreply, S, playout_env:get(scan_ms, 5000)}.
 
 terminate(_Reason, _S) -> ok.
 
@@ -80,11 +80,11 @@ entry(Path, Name, Acc) ->
             case filename:extension(string:lowercase(Name)) of
                 ".zip" -> zip_members(Path) ++ Acc;
                 Ext ->
-                    case program_audio:is_audio(Name) of
+                    case playout_audio:is_audio(Name) of
                         true ->
                             Abs = filename:absname(Path),
                             %% The title tag when the file has one, else the stem.
-                            Title = case program_audio:title(Abs) of
+                            Title = case playout_audio:title(Abs) of
                                         undefined -> filename:basename(Name, Ext);
                                         T -> T
                                     end,
@@ -98,8 +98,8 @@ entry(Path, Name, Acc) ->
 
 zip_members(Path) ->
     Zip = filename:absname(Path),
-    [#{ref => program_zip:ref(Zip, Member), title => filename:basename(Member, filename:extension(Member)), kind => zip_member}
-     || {Member, _} <- program_zip:members(Zip)].
+    [#{ref => playout_zip:ref(Zip, Member), title => filename:basename(Member, filename:extension(Member)), kind => zip_member}
+     || {Member, _} <- playout_zip:members(Zip)].
 
 
 warn_once(Key, Fmt, Args) ->

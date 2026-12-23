@@ -1,4 +1,4 @@
--module(program_audio_tests).
+-module(playout_audio_tests).
 
 -include_lib("eunit/include/eunit.hrl").
 
@@ -11,27 +11,27 @@ audio_test_() ->
 %% comes out as MP3 frames, with no Xing header so a listener can join
 %% at any frame.
 encoder_emits_mp3_frames() ->
-    {ok, _} = program_encoder:start_link(),
-    ok = program_encoder:subscribe(self()),
-    Dir = program_test_helpers:tmpdir("enc"),
+    {ok, _} = playout_encoder:start_link(),
+    ok = playout_encoder:subscribe(self()),
+    Dir = playout_test_helpers:tmpdir("enc"),
     Path = filename:join(Dir, "t.flac"),
-    ok = program_test_helpers:make_flac(Path, "Artist", "T"),
-    {ok, _} = program_decoder:start_link(#{ref => Path, title => "T", kind => file}),
+    ok = playout_test_helpers:make_flac(Path, "Artist", "T"),
+    {ok, _} = playout_decoder:start_link(#{ref => Path, title => "T", kind => file}),
     Mp3 = collect_mp3(6000),
     ?assert(byte_size(Mp3) > 10000),
     %% The encoder's output starts on a frame (0xFF then 0xE0+).
     ?assertMatch(<<255, B, _/binary>> when B >= 224, Mp3),
     ?assertEqual(nomatch, binary:match(Mp3, <<"Xing">>)),
     %% The track may have ended already; the harness cleans up either way.
-    gen_server:stop(program_encoder).
+    gen_server:stop(playout_encoder).
 
 %% With no decoder the encoder is fed silence so a mount stays up.
 silence_when_idle() ->
-    {ok, _} = program_encoder:start_link(),
-    ok = program_encoder:subscribe(self()),
+    {ok, _} = playout_encoder:start_link(),
+    ok = playout_encoder:subscribe(self()),
     Mp3 = collect_mp3(1500),
     ?assert(byte_size(Mp3) > 1000),
-    gen_server:stop(program_encoder).
+    gen_server:stop(playout_encoder).
 
 collect_mp3(Wait) -> collect_mp3(<<>>, erlang:monotonic_time(millisecond) + Wait).
 collect_mp3(Acc, Until) ->

@@ -26,7 +26,7 @@ Three applications in one repository (`docs/adr/0001-core-and-extensions-are-sep
 - `apps/ice/` — the Icecast 2.4.4 server, and nothing else. Complete on its own.
 - `apps/ice_ext/` — station-only features, hooked into the core through `ice_hooks`.
   Today the cluster. A release without it is a plain Icecast server.
-- `apps/program/` — a source client that streams a music directory into the
+- `apps/playout/` — a source client that streams a music directory into the
   server. It touches the core nowhere: it opens a `SOURCE` connection.
 
 ## Build and test
@@ -84,52 +84,52 @@ curl -s -u admin:hackme "http://127.0.0.1:8000/admin/metadata?mount=/live&mode=u
 Send the server `SIGHUP` to re-read `icecast.xml` and reopen the logs. A
 config that fails to parse leaves the previous one running and logs the error.
 
-## program — stream a music directory
+## playout — stream a music directory
 
-`program` is a separate application (`apps/program`) and a separate source
+`playout` is a separate application (`apps/playout`) and a separate source
 client: it watches a directory of music files, zip albums included, and
 pushes one continuous MP3 stream into the server as an ordinary `SOURCE`.
-The core does not know it exists; a release without `program` is a plain
-Icecast server, and a mount from `program` is replicated across a cluster
+The core does not know it exists; a release without `playout` is a plain
+Icecast server, and a mount from `playout` is replicated across a cluster
 like any other.
 
 ```bash
-PROGRAM_DIR="$HOME/Music" \
-PROGRAM_URL="http://127.0.0.1:8000" \
-PROGRAM_PASSWORD=hackme \
-PROGRAM_ADMIN_PASSWORD=hackme \
-program
+PLAYOUT_DIR="$HOME/Music" \
+PLAYOUT_URL="http://127.0.0.1:8000" \
+PLAYOUT_PASSWORD=hackme \
+PLAYOUT_ADMIN_PASSWORD=hackme \
+playout
 ```
 
-When `program` is in the release (`rebar3 as prod release`) its settings
+When `playout` is in the release (`rebar3 as prod release`) its settings
 come from the environment of the node's process; a node without
-`PROGRAM_DIR` starts it idle and never creates the mount.
+`PLAYOUT_DIR` starts it idle and never creates the mount.
 
 | Env | Default | Meaning |
 |-----|---------|---------|
-| `PROGRAM_DIR` | — (required) | the directory to watch, recursively |
-| `PROGRAM_URL` | `http://127.0.0.1:8000` | the server to push to |
-| `PROGRAM_MOUNT` | `/program` | the mount |
-| `PROGRAM_PASSWORD` | — (required) | the source password |
-| `PROGRAM_ADMIN_PASSWORD` | — (required for titles) | admin password, for `/admin/metadata` title updates |
-| `PROGRAM_BITRATE` | `192` | MP3 bitrate, kbps |
-| `PROGRAM_ORDER` | `sorted` | `sorted` or `shuffle` (a fresh shuffle per pass) |
-| `PROGRAM_SCAN_MS` | `5000` | directory poll interval |
-| `PROGRAM_NAME` | `program` | `ice-name` |
-| `PROGRAM_API_PORT` | `0` | loopback control API port (0 picks a free one) |
+| `PLAYOUT_DIR` | — (required) | the directory to watch, recursively |
+| `PLAYOUT_URL` | `http://127.0.0.1:8000` | the server to push to |
+| `PLAYOUT_MOUNT` | `/playout` | the mount |
+| `PLAYOUT_PASSWORD` | — (required) | the source password |
+| `PLAYOUT_ADMIN_PASSWORD` | — (required for titles) | admin password, for `/admin/metadata` title updates |
+| `PLAYOUT_BITRATE` | `192` | MP3 bitrate, kbps |
+| `PLAYOUT_ORDER` | `sorted` | `sorted` or `shuffle` (a fresh shuffle per pass) |
+| `PLAYOUT_SCAN_MS` | `5000` | directory poll interval |
+| `PLAYOUT_NAME` | `playout` | `ice-name` |
+| `PLAYOUT_API_PORT` | `0` | loopback control API port (0 picks a free one) |
 
-`program` needs `ffmpeg` and `ffprobe` on `PATH` (with `libmp3lame`). The
+`playout` needs `ffmpeg` and `ffprobe` on `PATH` (with `libmp3lame`). The
 control API binds to loopback only:
 
 ```bash
-curl -s 127.0.0.1:$PROGRAM_API_PORT/now     # what is playing (JSON)
-curl -s 127.0.0.1:$PROGRAM_API_PORT/queue   # what is next
-curl -s -X POST 127.0.0.1:$PROGRAM_API_PORT/skip   # end the current track
+curl -s 127.0.0.1:$PLAYOUT_API_PORT/now     # what is playing (JSON)
+curl -s 127.0.0.1:$PLAYOUT_API_PORT/queue   # what is next
+curl -s -X POST 127.0.0.1:$PLAYOUT_API_PORT/skip   # end the current track
 ```
 
 Tracks play head to tail; a `zip` album's audio members are decoded
 straight from the archive (member cap 512 MB). A file `ffmpeg` cannot
-decode is logged and skipped. When the directory is empty, `program`
+decode is logged and skipped. When the directory is empty, `playout`
 keeps the mount up with silence rather than dropping it. It reconnects
 with backoff (1, 2, 4 … 30 s) whenever the server goes away, and the
 encoder keeps running across reconnects.

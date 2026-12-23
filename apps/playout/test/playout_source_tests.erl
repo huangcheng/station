@@ -1,20 +1,20 @@
--module(program_source_tests).
+-module(playout_source_tests).
 
 -include_lib("eunit/include/eunit.hrl").
 
-%% program is a real source client: the mount comes up on the station,
-%% a listener receives MP3 with program's ice-name, and the track title
+%% playout is a real source client: the mount comes up on the station,
+%% a listener receives MP3 with playout's ice-name, and the track title
 %% reaches the mount through /admin/metadata.
-mount_hears_program() ->
+mount_hears_playout() ->
     ice_test_helpers:with_station([{'source-password', "pw"}, {'admin-password', "pw"}], fun() ->
-        Dir = program_test_helpers:tmpdir("live"),
-        ok = program_test_helpers:make_flac(filename:join(Dir, "song.flac"), "Artist", "Song One"),
-        ok = program_test_helpers:with_program(Dir, fun() ->
-            ok = program_test_helpers:await_mount(),
-            ?assert(is_pid(ice_mount:whereis_mount(<<"/program">>))),
-            ?assertEqual(<<"program">>, ice_stats:get({source, <<"/program">>}, <<"ice-name">>)),
-            ok = program_test_helpers:await_title(<<"Song One">>),
-            {ok, L} = ice_test_helpers:listen(<<"/program">>),
+        Dir = playout_test_helpers:tmpdir("live"),
+        ok = playout_test_helpers:make_flac(filename:join(Dir, "song.flac"), "Artist", "Song One"),
+        ok = playout_test_helpers:with_playout(Dir, fun() ->
+            ok = playout_test_helpers:await_mount(),
+            ?assert(is_pid(ice_mount:whereis_mount(<<"/playout">>))),
+            ?assertEqual(<<"playout">>, ice_stats:get({source, <<"/playout">>}, <<"ice-name">>)),
+            ok = playout_test_helpers:await_title(<<"Song One">>),
+            {ok, L} = ice_test_helpers:listen(<<"/playout">>),
             %% Read for a couple of seconds: the stream is real-time, so
             %% bytes arrive a few frames at a time.
             Mp3 = collect(L, <<>>, erlang:monotonic_time(millisecond) + 2500),
@@ -29,23 +29,23 @@ mount_hears_program() ->
 
 skip_moves_to_next_track() ->
     ice_test_helpers:with_station([{'source-password', "pw"}, {'admin-password', "pw"}], fun() ->
-        Dir = program_test_helpers:tmpdir("skip"),
-        [ok = program_test_helpers:make_flac(filename:join(Dir, "t" ++ integer_to_list(N) ++ ".flac"), "A", "T" ++ integer_to_list(N))
+        Dir = playout_test_helpers:tmpdir("skip"),
+        [ok = playout_test_helpers:make_flac(filename:join(Dir, "t" ++ integer_to_list(N) ++ ".flac"), "A", "T" ++ integer_to_list(N))
          || N <- [1, 2, 3]],
-        ok = program_test_helpers:with_program(Dir, fun() ->
-            ok = program_test_helpers:await_title(<<"T1">>),
-            {ok, _} = program_test_helpers:api_post("/skip"),
-            ok = program_test_helpers:await_title(<<"T2">>),
+        ok = playout_test_helpers:with_playout(Dir, fun() ->
+            ok = playout_test_helpers:await_title(<<"T1">>),
+            {ok, _} = playout_test_helpers:api_post("/skip"),
+            ok = playout_test_helpers:await_title(<<"T2">>),
             %% /now agrees with what the station says is playing (a
             %% 3 s track may already have moved on, so compare, don't fix).
-            {ok, Now} = program_test_helpers:api_get("/now"),
-            Station = ice_stats:get({source, <<"/program">>}, <<"title">>),
+            {ok, Now} = playout_test_helpers:api_get("/now"),
+            Station = ice_stats:get({source, <<"/playout">>}, <<"title">>),
             ?assertNotEqual(nomatch, binary:match(Now, Station))
         end)
     end).
 
 source_test_() ->
-    [{timeout, 30, {"mount hears program", fun mount_hears_program/0}},
+    [{timeout, 30, {"mount hears playout", fun mount_hears_playout/0}},
      {timeout, 30, {"skip moves to the next track", fun skip_moves_to_next_track/0}}].
 
 %% Read from a live stream until a deadline, since data keeps coming.

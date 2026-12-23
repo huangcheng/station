@@ -1,5 +1,9 @@
 # program — design
 
+> Note: the application was renamed from `program` to `playout` after it went to production.
+> The design and the plan keep the name they were written with.
+
+
 ## Intent
 
 Watch a directory of music files, including ZIP albums, and broadcast it

@@ -1,13 +1,13 @@
 # Production stack for radio.example.com: the station (Icecast core),
-# ice_ext (the cluster hooks, idle on a single node) and program (the
+# ice_ext (the cluster hooks, idle on a single node) and playout (the
 # source client that streams the music directory into the station).
 #
 # Secrets live in .env next to this file, never in git:
-#   STATION_SOURCE_PASSWORD  program's source password and the station's
+#   STATION_SOURCE_PASSWORD  playout's source password and the station's
 #   STATION_ADMIN_PASSWORD   station admin password (titles go through it)
 #   STATION_HOSTNAME         the public hostname (radio.example.com)
 #
-# The music directory is bind-mounted read-only; program extracts zip
+# The music directory is bind-mounted read-only; playout extracts zip
 # members into its own cache volume, on disk (the album is 2.3 GB).
 name: station
 
@@ -21,24 +21,24 @@ services:
     container_name: station
     environment:
       ICE_CONFIG: /opt/station/icecast.xml
-      # program's zip cache lives under $TMPDIR/program-cache; point it at
+      # playout's zip cache lives under $TMPDIR/playout-cache; point it at
       # the cache volume so the 2.3 GB album's members are not unpacked
       # into the small tmpfs that holds $HOME.
-      TMPDIR: /var/cache/program
-      PROGRAM_DIR: /var/lib/radio/music
-      PROGRAM_URL: http://127.0.0.1:8000
-      PROGRAM_MOUNT: /stream
-      PROGRAM_PASSWORD: ${STATION_SOURCE_PASSWORD}
-      PROGRAM_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
-      PROGRAM_NAME: radio.example.com
-      PROGRAM_ORDER: shuffle
-      PROGRAM_SCAN_MS: 5000
+      TMPDIR: /var/cache/playout
+      PLAYOUT_DIR: /var/lib/radio/music
+      PLAYOUT_URL: http://127.0.0.1:8000
+      PLAYOUT_MOUNT: /stream
+      PLAYOUT_PASSWORD: ${STATION_SOURCE_PASSWORD}
+      PLAYOUT_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
+      PLAYOUT_NAME: radio.example.com
+      PLAYOUT_ORDER: shuffle
+      PLAYOUT_SCAN_MS: 5000
     volumes:
       - /var/lib/radio/music:/var/lib/radio/music:ro
       - ./icecast.xml:/opt/station/icecast.xml:ro
       - ./log:/opt/station/log
       - ./web:/opt/station/web
-      - station-cache:/var/cache/program
+      - station-cache:/var/cache/playout
     # The root filesystem is read-only; the two tmpfs mounts are the only
     # writable places besides the cache volume. Erlang writes its cookie
     # in $HOME, so /home/station must be writable (small, as the old stack

@@ -4,7 +4,7 @@
 %% hard cap on one member so a zip bomb cannot fill the disk.
 %% @end
 %%%-------------------------------------------------------------------
--module(program_zip).
+-module(playout_zip).
 
 -include_lib("stdlib/include/zip.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -12,7 +12,7 @@
 -export([members/1, extract/1, ref/2, is_ref/1]).
 
 -define(MAX_MEMBER_BYTES, 512 * 1024 * 1024).
--define(CACHE, "program-cache").
+-define(CACHE, "playout-cache").
 
 %% The audio members of a zip, in archive order.
 -spec members(file:filename()) -> [{string(), non_neg_integer()}].
@@ -21,7 +21,7 @@ members(ZipPath) ->
         {ok, Entries} ->
             [{Name, Size}
              || #zip_file{name = Name, info = #file_info{size = Size}} <- Entries,
-                program_audio:is_audio(Name)];
+                playout_audio:is_audio(Name)];
         {error, _} ->
             []
     end.
