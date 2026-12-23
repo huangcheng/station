@@ -113,7 +113,7 @@ come from the environment of the node's process; a node without
 | `PLAYOUT_PASSWORD` | — (required) | the source password |
 | `PLAYOUT_ADMIN_PASSWORD` | — (required for titles) | admin password, for `/admin/metadata` title updates |
 | `PLAYOUT_BITRATE` | `192` | MP3 bitrate, kbps |
-| `PLAYOUT_ORDER` | `sorted` | `sorted` or `shuffle` (a fresh shuffle per pass) |
+| `PLAYOUT_ORDER` | `sorted` | `sorted` (albums in directory order) or `shuffle` (whole albums shuffled each pass) |
 | `PLAYOUT_SCAN_MS` | `5000` | directory poll interval |
 | `PLAYOUT_NAME` | `playout` | `ice-name` |
 | `PLAYOUT_API_PORT` | `0` | loopback control API port (0 picks a free one) |
@@ -127,12 +127,17 @@ curl -s 127.0.0.1:$PLAYOUT_API_PORT/queue   # what is next
 curl -s -X POST 127.0.0.1:$PLAYOUT_API_PORT/skip   # end the current track
 ```
 
-Tracks play head to tail; a `zip` album's audio members are decoded
-straight from the archive (member cap 512 MB). A file `ffmpeg` cannot
-decode is logged and skipped. When the directory is empty, `playout`
-keeps the mount up with silence rather than dropping it. It reconnects
-with backoff (1, 2, 4 … 30 s) whenever the server goes away, and the
-encoder keeps running across reconnects.
+The directory is scanned recursively, so an `Artist/Album/Track.flac`
+tree works; a `.zip` anywhere in it is an album too. **Albums are
+directories (or zip archives), kept whole and in track order** (natural:
+track 2 before track 10); `PLAYOUT_ORDER=sorted` plays albums in
+directory order, `shuffle` shuffles whole albums, never chopping one up.
+A `zip` album's audio members are decoded straight from the archive
+(member cap 512 MB). A file `ffmpeg` cannot decode is logged and skipped.
+When the directory is empty, `playout` keeps the mount up with silence
+rather than dropping it. It reconnects with backoff (1, 2, 4 … 30 s)
+whenever the server goes away, and the encoder keeps running across
+reconnects.
 
 ## Cluster
 

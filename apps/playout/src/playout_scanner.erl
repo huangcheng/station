@@ -88,7 +88,11 @@ entry(Path, Name, Acc) ->
                                         undefined -> filename:basename(Name, Ext);
                                         T -> T
                                     end,
-                            [#{ref => Abs, title => Title, kind => file} | Acc];
+                            %% album and name are what the play order sorts
+                            %% on: the directory keeps an album whole and in
+                            %% track order, the name is the file's own.
+                            [#{ref => Abs, title => Title, kind => file,
+                               album => filename:dirname(Abs), name => Name} | Acc];
                         false -> Acc
                     end
             end;
@@ -98,7 +102,9 @@ entry(Path, Name, Acc) ->
 
 zip_members(Path) ->
     Zip = filename:absname(Path),
-    [#{ref => playout_zip:ref(Zip, Member), title => filename:basename(Member, filename:extension(Member)), kind => zip_member}
+    [#{ref => playout_zip:ref(Zip, Member),
+       title => filename:basename(Member, filename:extension(Member)),
+       kind => zip_member, album => Zip, name => Member}
      || {Member, _} <- playout_zip:members(Zip)].
 
 

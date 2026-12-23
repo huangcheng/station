@@ -149,10 +149,13 @@ code_change(_OldVsn, S, _Extra) -> {ok, S}.
 
 %% A fresh pass through the catalog in play order: by title, or drawn
 %% from a shuffle of everything.
+%% A fresh pass in play order: albums whole and in track order, in
+%% directory order ("sorted") or with whole albums shuffled ("shuffle");
+%% never an album chopped into pieces and scattered.
 refill(Cat) ->
     case playout_env:get(order, sorted) of
-        shuffle -> shuffle(Cat, []);
-        _ -> lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end, Cat)
+        shuffle -> playout_order:shuffle_albums(Cat);
+        _ -> playout_order:sort(Cat)
     end.
 
 shuffle([], Acc) -> lists:reverse(Acc);
