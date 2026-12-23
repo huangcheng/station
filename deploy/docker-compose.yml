@@ -1,0 +1,68 @@
+# Production stack for radio.example.com: the station (Icecast core),
+# ice_ext (the cluster hooks, idle on a single node) and program (the
+# source client that streams the music directory into the station).
+#
+# Secrets live in .env next to this file, never in git:
+#   STATION_SOURCE_PASSWORD  program's source password and the station's
+#   STATION_ADMIN_PASSWORD   station admin password (titles go through it)
+#   STATION_HOSTNAME         the public hostname (radio.example.com)
+#
+# The music directory is bind-mounted read-only; program extracts zip
+# members into its own cache volume, on disk (the album is 2.3 GB).
+name: station
+
+services:
+  station:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: station:local
+    pull_policy: never
+    container_name: station
+    environment:
+      ICE_CONFIG: /opt/station/icecast.xml
+      # program's zip cache lives under $TMPDIR/program-cache; point it at
+      # the volume so the 2.3 GB album's members are not unpacked into tmpfs.
+      TMPDIR: /home/station
+      PROGRAM_DIR: /var/lib/radio/music
+      PROGRAM_URL: http://127.0.0.1:8000
+      PROGRAM_MOUNT: /stream
+      PROGRAM_PASSWORD: ${STATION_SOURCE_PASSWORD}
+      PROGRAM_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
+      PROGRAM_NAME: radio.example.com
+      PROGRAM_ORDER: shuffle
+      PROGRAM_SCAN_MS: 5000
+    volumes:
+      - /var/lib/radio/music:/var/lib/radio/music:ro
+      - ./icecast.xml:/opt/station/icecast.xml:ro
+      - ./log:/opt/station/log
+      - ./web:/opt/station/web
+      - station-cache:/home/station/program-cache
+      - /tmp/station-dump:/tmp:rw,size=256m
+    networks: [station-internal, caddy-net]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--show-error", "--fail", "--head", "--max-time", "4", "--output", "/dev/null", "http://127.0.0.1:8000/status.xsl"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  station-internal:
+  caddy-net:
+    external: true
+
+volumes:
+  station-cache:

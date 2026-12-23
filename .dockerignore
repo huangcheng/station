@@ -1,0 +1,6 @@
+_build/
+.git/
+logs/
+log/
+.devenv/
+*.dump

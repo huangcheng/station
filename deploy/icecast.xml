@@ -1,0 +1,43 @@
+<!-- The station's icecast.xml for radio.example.com. Passwords come in
+     from the compose .env through the image; see deploy/README.md. -->
+<icecast>
+    <hostname>radio.example.com</hostname>
+    <location>Earth</location>
+    <admin>icemaster@example.com</admin>
+
+    <limits>
+        <clients>200</clients>
+        <sources>10</sources>
+        <queue-size>102400</queue-size>
+        <client-timeout>30</client-timeout>
+        <header-timeout>15</header-timeout>
+        <source-timeout>10</source-timeout>
+        <burst-on-connect>1</burst-on-connect>
+        <burst-size>65536</burst-size>
+    </limits>
+
+    <authentication>
+        <source-password>__SOURCE_PASSWORD__</source-password>
+        <relay-password>__SOURCE_PASSWORD__</relay-password>
+        <admin-user>admin</admin-user>
+        <admin-password>__ADMIN_PASSWORD__</admin-password>
+    </authentication>
+
+    <listen-socket>
+        <port>8000</port>
+        <bind-address>0.0.0.0</bind-address>
+    </listen-socket>
+
+    <paths>
+        <logdir>/opt/station/log</logdir>
+        <webroot>/opt/station/web</webroot>
+        <adminroot>/opt/station/admin</adminroot>
+    </paths>
+
+    <logging>
+        <accesslog>access.log</accesslog>
+        <errorlog>error.log</errorlog>
+        <loglevel>3</loglevel>
+        <logsize>10000</logsize>
+    </logging>
+</icecast>
