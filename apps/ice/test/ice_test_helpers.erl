@@ -2,7 +2,7 @@
 %%% Not a test module. Later tasks add connection helpers here as needed.
 -module(ice_test_helpers).
 
--export([with_station/2, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
+-export([with_station/2, with_station_on/3, restart_station/1, free_port/0, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
          start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1, get_body/1,
@@ -745,4 +745,29 @@ tmp_root() ->
 -spec request_mounts_from(pid()) -> ok.
 request_mounts_from(Target) ->
     Target ! {mounts_request, whereis(ice_cluster)},
+    ok.
+
+%% A free ephemeral TCP port on loopback.
+-spec free_port() -> inet:port_number().
+free_port() ->
+    {ok, L} = gen_tcp:listen(0, [{ip, {127, 0, 0, 1}}]),
+    {ok, P} = inet:port(L),
+    ok = gen_tcp:close(L),
+    P.
+
+%% with_station/2 with the station bound to a chosen port, so a test can
+%% stop and start it on the same port (a server restart).
+-spec with_station_on(inet:port_number(), [{atom() | string(), string() | list()}], fun(() -> term())) -> term().
+with_station_on(Port, Overrides, Fun) ->
+    with_station([{listen_socket, [{port, Port}, {'bind-address', "127.0.0.1"}]} | Overrides], Fun).
+
+%% Stop the station and start it again on the same config, as a server
+%% restart does. Only valid inside with_station_on/3.
+-spec restart_station(inet:port_number()) -> ok.
+restart_station(_Port) ->
+    ok = application:stop(ice),
+    ok = application:stop(ice_ext),
+    application:load(ice),
+    {ok, _} = application:ensure_all_started(ice),
+    {ok, _} = application:ensure_all_started(ice_ext),
     ok.

@@ -7,14 +7,14 @@
 %% send timeout (~5 s) rather than the mailbox backlog, which exceeds
 %% eunit's default per-test timeout; each test gets 15 s.
 listen_test_() ->
-    [{timeout, 15, {"listen with ICY metadata", fun listen_with_meta_test/0}},
-     {timeout, 15, {"no source gives 404", fun no_source_test/0}},
-     {timeout, 15, {"max-listeners refuses the next", fun max_listeners_test/0}},
-     {timeout, 15, {".m3u playlist", fun m3u_test/0}},
-     {timeout, 120, {"slow listener evicted", fun slow_listener_evicted_test/0}},
-     {timeout, 15, {"title seeded for a new listener", fun title_seeded_for_new_listener_test/0}}].
+    [{timeout, 15, {"listen with ICY metadata", fun listen_with_meta/0}},
+     {timeout, 15, {"no source gives 404", fun no_source/0}},
+     {timeout, 15, {"max-listeners refuses the next", fun max_listeners/0}},
+     {timeout, 15, {".m3u playlist", fun m3u/0}},
+     {timeout, 120, {"slow listener evicted", fun slow_listener_evicted/0}},
+     {timeout, 15, {"title seeded for a new listener", fun title_seeded_for_new_listener/0}}].
 
-listen_with_meta_test() ->
+listen_with_meta() ->
     ice_test_helpers:with_station([{'source-password', "pw"}, {'mp3-metadata-interval', "16"}], fun() ->
         {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
         %% Subscribe first so the audio arrives as live casts, framed with
@@ -37,7 +37,7 @@ listen_with_meta_test() ->
 %% A title set before a listener connects is in that listener's first
 %% metadata block: a late listener must hear what is playing now, not
 %% only the next change.
-title_seeded_for_new_listener_test() ->
+title_seeded_for_new_listener() ->
     ice_test_helpers:with_station([{'source-password', "pw"}, {'mp3-metadata-interval', "16"}], fun() ->
         {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
         ok = ice_mount:set_title(<<"/live">>, <<"Now Playing">>),
@@ -53,14 +53,14 @@ title_seeded_for_new_listener_test() ->
         gen_tcp:close(Src)
     end).
 
-no_source_test() ->
+no_source() ->
     ice_test_helpers:with_station([], fun() ->
         {ok, L} = ice_test_helpers:connect(),
         ok = gen_tcp:send(L, "GET /nothing HTTP/1.1\r\nHost: x\r\n\r\n"),
         ?assertMatch({ok, <<"HTTP/1.0 404", _/binary>>}, gen_tcp:recv(L, 0, 2000))
     end).
 
-max_listeners_test() ->
+max_listeners() ->
     M = [{'mount-name', "/live"}, {'max-listeners', "1"}],
     ice_test_helpers:with_station([{'source-password', "pw"}, {mount, M}], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
@@ -72,7 +72,7 @@ max_listeners_test() ->
         ?assertMatch({ok, <<"HTTP/1.0 503", _/binary>>}, gen_tcp:recv(B, 0, 2000))
     end).
 
-m3u_test() ->
+m3u() ->
     ice_test_helpers:with_station([{'source-password', "pw"}], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
         {ok, L} = ice_test_helpers:connect(),
@@ -82,7 +82,7 @@ m3u_test() ->
         ?assertNotEqual(nomatch, binary:match(Bin, <<"/live\r\n">>))
     end).
 
-slow_listener_evicted_test() ->
+slow_listener_evicted() ->
     ice_test_helpers:with_station([{'source-password', "pw"}, {'queue-size', "1024"},
                                    {'burst-size', "65536"}], fun() ->
         {ok, Src} = ice_test_helpers:source(<<"/live">>, #{}),
@@ -95,7 +95,10 @@ slow_listener_evicted_test() ->
         %% size, so a burst alone never does): a slow listener, as
         %% Icecast's "fallen too far behind" check finds. The write may
         %% instead time out (dropped, not counted); either way it is gone.
-        ok = gen_tcp:send(Src, binary:copy(<<"y">>, 262144)),
+        %% Keep pushing until the listener is gone: how much the kernel
+        %% absorbs before the backlog or a timed-out write evicts it varies
+        %% (measured 512-768 KB here), so a fixed amount is not enough.
+        ok = push_until_evicted(Src, 0),
         ok = ice_test_helpers:await(fun() -> ice_stats:get(listeners) end, 0, 500),
         ?assert(lists:member(ice_stats:get({slow_listeners, <<"/live">>}), [0, 1])),
         gen_tcp:close(L),
@@ -104,3 +107,14 @@ slow_listener_evicted_test() ->
         %% quiet before it is stopped.
         ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/live">>) =:= undefined end, true, 300)
     end).
+
+%% 64 KB at a time until the listener count drops to zero, or 4 MB is
+%% pushed: enough for any socket buffer, bounded so a bug cannot loop.
+push_until_evicted(_Src, 64) ->
+    ok;
+push_until_evicted(Src, N) ->
+    ok = gen_tcp:send(Src, binary:copy(<<"y">>, 65536)),
+    case ice_stats:get(listeners) of
+        0 -> ok;
+        _ -> push_until_evicted(Src, N + 1)
+    end.

@@ -73,12 +73,16 @@ with_program(Dir, Fun) ->
 -spec with_program(file:filename(), inet:port_number(), fun(() -> term())) -> term().
 with_program(Dir, ServerPort, Fun) ->
     {ok, Api} = free_port(),
-    %% The station's own credentials, whatever the test set them to.
-    Auth = ice_config:get(auth),
+    %% The station's own credentials when it is running; the base test
+    %% config's when it is not (program started before the server).
+    Auth = case ets:info(ice_config) of
+               undefined -> #{};
+               _ -> ice_config:get(auth)
+           end,
     Env = [{dir, Dir}, {url, "http://127.0.0.1:" ++ integer_to_list(ServerPort)},
            {mount, "/program"},
-           {password, maps:get(source_password, Auth, "hackme")},
-           {admin_password, maps:get(admin_password, Auth, "hackme")},
+           {password, maps:get(source_password, Auth, "pw")},
+           {admin_password, maps:get(admin_password, Auth, "pw")},
            {order, sorted}, {api_port, Api}, {scan_ms, 500}],
     application:load(program),
     Old = [{Key, application:get_env(program, Key)} || {Key, _} <- Env],

@@ -118,6 +118,13 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
                         ok ->
                             logger:info("program: connected to ~s:~p as source for ~s", [Host, Port, Mount]),
                             ok = program_encoder:subscribe(self()),
+                            %% A (re)connected mount has no title stat yet: the
+                            %% handshake's ice-title is a source stat of its own.
+                            %% Send the current title through /admin/metadata.
+                            case Title of
+                                <<>> -> ok;
+                                _ -> ok = send_metadata(Title, S)
+                            end,
                             %% Now someone can hear: let the queue play.
                             program_queue:source_connected(),
                             {ok, Socket};
