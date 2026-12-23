@@ -18,7 +18,7 @@
 
 %% The station-only <cluster> element: one <node> per peer this node
 %% connects to. The core never parses it; it hands the element to
-%% parse_cluster/1, which keeps the result for ice_cluster:nodes/0.
+%% parse_cluster/1, which keeps the result for ice_cluster:configured_nodes/0.
 -spec config_elements() -> [{atom(), fun((term()) -> term())}].
 config_elements() ->
     [{cluster, fun parse_cluster/1}].

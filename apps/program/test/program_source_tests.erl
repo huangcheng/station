@@ -18,8 +18,11 @@ mount_hears_program() ->
             %% Read for a couple of seconds: the stream is real-time, so
             %% bytes arrive a few frames at a time.
             Mp3 = collect(L, <<>>, erlang:monotonic_time(millisecond) + 2500),
-            ?assertMatch(<<255, _, _/binary>>, Mp3),
+            %% The station's burst is trimmed by byte count, so a listener
+            %% can join mid-frame; a player resyncs on the next frame. Check
+            %% that real MP3 frames are in there, not that byte 0 is a sync.
             ?assert(byte_size(Mp3) > 10000),
+            ?assert(has_mp3_frame(Mp3)),
             gen_tcp:close(L)
         end)
     end).
@@ -56,3 +59,9 @@ collect(Socket, Acc, Until) ->
             end;
         false -> Acc
     end.
+
+%% An MP3 frame sync: 0xFF followed by 0xE0+ (the three sync bits and a
+%% non-reserved version/layer), anywhere in the first kilobyte.
+has_mp3_frame(<<>>) -> false;
+has_mp3_frame(<<255, B, _/binary>>) when B >= 224 -> true;
+has_mp3_frame(<<_, Rest/binary>>) -> has_mp3_frame(Rest).

@@ -22,6 +22,7 @@
     pending = [] :: [track()],
     current :: track() | undefined,
     decoder :: pid() | undefined,
+    failures = 0 :: non_neg_integer(),
     since :: erlang:monotonic_time() | undefined
 }).
 
@@ -165,11 +166,23 @@ shuffle(L, Acc) ->
 start_track(S) ->
     case next_track(S) of
         {ok, T, S1} ->
-            {ok, Pid} = program_decoder:start_link(T),
-            _ = program_source:title(maps:get(title, T)),
-            S1#state{decoder = Pid};
+            %% A decoder that cannot even start (zip extraction failed, a
+            %% missing file) must not take the queue with it: log, and go on
+            %% to the next track. The counter bounds a directory of broken
+            %% files so the queue cannot spin.
+            case program_decoder:start_link(T) of
+                {ok, Pid} ->
+                    _ = program_source:title(maps:get(title, T)),
+                    S1#state{decoder = Pid};
+                {error, Reason} ->
+                    logger:warning("program: cannot start ~ts: ~p", [maps:get(title, T), Reason]),
+                    case maps:get(failures, S1, 0) + 1 of
+                        N when N >= 3 -> S1#state{decoder = undefined, failures = 0};
+                        N -> start_track(S1#state{failures = N})
+                    end
+            end;
         {empty, S1} ->
-            S1#state{decoder = undefined}
+            S1#state{decoder = undefined, failures = 0}
     end.
 
 next_track(S) ->

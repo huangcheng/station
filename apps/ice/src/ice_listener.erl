@@ -186,7 +186,10 @@ terminate(_Reason, #state{listen = Listen, acceptor = Acc, port = Port}) ->
     try ets:delete_object(?TABLE, {Port, self()}) catch _:_ -> ok end,
     case Listen of
         undefined -> ok;
-        _ -> (transport(Listen)):close(Listen)
+        _ ->
+            %% OTP 27 does not parse a call as the module of a remote call.
+            M = transport(Listen),
+            M:close(Listen)
     end,
     case is_pid(Acc) of
         true -> exit(Acc, shutdown);

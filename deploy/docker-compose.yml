@@ -22,8 +22,9 @@ services:
     environment:
       ICE_CONFIG: /opt/station/icecast.xml
       # program's zip cache lives under $TMPDIR/program-cache; point it at
-      # the volume so the 2.3 GB album's members are not unpacked into tmpfs.
-      TMPDIR: /home/station
+      # the cache volume so the 2.3 GB album's members are not unpacked
+      # into the small tmpfs that holds $HOME.
+      TMPDIR: /var/cache/program
       PROGRAM_DIR: /var/lib/radio/music
       PROGRAM_URL: http://127.0.0.1:8000
       PROGRAM_MOUNT: /stream
@@ -37,8 +38,14 @@ services:
       - ./icecast.xml:/opt/station/icecast.xml:ro
       - ./log:/opt/station/log
       - ./web:/opt/station/web
-      - station-cache:/home/station/program-cache
-      - /tmp/station-dump:/tmp:rw,size=256m
+      - station-cache:/var/cache/program
+    # The root filesystem is read-only; the two tmpfs mounts are the only
+    # writable places besides the cache volume. Erlang writes its cookie
+    # in $HOME, so /home/station must be writable (small, as the old stack
+    # had); /tmp holds an Erlang crash dump at worst.
+    tmpfs:
+      - /home/station:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=1m
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
     networks: [station-internal, caddy-net]
     restart: unless-stopped
     init: true

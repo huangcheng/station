@@ -111,15 +111,20 @@ status_code(Status) ->
 
 -spec recv(socket(), non_neg_integer(), timeout()) -> {ok, binary()} | {error, term()}.
 recv(Socket, Length, Timeout) ->
-    transport(Socket):recv(Socket, Length, Timeout).
+    %% The transport module goes in a variable: OTP 27 does not parse
+    %% `transport(Socket):recv(...)` (a call as the module of a remote call).
+    M = transport(Socket),
+    M:recv(Socket, Length, Timeout).
 
 -spec send(socket(), iodata()) -> ok | {error, term()}.
 send(Socket, Data) ->
-    transport(Socket):send(Socket, Data).
+    M = transport(Socket),
+    M:send(Socket, Data).
 
 -spec close(socket()) -> ok.
 close(Socket) ->
-    transport(Socket):close(Socket).
+    M = transport(Socket),
+    M:close(Socket).
 
 %% Same socket module for TLS and plain TCP; decided per listener.
 transport(S) when is_tuple(S), tuple_size(S) >= 1, element(1, S) =:= sslsocket -> ssl;

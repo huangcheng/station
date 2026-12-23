@@ -12,7 +12,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, peers/0, mounts/0, nodes/0, set_nodes/1]).
+-export([start_link/0, peers/0, mounts/0, configured_nodes/0, set_nodes/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -41,9 +41,11 @@ peers() ->
 
 -define(NODES, ice_cluster_nodes).
 
-%% The peers this node connects to, from its <cluster> element.
--spec nodes() -> [string()].
-nodes() ->
+%% The peers this node connects to, from its <cluster> element. Named
+%% configured_nodes/0, not nodes/0: the BIF nodes/0 is the connected
+%% nodes, and a local nodes/0 would shadow it and read as the same thing.
+-spec configured_nodes() -> [string()].
+configured_nodes() ->
     case ets:info(?NODES) of
         undefined -> [];
         _ -> lists:sort([N || {N} <- ets:tab2list(?NODES)])
@@ -112,7 +114,7 @@ handle_info({ask_mounts, Node, Tries}, S) ->
     ask_mounts(Node, Tries),
     {noreply, S};
 handle_info({retry, Name}, S) ->
-    case lists:member(Name, [node() | nodes()]) of
+    case lists:member(Name, [node() | erlang:nodes()]) of
         false ->
             case net_kernel:connect_node(Name) of
                 true -> ok;
@@ -159,7 +161,7 @@ handle_info({stats_publish, Mount, Counters, Props}, S) ->
     ice_stats:apply_source(Mount, Counters, Props),
     {noreply, S};
 handle_info({nodedown, Node}, S) ->
-    case lists:member(atom_to_list(Node), nodes()) of
+    case lists:member(atom_to_list(Node), configured_nodes()) of
         true ->
             ice_log:info("cluster: node down ~s; reconnecting every ~B s", [Node, ?RETRY_MS div 1000]),
             erlang:send_after(?RETRY_MS, self(), {retry, Node});
@@ -203,10 +205,10 @@ mount_settings(P) ->
 %% Connect every configured peer that is not already connected; the
 %% ones that refuse are retried by the nodedown path on their timer.
 connect_missing(S) ->
-    Missing = [N || Name <- nodes(),
+    Missing = [N || Name <- configured_nodes(),
                     begin
                         N = list_to_atom(Name),
-                        not lists:member(N, [node() | nodes()])
+                        not lists:member(N, [node() | erlang:nodes()])
                     end],
     %% connect_node answers true | false | ignored (ignored when this
     %% node is not distributed); only true means connected.
@@ -222,10 +224,10 @@ connect_missing(S) ->
 
 %% Configured peers that are connected right now.
 configured_up() ->
-    [N || Name <- nodes(),
+    [N || Name <- configured_nodes(),
           begin
               N = list_to_atom(Name),
-              lists:member(N, nodes())
+              lists:member(N, erlang:nodes())
           end].
 
 %% The registered table heir; this process if it is not running yet.

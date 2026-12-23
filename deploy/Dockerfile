@@ -13,9 +13,16 @@ RUN rebar3 as prod release
 
 FROM erlang:27-alpine AS runtime
 
-RUN apk --no-cache add --quiet bash curl ffmpeg && \
+# Alpine's CDN is slow from here; the Aliyun mirror is what the old stack
+# used and is fast.
+RUN apk --no-cache --repositories-file /dev/null \
+      -X https://mirrors.aliyun.com/alpine/v3.22/main \
+      -X https://mirrors.aliyun.com/alpine/v3.22/community \
+      add --quiet bash curl ffmpeg && \
     addgroup -S -g 10001 station && \
-    adduser -S -D -u 10001 -G station -h /home/station station
+    adduser -S -D -u 10001 -G station -h /home/station station && \
+    mkdir -p /var/cache/program && \
+    chown station:station /var/cache/program
 
 WORKDIR /opt/station
 COPY --from=builder /build/_build/prod/rel/station/ ./

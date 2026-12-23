@@ -19,7 +19,8 @@ encoder_emits_mp3_frames() ->
     {ok, _} = program_decoder:start_link(#{ref => Path, title => "T", kind => file}),
     Mp3 = collect_mp3(6000),
     ?assert(byte_size(Mp3) > 10000),
-    ?assertMatch(<<255, _/binary>>, Mp3),
+    %% The encoder's output starts on a frame (0xFF then 0xE0+).
+    ?assertMatch(<<255, B, _/binary>> when B >= 224, Mp3),
     ?assertEqual(nomatch, binary:match(Mp3, <<"Xing">>)),
     %% The track may have ended already; the harness cleans up either way.
     gen_server:stop(program_encoder).
