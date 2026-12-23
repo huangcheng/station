@@ -11,7 +11,7 @@
 
 -compile({no_auto_import, [get/1, get/2]}).
 
--export([start_link/0, stop/0]).
+-export([start_link/0, stop/0, code_change/3]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
 -export([get_source/1, apply_source/3]).
@@ -414,3 +414,7 @@ now_ms() ->
 iso8601(Ms) ->
     {{Y, Mo, D}, {H, Mi, S}} = calendar:system_time_to_universal_time(Ms, millisecond),
     list_to_binary(io_lib:format("~4..0B-~2..0B-~2..0BT~2..0B:~2..0B:~2..0BZ", [Y, Mo, D, H, Mi, S])).
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.

@@ -10,7 +10,7 @@
 
 -export([start_link/4, attach/3, attach/4, detach/1, push/2, subscribe/2, subscribe/5, unsubscribe/2,
          listeners/1, listener_count/1, set_title/2, title/1, whereis_mount/1, ping/1,
-         set_fallback/2, move_listeners/2, kill_listener/2, fallback/1, override_back/1]).
+         set_fallback/2, move_listeners/2, kill_listener/2, fallback/1, override_back/1, code_change/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(TABLE, ice_mounts).
@@ -547,3 +547,7 @@ source_props(Mount) ->
         [{source, _, Props}] -> Props;
         [] -> #{}
     end.
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.

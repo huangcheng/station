@@ -14,7 +14,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, mount_up/1, mount_down/1, title_changed/1, sid/2]).
+-export([start_link/0, mount_up/1, mount_down/1, title_changed/1, sid/2, code_change/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(SERVER, ?MODULE).
@@ -235,3 +235,7 @@ sid_from(Headers) ->
         [Sid | _] -> unicode:characters_to_binary(Sid);
         [] -> <<>>
     end.
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.

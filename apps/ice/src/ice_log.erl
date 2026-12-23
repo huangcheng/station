@@ -10,7 +10,7 @@
 
 -compile({no_auto_import, [error/1, error/2]}).
 
--export([start_link/1, open/1, reopen/0, close/0]).
+-export([start_link/1, open/1, reopen/0, close/0, code_change/3]).
 -export([error/2, warning/2, info/2, debug/2, access/2, playlist/2]).
 -export([error/1, warning/1, info/1, debug/1, access/1, playlist/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -274,3 +274,7 @@ rotate(Path, H, KB, Archive) ->
 timestamp_name() ->
     {{Y, Mo, D}, {H, Mi, S}} = calendar:local_time(),
     io_lib:format("~4..0B~2..0B~2..0B~2..0B~2..0B~2..0B", [Y, Mo, D, H, Mi, S]).
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.

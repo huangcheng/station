@@ -10,7 +10,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/1, start_specific/2, start_master/0, relays/0, wake/1]).
+-export([start_link/1, start_specific/2, start_master/0, relays/0, wake/1, code_change/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(RETRY_MS, 5000).
@@ -271,3 +271,7 @@ connected(Sock, Headers, #relay{local_mount = LM} = R) ->
             _ = gen_tcp:close(Sock),
             {noreply, schedule(R#relay{pulling = false})}
     end.
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.

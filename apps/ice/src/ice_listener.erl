@@ -8,7 +8,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/1, port/0, ports/0]).
+-export([start_link/1, port/0, ports/0, code_change/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(TABLE, ice_listener_ports).
@@ -196,3 +196,7 @@ terminate(_Reason, #state{listen = Listen, acceptor = Acc, port = Port}) ->
         false -> ok
     end,
     ok.
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.

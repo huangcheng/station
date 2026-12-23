@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0]).
+-export([start_link/0, code_change/3]).
 -export([mount/1, add_user/3, delete_user/2, list_users/1]).
 -export([listener/5, listener_remove/6, source/4, mount_event/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -359,3 +359,7 @@ header_starts(RespHeaders, Prefix) ->
         [V | _] -> unicode:characters_to_binary(V);
         [] -> undefined
     end.
+
+%%% Identity: no record state changed in this release.
+-spec code_change(term(), term(), term()) -> {ok, term()}.
+code_change(_OldVsn, State, _Extra) -> {ok, State}.
