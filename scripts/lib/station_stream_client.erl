@@ -56,11 +56,16 @@ listener(Port, Mount, CountFile) ->
     listen(S, byte_size(Body), now_ms() + ?REPORT_EVERY, CountFile).
 
 %% Returns the complete response head and the bytes that followed its end.
+%% A server that closes or stalls mid-head is reported as such, not as a
+%% bare badmatch on the recv result.
 head_end(S, Buf) ->
     case binary:split(Buf, <<"\r\n\r\n">>) of
         [_] ->
-            {ok, More} = gen_tcp:recv(S, 0, 5000),
-            head_end(S, <<Buf/binary, More/binary>>);
+            case gen_tcp:recv(S, 0, 5000) of
+                {ok, More} -> head_end(S, <<Buf/binary, More/binary>>);
+                {error, timeout} -> io:format("timed out waiting for the end of the response head~n"), halt(1);
+                {error, closed} -> io:format("server closed while sending the response head~n"), halt(1)
+            end;
         [Head, Body] -> {Head, Body}
     end.
 
@@ -82,8 +87,12 @@ listen(S, Total, Due, CountFile) ->
                     listen(S, Total1, Due, CountFile)
             end;
         {error, timeout} ->
-            report(CountFile, Total),
-            listen(S, Total, now_ms() + ?REPORT_EVERY, CountFile);
+            %% Idle: still publish, but on the same clock as the data path,
+            %% so a quiet socket does not rewrite the count every recv.
+            case now_ms() >= Due of
+                true -> report(CountFile, Total), listen(S, Total, now_ms() + ?REPORT_EVERY, CountFile);
+                false -> listen(S, Total, Due, CountFile)
+            end;
         {error, closed} ->
             io:format("listener closed by server~n"),
             halt(1)
