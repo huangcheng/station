@@ -1,6 +1,14 @@
-_build/
-.git/
-logs/
-log/
-.devenv/
-*.dump
+# The build context of every image is the repo root. Keep it to what the
+# images need, so a build does not send the Erlang build tree or the
+# console's dependencies to the daemon.
+**/__pycache__
+**/.venv
+**/.pytest_cache
+**/.ruff_cache
+console/frontend/node_modules
+console/frontend/dist
+**/.env
+**/.DS_Store
+.superpowers
+_build
+.git

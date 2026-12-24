@@ -22,6 +22,9 @@ the external `caddy-net`.
 3. On the host, under `/opt/stacks/station/`:
    - `.env` with `STATION_SOURCE_PASSWORD`, `STATION_ADMIN_PASSWORD`,
      `STATION_HOSTNAME`;
+   - `STATION_SESSION_SECRET`, made with `openssl rand -hex 32`: it signs
+     the console's sessions. `STATION_ADMIN_PASSWORD` signs an operator
+     in to the console as well as administering the station.
    - `icecast.xml` rendered from `deploy/icecast.xml` with those
      passwords in place of `__SOURCE_PASSWORD__` / `__ADMIN_PASSWORD__`
      (chmod 600);
@@ -110,6 +113,28 @@ server {
     }
 }
 ```
+
+## Console and tracing
+
+Two more services run beside the station: the **console**, a web UI for
+what is on air and for the station's playlists, library and files, and
+**Jaeger**, which shows the traces of what the console does.
+
+```bash
+docker compose up -d            # builds the console image as well
+```
+
+The console is reached through the reverse proxy on its own hostname,
+`console.<hostname>`, routed to `console:8200`. Jaeger's UI is reached on
+`jaeger.<hostname>`, routed to `jaeger:16686`. Neither port is published
+on the host. Put both behind the same access control as the station's
+admin pages: the console holds the admin password, and Jaeger shows
+every request the console made.
+
+A request in the console is one trace in Jaeger: the request itself, and
+under it the call the console made to the station, with the station's
+path and status. Nothing is traced when `OTEL_EXPORTER_OTLP_ENDPOINT` is
+unset, and the console runs fully without it.
 
 ## Check
 

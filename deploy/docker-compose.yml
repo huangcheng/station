@@ -6,6 +6,8 @@
 #   STATION_SOURCE_PASSWORD  playout's source password and the station's
 #   STATION_ADMIN_PASSWORD   station admin password (titles go through it)
 #   STATION_HOSTNAME         the public hostname (radio.example.com)
+#   STATION_SESSION_SECRET   the console's session secret (openssl rand -hex 32)
+#   STATION_ADMIN_PASSWORD   also signs the operator in to the console
 #   STATION_API_PORT         the playlists API's port on the host's loopback
 #                            (default 9100); a reverse proxy on the host
 #                            routes the API hostname to it
@@ -76,6 +78,71 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # The station's console: a FastAPI service that serves the React app
+  # and calls the station's playlists API over the internal network. The
+  # browser reaches it through the reverse proxy on its own hostname.
+  console:
+    build:
+      context: ..
+      dockerfile: console/Dockerfile
+    image: station-console:local
+    pull_policy: never
+    container_name: station-console
+    environment:
+      STATION_URL: http://station:9100
+      STATION_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
+      SESSION_SECRET: ${STATION_SESSION_SECRET}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: station-console
+    networks: [station-internal, caddy-net]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # The tracing stack. Jaeger receives the console's spans itself, over
+  # OTLP, and stores and shows them: a collector between the two split
+  # each trace into loose spans (see otel-collector.yaml). The collector
+  # stays for the signals that come later. Internal only; Jaeger's UI is
+  # reached through the reverse proxy on its own hostname.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: station-otel-collector
+    command: ["--config=/etc/otel-collector.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otel-collector.yaml:ro
+    networks: [station-internal]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+
+  jaeger:
+    # v2: built on the OpenTelemetry Collector, so it ingests OTLP
+    # natively. v1's OTLP receiver dropped each span's parent, and every
+    # trace arrived as loose roots.
+    image: jaegertracing/jaeger:latest
+    container_name: station-jaeger
+    networks: [station-internal, caddy-net]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
 
 networks:
   station-internal:

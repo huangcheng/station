@@ -1,0 +1,28 @@
+# The tracing stack's collector: receives the console's spans over OTLP
+# HTTP and passes them to Jaeger. Internal to the compose network; its
+# ports are not published.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+
+exporters:
+  # Jaeger v1 links a span to its parent when both are in the same
+  # batch; a batch processor sends a request's children and its root in
+  # different batches, and the trace arrives as loose roots. The console
+  # therefore exports to Jaeger directly, and this collector is here for
+  # the signals that come later. To send traces through it, replace the
+  # batch processor with one that forwards whole traces.
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
