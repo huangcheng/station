@@ -18,6 +18,8 @@ class _Handler(BaseHTTPRequestHandler):
     playlists: list[dict] = []
     problems: list[dict] = []
     logs: list[dict] = []
+    values: dict[str, list[str]] = {}
+    tracks: list[dict] = []
     on_request: Callable | None = None  # a test's hook: (headers, path with query)
 
     def _reply(self, status: int, body=None):
@@ -31,6 +33,45 @@ class _Handler(BaseHTTPRequestHandler):
     def _authorized(self) -> bool:
         return self.headers.get("Authorization") == f"Bearer {PASSWORD}"
 
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length", "0"))
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        if self.path == "/playlists":
+            body = self._body()
+            if any(p["name"] == body["name"] for p in _Handler.playlists):
+                return self._reply(409, {"error": "exists", "message": "a playlist of that name exists"})
+            row = {"name": body["name"], "mount": "/" + body["name"], "order": body.get("order", "sorted"),
+                   "entries": body.get("entries", []), "tracks": 0, "status": "empty", "listeners": 0, "now": None}
+            _Handler.playlists.append(row)
+            return self._reply(201, row)
+        if self.path.endswith("/skip"):
+            return self._reply(204)
+        return self._reply(404, {"error": "not_found", "message": "no such route"})
+
+    def do_DELETE(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        name = self.path.rstrip("/").rsplit("/", 1)[-1]
+        before = len(_Handler.playlists)
+        _Handler.playlists = [p for p in _Handler.playlists if p["name"] != name]
+        return self._reply(204 if len(_Handler.playlists) < before else 404)
+
+    def do_PUT(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        name = self.path.rstrip("/").rsplit("/", 1)[-1]
+        row = next((p for p in _Handler.playlists if p["name"] == name), None)
+        if row is None:
+            return self._reply(404, {"error": "not_found", "message": "no such playlist"})
+        body = self._body()
+        row["order"] = body.get("order", row["order"])
+        row["entries"] = body.get("entries", row["entries"])
+        return self._reply(200, row)
+
     def do_GET(self):
         if _Handler.on_request is not None:
             _Handler.on_request(self.headers, self.path)
@@ -38,8 +79,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
         if self.path == "/playlists":
             return self._reply(200, _Handler.playlists)
+        if self.path.startswith("/playlists/"):
+            name = self.path.rsplit("/", 1)[-1]
+            row = next((p for p in _Handler.playlists if p["name"] == name), None)
+            if row is None:
+                return self._reply(404, {"error": "not_found", "message": "no such playlist"})
+            return self._reply(200, row)
         if self.path == "/library/roots":
             return self._reply(200, {"roots": []})
+        if self.path in ("/library/artists", "/library/albums", "/library/genres"):
+            return self._reply(200, _Handler.values.get(self.path.rsplit("/", 1)[-1], []))
+        if self.path == "/library/tracks":
+            return self._reply(200, _Handler.tracks)
         if self.path.startswith("/library/problems"):
             return self._reply(200, _Handler.problems)
         if self.path.startswith("/logs"):
@@ -72,3 +123,7 @@ class FakeStation:
 
     def set_playlists(self, playlists: list[dict]):
         _Handler.playlists = playlists
+
+    def set_library(self, values: dict[str, list[str]], tracks: list[dict]):
+        _Handler.values = values
+        _Handler.tracks = tracks

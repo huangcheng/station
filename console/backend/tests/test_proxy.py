@@ -45,3 +45,42 @@ def test_the_query_reaches_the_station(client, station):
     assert client.get("/api/logs?level=WARN&limit=7").status_code == 200
     # the filters travelled with the call
     assert any(p.startswith("/logs") and "level=WARN" in p and "limit=7" in p for p in seen), seen
+
+
+def test_create_and_conflict_pass_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    r = client.post("/api/playlists", json={"name": "ost", "order": "sorted", "entries": []})
+    assert r.status_code == 201
+    r = client.post("/api/playlists", json={"name": "ost", "order": "sorted", "entries": []})
+    assert r.status_code == 409
+    assert r.json()["error"] == "exists"
+    assert r.json()["message"] == "a playlist of that name exists"
+
+
+def test_edit_and_delete_pass_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/playlists", json={"name": "gone", "entries": []})
+    r = client.put("/api/playlists/gone", json={"order": "shuffle", "entries": []})
+    assert r.status_code == 200 and r.json()["order"] == "shuffle"
+    assert client.delete("/api/playlists/gone").status_code == 204
+    assert client.delete("/api/playlists/gone").status_code == 404
+
+
+def test_skip_passes_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/playlists", json={"name": "s", "entries": []})
+    assert client.post("/api/playlists/s/skip").status_code == 204
+
+
+def test_library_values_pass_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    r = client.get("/api/library/genres")
+    assert r.status_code == 200
+
+
+def test_one_playlist_passes_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/playlists", json={"name": "one", "entries": []})
+    r = client.get("/api/playlists/one")
+    assert r.status_code == 200 and r.json()["name"] == "one"
+    assert client.get("/api/playlists/none").status_code == 404

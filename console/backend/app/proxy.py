@@ -12,7 +12,8 @@ An unreachable station is one answer everywhere, so a page can show
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from fastapi import Response
 from fastapi.responses import JSONResponse
 from opentelemetry import trace
 
@@ -26,7 +27,8 @@ async def forward(request: Request, method: str, path: str, params: dict | None 
     """Call the station and pass its answer through. `station_path` is the
     path on the station when it differs from the console's own."""
     station = request.app.state.station
-    target = station_path if station_path is not None else path
+    # the console's paths carry /api; the station's do not
+    target = station_path if station_path is not None else path.removeprefix("/api")
     span = trace.get_current_span()
     if span is not trace.INVALID_SPAN:
         span.set_attribute("station.path", target)
@@ -39,9 +41,11 @@ async def forward(request: Request, method: str, path: str, params: dict | None 
             span.set_attribute("station.unreachable", True)
         return JSONResponse(status_code=502, content={"error": "station_unreachable",
                                                      "message": "the station cannot be reached"})
-    headers = {"Content-Type": r.headers.get("content-type", "application/json")}
-    return JSONResponse(status_code=r.status_code, content=r.json() if r.content else None,
-                        headers=headers) if r.content else JSONResponse(status_code=r.status_code)
+    if r.status_code == 204 or not r.content:
+        # no content: a 204 with a JSON body is not a 204
+        return JSONResponse(status_code=r.status_code, content=None) if r.status_code != 204 else Response(status_code=204)
+    return JSONResponse(status_code=r.status_code, content=r.json(),
+                        headers={"Content-Type": r.headers.get("content-type", "application/json")})
 
 
 @router.get("/playlists")
@@ -58,6 +62,38 @@ async def problems(request: Request):
 async def skip(request: Request, name: str):
     return await forward(request, "POST", f"/api/playlists/{name}/skip",
                          station_path=f"/playlists/{name}/skip")
+
+
+@router.post("/playlists")
+async def create_playlist(request: Request):
+    return await forward(request, "POST", "/api/playlists", json=(await request.json()))
+
+
+@router.get("/playlists/{name}")
+async def one_playlist(request: Request, name: str):
+    return await forward(request, "GET", f"/api/playlists/{name}")
+
+
+@router.put("/playlists/{name}")
+async def replace_playlist(request: Request, name: str):
+    return await forward(request, "PUT", f"/api/playlists/{name}", json=(await request.json()))
+
+
+@router.delete("/playlists/{name}")
+async def delete_playlist(request: Request, name: str):
+    return await forward(request, "DELETE", f"/api/playlists/{name}")
+
+
+@router.get("/library/{what}")
+async def library_values(request: Request, what: str):
+    if what not in ("artists", "albums", "genres"):
+        raise HTTPException(status_code=404, detail="no such library view")
+    return await forward(request, "GET", f"/api/library/{what}")
+
+
+@router.get("/library/tracks")
+async def library_tracks(request: Request):
+    return await forward(request, "GET", "/api/library/tracks", params=dict(request.query_params))
 
 
 @router.get("/logs")
