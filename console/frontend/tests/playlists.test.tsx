@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { validate } from "../src/lib/playlists"
-import { PlaylistsPage } from "../src/routes/_app/playlists"
+import { PlaylistsPage } from "../src/routes/_app/playlists.index"
 import { PlaylistEditor } from "../src/routes/_app/playlists.$name"
 import { renderPage } from "./render"
 

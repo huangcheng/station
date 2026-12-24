@@ -84,3 +84,24 @@ def test_one_playlist_passes_through(client, station):
     r = client.get("/api/playlists/one")
     assert r.status_code == 200 and r.json()["name"] == "one"
     assert client.get("/api/playlists/none").status_code == 404
+
+
+def test_a_track_is_deleted_by_ref_in_the_body(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    station.set_library({}, [{"ref": "/lib/a.flac", "title": "A", "artist": None, "album": None, "genre": None, "track_no": None}])
+    r = client.request("DELETE", "/api/library/tracks", json={"ref": "/lib/a.flac"})
+    assert r.status_code == 200
+    assert r.json()["id"]
+
+
+def test_an_unknown_ref_is_404_from_the_station(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    r = client.request("DELETE", "/api/library/tracks", json={"ref": "/no/such.flac"})
+    assert r.status_code == 404
+
+
+def test_roots_pass_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    assert client.get("/api/library/roots").json() == {"roots": []}
+    r = client.put("/api/library/roots", json={"roots": ["/no/such/dir"]})
+    assert r.status_code in (200, 400)

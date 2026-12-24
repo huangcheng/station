@@ -84,16 +84,36 @@ async def delete_playlist(request: Request, name: str):
     return await forward(request, "DELETE", f"/api/playlists/{name}")
 
 
-@router.get("/library/{what}")
-async def library_values(request: Request, what: str):
-    if what not in ("artists", "albums", "genres"):
-        raise HTTPException(status_code=404, detail="no such library view")
-    return await forward(request, "GET", f"/api/library/{what}")
+@router.get("/library/roots")
+async def library_roots(request: Request):
+    return await forward(request, "GET", "/api/library/roots")
+
+
+@router.put("/library/roots")
+async def replace_roots(request: Request):
+    return await forward(request, "PUT", "/api/library/roots", json=(await request.json()))
+
+
+@router.delete("/library/tracks")
+async def delete_track(request: Request):
+    """The ref travels in the body: a path full of slashes and spaces need
+    never be encoded by the browser. The service encodes it for the station."""
+    ref = (await request.json())["ref"]
+    from urllib.parse import quote
+    return await forward(request, "DELETE", "/api/library/tracks",
+                         station_path=f"/library/tracks/{quote(ref, safe='')}")
 
 
 @router.get("/library/tracks")
 async def library_tracks(request: Request):
     return await forward(request, "GET", "/api/library/tracks", params=dict(request.query_params))
+
+
+@router.get("/library/{what}")
+async def library_values(request: Request, what: str):
+    if what not in ("artists", "albums", "genres"):
+        raise HTTPException(status_code=404, detail="no such library view")
+    return await forward(request, "GET", f"/api/library/{what}")
 
 
 @router.get("/logs")

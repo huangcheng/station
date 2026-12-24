@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppLibraryRouteImport } from './routes/_app/library'
 import { Route as AppPlaylistsIndexRouteImport } from './routes/_app/playlists.index'
 import { Route as AppPlaylistsNameRouteImport } from './routes/_app/playlists.$name'
 
@@ -29,6 +30,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppLibraryRoute = AppLibraryRouteImport.update({
+  id: '/library',
+  path: '/library',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppPlaylistsIndexRoute = AppPlaylistsIndexRouteImport.update({
   id: '/playlists/',
   path: '/playlists/',
@@ -43,11 +49,13 @@ const AppPlaylistsNameRoute = AppPlaylistsNameRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
+  '/library': typeof AppLibraryRoute
   '/playlists/$name': typeof AppPlaylistsNameRoute
   '/playlists/': typeof AppPlaylistsIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/library': typeof AppLibraryRoute
   '/': typeof AppIndexRoute
   '/playlists/$name': typeof AppPlaylistsNameRoute
   '/playlists': typeof AppPlaylistsIndexRoute
@@ -56,19 +64,21 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
+  '/_app/library': typeof AppLibraryRoute
   '/_app/': typeof AppIndexRoute
   '/_app/playlists/$name': typeof AppPlaylistsNameRoute
   '/_app/playlists/': typeof AppPlaylistsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/playlists/$name' | '/playlists/'
+  fullPaths: '/' | '/login' | '/library' | '/playlists/$name' | '/playlists/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/' | '/playlists/$name' | '/playlists'
+  to: '/login' | '/library' | '/' | '/playlists/$name' | '/playlists'
   id:
     | '__root__'
     | '/_app'
     | '/login'
+    | '/_app/library'
     | '/_app/'
     | '/_app/playlists/$name'
     | '/_app/playlists/'
@@ -102,6 +112,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/library': {
+      id: '/_app/library'
+      path: '/library'
+      fullPath: '/library'
+      preLoaderRoute: typeof AppLibraryRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/playlists/': {
       id: '/_app/playlists/'
       path: '/playlists'
@@ -120,12 +137,14 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppLibraryRoute: typeof AppLibraryRoute
   AppIndexRoute: typeof AppIndexRoute
   AppPlaylistsNameRoute: typeof AppPlaylistsNameRoute
   AppPlaylistsIndexRoute: typeof AppPlaylistsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppLibraryRoute: AppLibraryRoute,
   AppIndexRoute: AppIndexRoute,
   AppPlaylistsNameRoute: AppPlaylistsNameRoute,
   AppPlaylistsIndexRoute: AppPlaylistsIndexRoute,

@@ -19,6 +19,7 @@ class _Handler(BaseHTTPRequestHandler):
     problems: list[dict] = []
     logs: list[dict] = []
     values: dict[str, list[str]] = {}
+    roots: list[str] = []
     tracks: list[dict] = []
     on_request: Callable | None = None  # a test's hook: (headers, path with query)
 
@@ -55,6 +56,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        if self.path.startswith("/library/tracks/"):
+            from urllib.parse import unquote
+            ref = unquote(self.path[len("/library/tracks/"):])
+            if not any(t["ref"] == ref for t in _Handler.tracks):
+                return self._reply(404, {"error": "not_found", "message": "no such track"})
+            _Handler.tracks = [t for t in _Handler.tracks if t["ref"] != ref]
+            return self._reply(200, {"id": "abc123", "path": f"/trash/abc123-{ref.rsplit('/', 1)[-1]}"})
         name = self.path.rstrip("/").rsplit("/", 1)[-1]
         before = len(_Handler.playlists)
         _Handler.playlists = [p for p in _Handler.playlists if p["name"] != name]
@@ -63,6 +71,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        if self.path == "/library/roots":
+            import os
+            body = self._body()
+            bad = [r for r in body["roots"] if not os.path.isdir(r)]
+            if bad:
+                return self._reply(400, {"error": "invalid_root", "message": bad[0]})
+            _Handler.roots = body["roots"]
+            return self._reply(200, {"roots": _Handler.roots})
         name = self.path.rstrip("/").rsplit("/", 1)[-1]
         row = next((p for p in _Handler.playlists if p["name"] == name), None)
         if row is None:
@@ -86,7 +102,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._reply(404, {"error": "not_found", "message": "no such playlist"})
             return self._reply(200, row)
         if self.path == "/library/roots":
-            return self._reply(200, {"roots": []})
+            return self._reply(200, {"roots": _Handler.roots})
         if self.path in ("/library/artists", "/library/albums", "/library/genres"):
             return self._reply(200, _Handler.values.get(self.path.rsplit("/", 1)[-1], []))
         if self.path == "/library/tracks":
