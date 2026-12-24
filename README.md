@@ -218,6 +218,15 @@ curl -s -H "$TOKEN" 127.0.0.1:9100/library/genres     # the values that exist
 | `DELETE` | `/playlists/<name>` | stops the mount; `204` |
 | `GET` | `/library/artists`, `/library/albums`, `/library/genres` | the values that exist, normalised and sorted |
 | `GET` | `/library/tracks?q=` | tracks whose title, artist or album contains `q` |
+| `GET` | `/library/roots` | the folders the library is scanned from |
+| `PUT` | `/library/roots` | `{roots: [paths]}`; replaces them, and the library is rescanned at once. A path that is not a directory: `400` |
+| `GET` | `/library/problems` | files the station could not play: `ref`, `reason`, `at` |
+| `DELETE` | `/library/tracks/<ref>` | moves the file to the trash, stopping it first if it plays; `200` with its `id`. A zip member: `409` |
+| `GET` | `/trash` | what is in the trash |
+| `POST` | `/trash/<id>/restore` | puts a file back where it was; `204` |
+| `POST` | `/trash/empty` | removes every file in the trash for good; `204` |
+| `GET` | `/logs?q=&level=&limit=` | the newest lines of the error log, newest first |
+| `GET` | `/audit?limit=` | the station's record of what it changed: roots, deletions, restores |
 
 A playlist's name is its mount (`ost` plays on `/ost`), so it must match
 `^[a-z0-9-]{1,32}$`. An entry is a selector: `artist`, `album`, `genre`
@@ -228,6 +237,18 @@ both select plays once. Entries play in order; within an entry, tracks
 sort by album, track number and title, so an album plays whole.
 `order` is `sorted` or `shuffle` (whole albums shuffled, never split),
 and a playlist loops forever.
+
+Each playlist in `GET /playlists` carries `status` (`playing`, `stopped`
+or `empty`), `listeners`, and `now`, the track that is playing.
+
+**The library can be operated live.** `PUT /library/roots` mounts or
+unmounts a folder without a restart; the roots are kept by the station
+and `<library>` in `icecast.xml` only seeds a fresh installation. A file
+is never deleted outright: `DELETE /library/tracks/<ref>` stops it if it
+is playing, moves it to a trash directory beside the playlists, and
+writes a line to `audit.log` first. A file in the trash can be restored
+for thirty days, after which the station removes it at start. Only the
+station touches the library; a console only asks it to.
 
 A playlist with no matching tracks has no mount: there is nothing to
 play. Creating one whose tracks are already indexed mounts it at once;

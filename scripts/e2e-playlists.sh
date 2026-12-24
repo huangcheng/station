@@ -239,6 +239,67 @@ AFTER=$(wc -c < "$WORK/calm-live.bin" | tr -d ' ')
 ok "/calm kept streaming ($BEFORE -> $AFTER bytes)"
 kill $CALM_LISTENER 2>/dev/null || true; LISTEN_PIDS=""
 
+say "8. a live mount reports playing, its listeners, and its title"
+# a listener of our own on /calm: the earlier ones have ended by now
+curl -s --max-time 30 "http://127.0.0.1:$PORT/calm" -o "$WORK/calm-live.bin" &
+CALM_LISTENER=$!
+LISTEN_PIDS="$CALM_LISTENER"
+sleep 2
+[[ "$(api GET /playlists)" == "200" ]] || die "GET /playlists"
+python3 - "$WORK/api-body.json" <<'PY' || die "calm is not reported as playing, with a listener and a title"
+import json, sys
+p = [x for x in json.load(open(sys.argv[1])) if x["name"] == "calm"][0]
+assert p["status"] == "playing", p
+assert p["listeners"] >= 1, p
+assert p["now"] and p["now"]["title"], p
+PY
+ok "calm: playing, with a listener and a title"
+kill "$CALM_LISTENER" 2>/dev/null || true; LISTEN_PIDS=""
+
+say "9. the roots are runtime state: read, and a bad one refused"
+[[ "$(api GET /library/roots)" == "200" ]] || die "GET /library/roots"
+grep -q "$(basename "$WORK")" "$WORK/api-body.json" || die "the configured roots were not seeded: $(cat "$WORK/api-body.json")"
+[[ "$(api PUT /library/roots '{"roots":["/no/such/dir"]}')" == "400" ]] || die "a root that is not a directory was accepted"
+[[ "$(api GET /library/roots)" == "200" ]] || die "GET /library/roots after a refused change"
+grep -q "$(basename "$WORK")" "$WORK/api-body.json" || die "a refused change altered the roots"
+ok "roots seeded from the config; a bad root refused, the roots unchanged"
+
+say "10. a file is deleted into the trash, audited, and restored"
+REF="$WORK/lib/ambient/01.flac"
+ENC=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$REF")
+[[ "$(api GET /library/tracks)" == "200" ]] || die "GET /library/tracks"
+BEFORE=$(grep -o '"ref"' "$WORK/api-body.json" | wc -l | tr -d ' ')
+[[ "$(api DELETE "/library/tracks/$ENC")" == "200" ]] || die "DELETE the file: $(cat "$WORK/api-body.json")"
+ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/api-body.json")
+[[ -n "$ID" ]] || die "DELETE answered no id"
+[[ ! -e "$REF" ]] || die "the file is still in the library"
+[[ "$(api GET /trash)" == "200" ]] || die "GET /trash"
+grep -q "$ID" "$WORK/api-body.json" || die "the file is not in the trash: $(cat "$WORK/api-body.json")"
+# the index follows the file on the next scan, not at once: wait for it
+for _ in $(seq 1 20); do
+    [[ "$(api GET /library/tracks)" == "200" ]] || die "GET /library/tracks after the delete"
+    AFTER=$(grep -o '"ref"' "$WORK/api-body.json" | wc -l | tr -d ' ')
+    [[ "$AFTER" -eq "$((BEFORE - 1))" ]] && break
+    sleep 0.5
+done
+[[ "$AFTER" -eq "$((BEFORE - 1))" ]] || die "the library still lists the file after 10 s: $BEFORE then $AFTER"
+[[ "$(api GET "/audit?limit=5")" == "200" ]] || die "GET /audit"
+python3 - "$WORK/api-body.json" "$REF" <<'PY' || die "the delete is not the newest audit row"
+import json, sys
+row = json.load(open(sys.argv[1]))[0]
+assert row["action"] == "delete", row
+assert row["target"] == sys.argv[2], row
+PY
+[[ "$(api POST "/trash/$ID/restore" '')" == "204" ]] || die "restore: $(cat "$WORK/api-body.json")"
+[[ -e "$REF" ]] || die "the file did not come back"
+ok "deleted to the trash ($ID), audited, and restored"
+
+say "11. the error log is served by its tail"
+[[ "$(api GET "/logs?limit=5")" == "200" ]] || die "GET /logs"
+python3 -c 'import json,sys; rows=json.load(open(sys.argv[1])); assert 0 < len(rows) <= 5, rows' "$WORK/api-body.json" \
+    || die "GET /logs did not answer 1 to 5 lines: $(cat "$WORK/api-body.json")"
+ok "the log's last lines are served"
+
 say "6. without the token, every route is 401"
 [[ "$(api_status GET /playlists)" == "401" ]] || die "GET /playlists without a token was not 401"
 [[ "$(api_status POST /playlists)" == "401" ]] || die "POST /playlists without a token was not 401"
