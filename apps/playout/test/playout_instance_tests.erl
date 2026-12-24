@@ -1,0 +1,190 @@
+%%% One playout instance per playlist, each a SOURCE client on its own
+%%% mount. The playlists arrive as {playlist_changed, Name, Refs} from
+%%% the store; the instance plays them over the station's real wire.
+-module(playout_instance_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%% Audio runs in real time and each test starts an ffmpeg per track, so
+%% every test gets well over eunit's default five seconds.
+instance_test_() ->
+    [{timeout, 40, {"two instances, two mounts", fun two_instances_two_mounts/0}},
+     {timeout, 40, {"delete stops only that mount", fun delete_stops_only_that_mount/0}},
+     {timeout, 20, {"empty playlist does not mount", fun empty_playlist_does_not_mount/0}},
+     {timeout, 40, {"current track finishes on replace", fun current_track_finishes_on_replace/0}}].
+
+%% Two playlists over distinct tracks: two mounts, each streaming, and
+%% the two streams are not the same audio.
+two_instances_two_mounts() ->
+    with_playlists(fun(Port, Dir) ->
+        {A, B} = two_dirs(Dir),
+        ok = playout_instances:playlist_changed("alpha", sorted, A),
+        ok = playout_instances:playlist_changed("beta", sorted, B),
+        await_mounts(Port, ["/alpha", "/beta"]),
+        SA = listen(Port, "/alpha"),
+        SB = listen(Port, "/beta"),
+        {BytesA, BytesB} = {drain(SA, 64 * 1024), drain(SB, 64 * 1024)},
+        ?assert(byte_size(BytesA) > 32 * 1024),
+        ?assert(byte_size(BytesB) > 32 * 1024),
+        ?assertNotEqual(BytesA, BytesB),
+        gen_tcp:close(SA),
+        gen_tcp:close(SB)
+    end).
+
+%% Deleting a playlist closes its mount; the other keeps streaming.
+delete_stops_only_that_mount() ->
+    with_playlists(fun(Port, Dir) ->
+        {A, B} = two_dirs(Dir),
+        ok = playout_instances:playlist_changed("alpha", sorted, A),
+        ok = playout_instances:playlist_changed("beta", sorted, B),
+        await_mounts(Port, ["/alpha", "/beta"]),
+        SA = listen(Port, "/alpha"),
+        SB = listen(Port, "/beta"),
+        _ = drain(SA, 16 * 1024),
+        _ = drain(SB, 16 * 1024),
+        ok = playout_instances:playlist_changed("alpha", sorted, []),
+        %% alpha's listener is closed (or handed to a fallback; none here)
+        ?assertMatch(closed, closed_or_drained(SA)),
+        %% beta never noticed
+        ?assert(byte_size(drain(SB, 16 * 1024)) > 8 * 1024),
+        ?assertEqual(undefined, whereis_mount(Port, "/alpha")),
+        ?assertNotEqual(undefined, whereis_mount(Port, "/beta")),
+        gen_tcp:close(SB)
+    end).
+
+%% A playlist that matches nothing never mounts.
+empty_playlist_does_not_mount() ->
+    with_playlists(fun(Port, _Dir) ->
+        ok = playout_instances:playlist_changed("nothing", sorted, []),
+        ?assertEqual(undefined, whereis_mount(Port, "/nothing")),
+        timer:sleep(300),
+        ?assertEqual(undefined, whereis_mount(Port, "/nothing")),
+        ?assertEqual([], playout_instances:which_children())
+    end).
+
+%% A replace lets the track playing now finish; the new tracks follow.
+current_track_finishes_on_replace() ->
+    with_playlists(fun(Port, Dir) ->
+        {A, B} = two_dirs(Dir),
+        ok = playout_instances:playlist_changed("one", sorted, A),
+        await_mounts(Port, ["/one"]),
+        {ok, S} = listen_raw(Port, "/one"),
+        %% audio is flowing before the replace
+        ?assert(byte_size(drain(S, 16 * 1024)) >= 16 * 1024),
+        ok = playout_instances:playlist_changed("one", sorted, B),
+        %% the connection is not dropped and audio keeps coming: the
+        %% current track finishes, then the new tracks follow
+        ?assert(byte_size(drain(S, 16 * 1024)) >= 16 * 1024),
+        gen_tcp:close(S)
+    end).
+
+%% ---- helpers ----
+
+%% A station and playout in playlist mode: no PLAYOUT_DIR, so the
+%% single instance stays idle and only the instances run.
+with_playlists(Fun) ->
+    Dir = playout_test_helpers:tmpdir("playlists"),
+    %% A port chosen up front: the station boots on it and the instances
+    %% connect to it. ice_test_helpers:port() only reports a running
+    %% station's port, which is 0 before the station is up.
+    {ok, Port} = playout_test_helpers:free_port(),
+    %% The station's credentials, the same ones the instances use.
+    ice_test_helpers:with_station_on(Port, [{'source-password', "pw"}, {'admin-password', "pw"}], fun() ->
+        %% Load first: the .app.src's defaults would override these otherwise.
+        application:load(playout),
+        Old = [{K, application:get_env(playout, K)} || K <- [dir, url, mount, password, admin_password, order, scan_ms]],
+        [application:set_env(playout, K, V) || {K, V} <- [{dir, undefined}, {url, "http://127.0.0.1:" ++ integer_to_list(Port)},
+                                                        {password, "pw"}, {admin_password, "pw"}, {order, sorted}, {scan_ms, 500}]],
+        try
+            {ok, _} = application:ensure_all_started(playout),
+            %% the config hook's message: the scanner scans this root
+            whereis(playout_scanner) ! {library_roots, [Dir]},
+            Fun(Port, Dir)
+        after
+            application:stop(playout),
+            [case Prev of {_, {ok, V}} -> application:set_env(playout, K, V); _ -> application:unset_env(playout, K) end
+             || {K, Prev} <- Old]
+        end
+    end).
+
+%% Two directories, one track each, with different titles: the audio
+%% differs, so the streams differ.
+two_dirs(Dir) ->
+    A = filename:join(Dir, "a"), B = filename:join(Dir, "b"),
+    %% different tones, so the two streams are different audio
+    ok = playout_test_helpers:make_tone(filename:join(A, "01.flac"), "Artist A", "Track A", [], 440),
+    ok = playout_test_helpers:make_tone(filename:join(B, "01.flac"), "Artist B", "Track B", [], 660),
+    {[filename:join(A, "01.flac")], [filename:join(B, "01.flac")]}.
+
+await_mounts(Port, Mounts) ->
+    Dead = erlang:monotonic_time(millisecond) + 10000,
+    await_mounts(Port, Mounts, Dead).
+
+await_mounts(_Port, [], _Dead) -> ok;
+await_mounts(Port, Mounts, Dead) ->
+    case erlang:monotonic_time(millisecond) > Dead of
+        true -> erlang:error({mounts_never_appeared, Mounts});
+        false ->
+            Left = [M || M <- Mounts, whereis_mount(Port, M) =:= undefined],
+            case Left of
+                [] -> ok;
+                _ -> timer:sleep(100), await_mounts(Port, Left, Dead)
+            end
+    end.
+
+%% The station's own registry: a mount exists when a source holds it.
+whereis_mount(_Port, Mount) ->
+    case ice_mount:whereis_mount(list_to_binary(Mount)) of
+        undefined -> undefined;
+        _ -> Mount
+    end.
+
+listen_raw(Port, Mount) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}], 3000),
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.0\r\n\r\n"]),
+    {ok, S}.
+
+listen(Port, Mount) ->
+    {ok, S} = listen_raw(Port, Mount),
+    S.
+
+%% Read at least N bytes of audio (after the HTTP head), for up to 5 s.
+drain(S, N) ->
+    {Head, Body} = read_head(S, <<>>),
+    drain(S, N, Head, Body, erlang:monotonic_time(millisecond) + 5000).
+
+drain(_S, N, _Head, Body, _Dead) when byte_size(Body) >= N -> Body;
+drain(S, N, Head, Body, Dead) ->
+    case erlang:monotonic_time(millisecond) > Dead of
+        true -> Body;
+        false ->
+            case gen_tcp:recv(S, 0, 1000) of
+                {ok, Data} -> drain(S, N, Head, <<Body/binary, Data/binary>>, Dead);
+                {error, _} -> Body
+            end
+    end.
+
+%% The HTTP head ends at a blank line; the rest of that read is audio.
+%% Bounded overall, as the core's helper is: a mount that never answers
+%% must fail the test, not hold it until eunit's timeout.
+read_head(S, Acc) -> read_head(S, Acc, erlang:monotonic_time(millisecond) + 5000).
+
+read_head(S, Acc, Dead) ->
+    Now = erlang:monotonic_time(millisecond),
+    case binary:match(Acc, <<"\r\n\r\n">>) of
+        nomatch when Now > Dead -> {<<>>, <<>>};
+        nomatch ->
+            case gen_tcp:recv(S, 0, 1000) of
+                {ok, Data} -> read_head(S, <<Acc/binary, Data/binary>>, Dead);
+                {error, _} -> {<<>>, <<>>}
+            end;
+        {Pos, 4} -> {binary:part(Acc, 0, Pos), binary:part(Acc, Pos + 4, byte_size(Acc) - Pos - 4)}
+    end.
+
+%% closed, or still sending (when a fallback took the listener over).
+closed_or_drained(S) ->
+    case gen_tcp:recv(S, 0, 3000) of
+        {error, closed} -> closed;
+        {ok, _} -> closed_or_drained(S);
+        {error, timeout} -> timeout
+    end.

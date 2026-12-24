@@ -10,7 +10,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, title/1, connected/0]).
+-export([start_link/0, start_link/2, title/1, title/2, connected/0, connected/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -22,12 +22,23 @@
     backoff = 1000 :: pos_integer(),
     url :: string(),
     port :: inet:port_number(),
-    mount :: string()
+    mount :: string(),
+    %% An instance's supervisor, through which it finds the instance's
+    %% encoder and queue; the single client uses the registered ones.
+    sup :: pid() | undefined,
+    name = "playout" :: string()
 }).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
     gen_server:start_link({local, ?SERVER}, ?MODULE, [], []).
+
+%% An instance's client for one playlist: the mount is "/" ++ Name, the
+%% ice-name is Name, and it finds this instance's encoder and queue
+%% through the instance's supervisor.
+-spec start_link(string(), pid()) -> {ok, pid()} | {error, term()}.
+start_link(Name, Sup) ->
+    gen_server:start_link(?MODULE, {instance, Name, Sup}, []).
 
 %% The title for the current track, sent to the server's /admin/metadata
 %% so listeners see it without a reconnect, and kept for the next
@@ -36,22 +47,36 @@ start_link() ->
 title(Title) ->
     gen_server:cast(?SERVER, {title, unicode:characters_to_binary(Title)}).
 
+-spec title(pid(), string()) -> ok.
+title(Source, Title) ->
+    gen_server:cast(Source, {title, unicode:characters_to_binary(Title)}).
+
 %% Is the server connected right now. false when this process is not
 %% running yet, so the queue may ask during startup without crashing.
 -spec connected() -> boolean().
 connected() ->
     case whereis(?SERVER) of
         undefined -> false;
-        _ ->
-            try gen_server:call(?SERVER, connected, 1000)
-            catch exit:_ -> false end
+        _ -> connected(?SERVER)
     end.
+
+-spec connected(pid()) -> boolean().
+%% false when the client is not running, so the queue may ask during
+%% startup or shutdown without crashing.
+connected(Source) ->
+    try gen_server:call(Source, connected, 1000)
+    catch exit:_ -> false end.
 
 init([]) ->
     process_flag(trap_exit, true),
     #{"host" := Host, "port" := Port} = parse_url(playout_env:get(url, "http://127.0.0.1:8000")),
     self() ! connect,
-    {ok, #state{url = Host, port = Port, mount = playout_env:get(mount, "/playout")}}.
+    {ok, #state{url = Host, port = Port, mount = playout_env:get(mount, "/playout")}};
+init({instance, Name, Sup}) ->
+    process_flag(trap_exit, true),
+    #{"host" := Host, "port" := Port} = parse_url(playout_env:get(url, "http://127.0.0.1:8000")),
+    self() ! connect,
+    {ok, #state{url = Host, port = Port, mount = "/" ++ Name, sup = Sup, name = Name}}.
 
 handle_call(connected, _From, #state{socket = Socket} = S) -> {reply, is_port(Socket), S};
 handle_call(_Request, _From, S) -> {reply, ok, S}.
@@ -117,7 +142,7 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
                     case read_response(Socket) of
                         ok ->
                             logger:info("playout: connected to ~s:~p as source for ~s", [Host, Port, Mount]),
-                            ok = playout_encoder:subscribe(self()),
+                            ok = subscribe_encoder(S),
                             %% A (re)connected mount has no title stat yet: the
                             %% handshake's ice-title is a source stat of its own.
                             %% Send the current title through /admin/metadata.
@@ -126,7 +151,7 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
                                 _ -> ok = send_metadata(Title, S)
                             end,
                             %% Now someone can hear: let the queue play.
-                            playout_queue:source_connected(),
+                            source_connected(S),
                             {ok, Socket};
                         {error, Reason} ->
                             gen_tcp:close(Socket),
@@ -140,10 +165,26 @@ connect(#state{url = Host, port = Port, mount = Mount, title = Title} = S) ->
             {error, Reason}
     end.
 
+%% The instance's encoder and queue, found through its supervisor; the
+%% registered ones by name. The queue is looked up when the connection
+%% is up, by which time it has started.
+subscribe_encoder(#state{sup = undefined}) -> playout_encoder:subscribe(self());
+subscribe_encoder(#state{sup = Sup}) ->
+    case playout_instance:sibling(Sup, playout_encoder) of
+        undefined -> ok;
+        E -> playout_encoder:subscribe(E, self())
+    end.
+
+source_connected(#state{sup = undefined}) -> playout_queue:source_connected();
+source_connected(#state{sup = Sup}) ->
+    case playout_instance:sibling(Sup, playout_queue) of
+        undefined -> ok;
+        Q -> gen_server:cast(Q, play)
+    end.
+
 %% SOURCE /mount ICE/1.0 with the headers the station reads at attach.
-handshake(Mount, Title, _S) ->
+handshake(Mount, Title, #state{name = Name}) ->
     Password = playout_env:get(password, ""),
-    Name = playout_env:get(name, "playout"),
     Bitrate = integer_to_list(playout_env:get(bitrate, 192)),
     TitleHeader = case Title of <<>> -> []; _ -> ["ice-title: ", Title, "\r\n"] end,
     ["SOURCE ", Mount, " ICE/1.0\r\n",

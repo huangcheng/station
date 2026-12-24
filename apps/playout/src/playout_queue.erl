@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, set_catalog/1, next/0, skip/0, now/0, upcoming/0, catalog/0, play/0, track_done/1,
+-export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, next/0, skip/0, now/0, upcoming/0, catalog/0, play/0, track_done/1,
          decoder/0, source_connected/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -18,6 +18,14 @@
 -type track() :: #{ref := string(), title := string(), kind := file | zip_member}.
 
 -record(state, {
+    %% The instance's settings: a name to log under, and the order a
+    %% refill uses. The single instance has neither and reads the env.
+    name = "playout" :: string(),
+    order :: sorted | shuffle | undefined,
+    %% An instance's source client and encoder; the single queue uses the
+    %% registered ones. An instance's queue resolves them through its
+    %% supervisor, so they stay right across restarts.
+    sup :: pid() | undefined,
     catalog = [] :: [track()],
     pending = [] :: [track()],
     current :: track() | undefined,
@@ -30,11 +38,26 @@
 start_link() ->
     gen_server:start_link({local, ?SERVER}, ?MODULE, [], []).
 
+%% An instance's queue, not registered: the instance holds the pid.
+%% Order is this playlist's, not the env's.
+%% Sup is the instance's supervisor, through which the queue finds the
+%% instance's encoder (which its decoders feed) and source client (which
+%% it asks whether anyone can hear). Tracks is the playlist, the
+%% scanner's maps in play order.
+-spec start_link(string(), sorted | shuffle, pid(), [track()]) -> {ok, pid()} | {error, term()}.
+start_link(Name, Order, Sup, Tracks) ->
+    gen_server:start_link(?MODULE, {instance, Name, Order, Sup, Tracks}, []).
+
 %% The scanner's latest catalog. Tracks already queued stay queued; new
 %% ones are appended in catalog order.
 -spec set_catalog([track()]) -> ok.
 set_catalog(Catalog) ->
     gen_server:cast(?SERVER, {set_catalog, Catalog}).
+
+%% For an instance's queue, which is not registered.
+-spec set_catalog(pid(), [track()]) -> ok.
+set_catalog(Queue, Catalog) ->
+    gen_server:cast(Queue, {set_catalog, Catalog}).
 
 %% The next track, refilling from the catalog when the queue is dry.
 -spec next() -> {ok, track()} | empty.
@@ -65,7 +88,10 @@ catalog() ->
 
 init([]) ->
     process_flag(trap_exit, true),
-    {ok, #state{}}.
+    {ok, #state{}};
+init({instance, Name, Order, Sup, Tracks}) ->
+    process_flag(trap_exit, true),
+    {ok, #state{name = Name, order = Order, sup = Sup, catalog = Tracks}}.
 
 %% The source client connected: start playing if nothing is.
 -spec source_connected() -> ok.
@@ -87,7 +113,7 @@ handle_call(next, _From, #state{pending = [T | Rest]} = S) ->
 handle_call(next, _From, #state{catalog = []} = S) ->
     {reply, empty, S};
 handle_call(next, _From, #state{catalog = Cat} = S) ->
-    [T | Rest] = refill(Cat),
+    [T | Rest] = refill(Cat, order_of(S)),
     {reply, {ok, T}, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}};
 handle_call(now, _From, #state{current = undefined} = S) ->
     {reply, idle, S};
@@ -108,7 +134,7 @@ handle_cast({set_catalog, Cat}, #state{pending = Pending, current = Current} = S
     Known = [maps:get(ref, T) || T <- Pending, is_map(T)]
         ++ [maps:get(ref, Current) || is_map(Current)],
     %% New tracks enter in play order: sorted, or drawn from a shuffle.
-    New = refill([T || T <- Cat, not lists:member(maps:get(ref, T), Known)]),
+    New = refill([T || T <- Cat, not lists:member(maps:get(ref, T), Known)], order_of(S)),
     {noreply, S#state{catalog = Cat, pending = Pending ++ New}};
 handle_cast(skip, #state{decoder = undefined} = S) ->
     {noreply, S};
@@ -152,11 +178,8 @@ code_change(_OldVsn, S, _Extra) -> {ok, S}.
 %% A fresh pass in play order: albums whole and in track order, in
 %% directory order ("sorted") or with whole albums shuffled ("shuffle");
 %% never an album chopped into pieces and scattered.
-refill(Cat) ->
-    case playout_env:get(order, sorted) of
-        shuffle -> playout_order:shuffle_albums(Cat);
-        _ -> playout_order:sort(Cat)
-    end.
+refill(Cat, shuffle) -> playout_order:shuffle_albums(Cat);
+refill(Cat, _) -> playout_order:sort(Cat).
 
 
 %% Pull the next track and start its decoder; an empty catalog leaves
@@ -168,9 +191,9 @@ start_track(S) ->
             %% missing file) must not take the queue with it: log, and go on
             %% to the next track. The counter bounds a directory of broken
             %% files so the queue cannot spin.
-            case playout_decoder:start_link(T) of
+            case playout_decoder:start_link(T, encoder_of(S), S#state.name) of
                 {ok, Pid} ->
-                    _ = playout_source:title(maps:get(title, T)),
+                    _ = title_of(S, maps:get(title, T)),
                     S1#state{decoder = Pid};
                 {error, Reason} ->
                     logger:warning("playout: cannot start ~ts: ~p", [maps:get(title, T), Reason]),
@@ -188,15 +211,38 @@ next_track(S) ->
         [T | Rest] -> {ok, T, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}};
         [] when S#state.catalog =:= [] -> {empty, S#state{current = undefined}};
         [] ->
-            [T | Rest] = refill(S#state.catalog),
+            [T | Rest] = refill(S#state.catalog, order_of(S)),
             {ok, T, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}}
     end.
+
+%% The encoder a decoder feeds: an instance's own, or the registered one.
+encoder_of(#state{sup = undefined}) -> playout_encoder;
+encoder_of(#state{sup = Sup}) -> playout_instance:sibling(Sup, playout_encoder).
+
+%% The instance's order, or the env's for the single queue.
+order_of(#state{order = undefined}) -> playout_env:get(order, sorted);
+order_of(#state{order = O}) -> O.
 
 %% Start the next track only when a listener could hear it. Anything but
 %% an explicit true means not connected: the source client answers during
 %% its own shutdown too, and the queue must never crash on that.
 maybe_start(S) ->
-    case playout_source:connected() =:= true of
+    case connected_of(S) of
         true -> start_track(S);
         false -> S
+    end.
+
+%% The instance's source by pid, the single instance's by name.
+title_of(#state{sup = undefined}, Title) -> playout_source:title(Title);
+title_of(#state{sup = Sup}, Title) ->
+    case playout_instance:sibling(Sup, playout_source) of
+        undefined -> ok;
+        Pid -> playout_source:title(Pid, Title)
+    end.
+
+connected_of(#state{sup = undefined}) -> playout_source:connected() =:= true;
+connected_of(#state{sup = Sup}) ->
+    case playout_instance:sibling(Sup, playout_source) of
+        undefined -> false;
+        Pid -> playout_source:connected(Pid) =:= true
     end.

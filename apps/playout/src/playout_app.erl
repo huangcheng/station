@@ -16,11 +16,13 @@ start(_StartType, _StartArgs) ->
             playout_sup:start_link();
         %% playout is optional: the release starts it on every node, and a
         %% node without PLAYOUT_DIR must still boot as a station. The
-        %% supervisor starts with no children, so nothing runs and no mount
-        %% appears; a node with the env gets the full pipeline.
+        %% scanner and the instances still start: they idle until the
+        %% <playlists> config names library roots and the store publishes
+        %% playlists, which this app learns by message, never by a call
+        %% into ice_ext. No mount appears until a playlist does.
         {error, Reason} when Reason =:= dir_not_set; Reason =:= password_not_set ->
-            logger:info("playout: idle (~p)", [Reason]),
-            playout_sup:start_link([]);
+            logger:info("playout: no single instance (~p); instances only", [Reason]),
+            playout_sup:start_link(playout_sup:playlist_children());
         {error, Reason} ->
             {error, {playout_config, Reason}}
     end.

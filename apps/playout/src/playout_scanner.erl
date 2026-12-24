@@ -10,8 +10,8 @@
 
 -include_lib("kernel/include/file.hrl").
 
--export([start_link/0, scan/1, catalog/0]).
--export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, subscribe/1]).
+-export([start_link/0, scan/1, catalog/0, subscribe/1]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
 
@@ -48,7 +48,7 @@ catalog() ->
     gen_server:call(?SERVER, catalog).
 
 init([]) ->
-    {ok, #{catalog => [], roots => roots_from_env(), subs => []}, 0}.
+    {ok, #{catalog => [], roots => roots_from_env(), subs => [], next_scan => now_ms()}, 0}.
 
 roots_from_env() ->
     case playout_env:get(dir) of
@@ -56,12 +56,18 @@ roots_from_env() ->
         D -> [D]
     end.
 
-handle_call(catalog, _From, S) -> {reply, maps:get(catalog, S), S};
-handle_call(_Request, _From, S) -> {reply, ok, S}.
+%% Every handler returns the time left until the next scan, which the
+%% state holds as a deadline. A gen_server callback that answers without
+%% a timeout cancels the one pending, so the rescan would stop for good
+%% at the first subscribe or catalog call; and one that answers with the
+%% full interval postpones the scan on every such message, so a caller
+%% polling the catalog would starve it. The remaining time does neither.
+handle_call(catalog, _From, S) -> {reply, maps:get(catalog, S), S, until_scan(S)};
+handle_call(_Request, _From, S) -> {reply, ok, S, until_scan(S)}.
 
 handle_cast({subscribe, Pid}, S) ->
-    {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
-handle_cast(_Msg, S) -> {noreply, S}.
+    {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}, until_scan(S)};
+handle_cast(_Msg, S) -> {noreply, S, until_scan(S)}.
 
 handle_info(timeout, S) ->
     Roots = maps:get(roots, S),
@@ -73,16 +79,28 @@ handle_info(timeout, S) ->
     case Cat =:= maps:get(catalog, S) of
         true -> ok;
         false ->
-            playout_queue:set_catalog(Cat),
-            [P ! {catalog, Cat} || P <- maps:get(subs, S)],
-            playout_queue:play()
+            %% The single instance's queue, when there is one: in playlist
+            %% mode no queue is registered and the instances take the
+            %% catalog from the message below.
+            case whereis(playout_queue) of
+                undefined -> ok;
+                _ -> playout_queue:set_catalog(Cat), playout_queue:play()
+            end,
+            [P ! {catalog, Cat} || P <- maps:get(subs, S)]
     end,
-    {noreply, S#{catalog => Cat}, playout_env:get(scan_ms, 5000)};
+    {noreply, S#{catalog => Cat, next_scan => now_ms() + scan_ms()}, scan_ms()};
 %% The library roots, sent when the <playlists> config is loaded. A config
 %% without it sends nothing, so PLAYOUT_DIR keeps applying.
 handle_info({library_roots, Roots}, S) when is_list(Roots) ->
-    {noreply, S#{roots => Roots}, 0};
-handle_info(_Info, S) -> {noreply, S, playout_env:get(scan_ms, 5000)}.
+    {noreply, S#{roots => Roots, next_scan => now_ms()}, 0};
+handle_info(_Info, S) -> {noreply, S, until_scan(S)}.
+
+%% How often the roots are rescanned, and how long until the next one.
+scan_ms() -> playout_env:get(scan_ms, 5000).
+
+until_scan(S) -> max(0, maps:get(next_scan, S) - now_ms()).
+
+now_ms() -> erlang:monotonic_time(millisecond).
 
 terminate(_Reason, _S) -> ok.
 

@@ -66,12 +66,20 @@ handle_info(_Info, S) -> {noreply, S}.
 terminate(_Reason, _S) -> ok.
 code_change(_OldVsn, S, _Extra) -> {ok, S}.
 
+%% Subscribers receive {playlist_changed, Name, Order, Refs}: refs, not
+%% records, so playout can match them against its own catalog without
+%% sharing ice_ext's record definition. Refs are in play order.
 publish(Name, Resolved) ->
     Subs = case whereis(?SERVER) of
               undefined -> [];
               P -> gen_server:call(P, subscribers, infinity)
           end,
-    [Pid ! {playlist_changed, Name, Resolved} || Pid <- Subs],
+    Order = case get(Name) of
+                {ok, #playlist{order = O}} -> O;
+                _ -> sorted
+            end,
+    Refs = [R || #track{ref = R} <- Resolved],
+    [Pid ! {playlist_changed, Name, Order, Refs} || Pid <- Subs],
     ok.
 
 %% ------------------------------------------------------------------

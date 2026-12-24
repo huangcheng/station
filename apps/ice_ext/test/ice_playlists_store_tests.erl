@@ -113,8 +113,9 @@ tracks_round_trip_test() ->
     end).
 
 %% Every write reaches the subscribers as {playlist_changed, Name,
-%% Tracks}: a create, a replace, a rescan of the library, and a delete
-%% with an empty list.
+%% Order, Refs}: a create, a replace, a rescan of the library, and a
+%% delete with an empty list. Refs, not records: playout must not need
+%% ice_ext's record definition to read the message.
 subscribers_hear_every_change_test() ->
     with_cleanup(fun() ->
     with_store(),
@@ -123,18 +124,18 @@ subscribers_hear_every_change_test() ->
     {ok, _} = ice_playlists_store:start_link(),
     ok = ice_playlists_store:subscribe(self()),
     {ok, _} = ice_playlists_store:create("p", sorted, [{genre, "G"}]),
-    ?assertMatch({playlist_changed, "p", [#track{ref = "r1"}]}, recv_change()),
+    ?assertMatch({playlist_changed, "p", sorted, ["r1"]}, recv_change()),
 
     %% a rescan changes what the selectors match, so it is published too
     ok = ice_playlists_store:set_tracks([#track{ref = "r1", genre = "G"}, #track{ref = "r2", genre = "G"},
                                          #track{ref = "r3", genre = "Other"}]),
-    ?assertMatch({playlist_changed, "p", [#track{ref = "r1"}, #track{ref = "r2"}]}, recv_change()),
+    ?assertMatch({playlist_changed, "p", sorted, ["r1", "r2"]}, recv_change()),
 
     ok = ice_playlists_store:replace("p", sorted, [{genre, "Other"}]),
-    ?assertMatch({playlist_changed, "p", [#track{ref = "r3"}]}, recv_change()),
+    ?assertMatch({playlist_changed, "p", sorted, ["r3"]}, recv_change()),
 
     ok = ice_playlists_store:delete("p"),
-    ?assertMatch({playlist_changed, "p", []}, recv_change()),
+    ?assertMatch({playlist_changed, "p", sorted, []}, recv_change()),
     ok
     end).
 
@@ -144,7 +145,7 @@ subscribers_hear_every_change_test() ->
 %% its schema, or every test after it is cancelled.
 recv_change() ->
     receive
-        {playlist_changed, _, _} = M -> M
+        {playlist_changed, _, _, _} = M -> M
     after 2000 -> throw(no_playlist_changed_message)
     end.
 

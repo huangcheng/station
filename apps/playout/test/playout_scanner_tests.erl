@@ -2,6 +2,11 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% The rescan test waits for a rescan, which takes up to scan_ms; it
+%% gets more than eunit's default five seconds.
+rescan_test_() ->
+    [{timeout, 30, {"rescan survives a subscribe and a catalog call", fun rescan_survives_subscribe_and_catalog_call/0}}].
+
 scan_finds_files_and_zip_members_test() ->
     Dir = playout_test_helpers:tmpdir("scan"),
     ok = playout_test_helpers:make_flac(filename:join(Dir, "a.flac"), "Artist", "A"),
@@ -66,9 +71,43 @@ library_roots_message_replaces_dir_test() ->
     B = playout_test_helpers:tmpdir("root-b"),
     ok = playout_test_helpers:make_flac(filename:join(A, "one.flac"), "X", "One"),
     ok = playout_test_helpers:make_flac(filename:join(B, "two.flac"), "X", "Two"),
+    with_scanner(fun() ->
+        playout_scanner ! {library_roots, [A, B]},
+        ok = ice_test_helpers:await(fun() -> length(playout_scanner:catalog()) end, 2, 200),
+        Cat = playout_scanner:catalog(),
+        ?assertEqual(["One", "Two"], lists:sort([maps:get(title, T) || T <- Cat]))
+    end).
+
+%% A file added to a root the scanner already walked is still found: the
+%% rescan outlives a subscribe and a catalog read. Both used to answer
+%% without a timeout, which cancels the pending one, so the loop stopped
+%% for good at the first of either and the library never grew again.
+rescan_survives_subscribe_and_catalog_call() ->
+    A = playout_test_helpers:tmpdir("root-grow"),
+    %% A short interval, so the test waits a fraction of a second rather
+    %% than the app's default of five.
+    application:load(playout),
+    Old = application:get_env(playout, scan_ms),
+    application:set_env(playout, scan_ms, 200),
+    try with_scanner(fun() ->
+        playout_scanner ! {library_roots, [A]},
+        ok = ice_test_helpers:await(fun() -> length(playout_scanner:catalog()) end, 0, 20),
+        %% these two are what stopped the rescan
+        ok = playout_scanner:subscribe(self()),
+        ?assertEqual([], playout_scanner:catalog()),
+        ok = playout_test_helpers:make_flac(filename:join(A, "late.flac"), "X", "Late"),
+        ?assertMatch({catalog, [_]}, receive {catalog, _} = M -> M after 5000 -> nothing end),
+        ?assertEqual(["Late"], [maps:get(title, T) || T <- playout_scanner:catalog()])
+    end)
+    after
+        case Old of {ok, V} -> application:set_env(playout, scan_ms, V); _ -> application:unset_env(playout, scan_ms) end
+    end.
+
+%% A scanner that is stopped however the test ends: a failed assertion
+%% must not leave it registered, or every test after it that starts the
+%% playout app fails on the name.
+with_scanner(Fun) ->
     {ok, _} = playout_scanner:start_link(),
-    playout_scanner ! {library_roots, [A, B]},
-    ok = ice_test_helpers:await(fun() -> length(playout_scanner:catalog()) end, 2, 200),
-    Cat = playout_scanner:catalog(),
-    ?assertEqual(["One", "Two"], lists:sort([maps:get(title, T) || T <- Cat])),
-    gen_server:stop(playout_scanner).
+    try Fun()
+    after gen_server:stop(playout_scanner)
+    end.

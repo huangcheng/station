@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, subscribe/1, pcm/1, idle/0, feeding/1]).
+-export([start_link/0, start_link/1, subscribe/1, subscribe/2, pcm/1, pcm/2, idle/0, idle/1, feeding/1, feeding/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -26,24 +26,45 @@
 start_link() ->
     gen_server:start_link({local, ?SERVER}, ?MODULE, [], []).
 
+%% An instance's encoder, not registered: the instance holds the pid.
+-spec start_link(no_register) -> {ok, pid()} | {error, term()}.
+start_link(no_register) ->
+    gen_server:start_link(?MODULE, [], []).
+
 %% Pid receives {mp3, Bytes} for every frame the encoder produces.
 -spec subscribe(pid()) -> ok.
 subscribe(Pid) ->
     gen_server:cast(?SERVER, {subscribe, Pid}).
+
+-spec subscribe(pid(), pid()) -> ok.
+subscribe(Encoder, Pid) ->
+    gen_server:cast(Encoder, {subscribe, Pid}).
 
 %% PCM from the decoder.
 -spec pcm(binary()) -> ok.
 pcm(Bytes) ->
     gen_server:cast(?SERVER, {pcm, Bytes}).
 
+-spec pcm(pid(), binary()) -> ok.
+pcm(Encoder, Bytes) ->
+    gen_server:cast(Encoder, {pcm, Bytes}).
+
 %% No decoder is feeding the encoder: silence until one does.
 -spec idle() -> ok.
 idle() ->
     gen_server:cast(?SERVER, {feeding, false}).
 
+-spec idle(pid()) -> ok.
+idle(Encoder) ->
+    gen_server:cast(Encoder, {feeding, false}).
+
 -spec feeding(boolean()) -> ok.
 feeding(On) ->
     gen_server:cast(?SERVER, {feeding, On}).
+
+-spec feeding(pid(), boolean()) -> ok.
+feeding(Encoder, On) ->
+    gen_server:cast(Encoder, {feeding, On}).
 
 init([]) ->
     process_flag(trap_exit, true),

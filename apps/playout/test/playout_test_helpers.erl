@@ -2,7 +2,7 @@
 %%% real music library. Not a test module.
 -module(playout_test_helpers).
 
--export([tmpdir/1, make_flac/3, make_flac/4, make_zip/2, ffmpeg/0, with_playout/2, with_playout/3, api_port/0,
+-export([tmpdir/1, make_flac/3, make_flac/4, make_zip/2, ffmpeg/0, with_playout/2, with_playout/3, free_port/0, make_tone/5, api_port/0,
          api_get/1, api_post/1, await_title/1, await_mount/0]).
 
 -define(ROOT, "playout-test").
@@ -24,8 +24,16 @@ make_flac(Path, Artist, Title) ->
 %% Extra is a list of {Tag, Value} metadata pairs beyond artist and title.
 -spec make_flac(file:filename(), string(), string(), [{string(), string()}]) -> ok.
 make_flac(Path, Artist, Title, Extra) ->
+    make_tone(Path, Artist, Title, Extra, 440).
+
+%% A FLAC of a tone at Frequency Hz. Two tracks made with different
+%% frequencies are different audio, which is what a test comparing two
+%% streams needs: two make_flac tracks differ only in their tags.
+-spec make_tone(file:filename(), string(), string(), [{string(), string()}], pos_integer()) -> ok.
+make_tone(Path, Artist, Title, Extra, Frequency) ->
     ok = filelib:ensure_dir(Path),
-    Args = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+    Args = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+            "sine=frequency=" ++ integer_to_list(Frequency) ++ ":duration=3",
             "-metadata", "artist=" ++ Artist, "-metadata", "title=" ++ Title]
            ++ lists:append([["-metadata", K ++ "=" ++ V] || {K, V} <- Extra])
            ++ ["-c:a", "flac", Path],
