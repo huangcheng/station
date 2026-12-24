@@ -357,7 +357,10 @@ now_playing(Name) ->
                     #{<<"ref">> => list_to_binary(R), <<"title">> => text(T),
                       <<"artist">> => text(maps:get(artist, Now, undefined)),
                       <<"since_ms">> => maps:get(since_ms, Now, 0)}
-            after 1000 -> null
+            %% short: the answer is a local message round trip, and a
+            %% listing waits once per playlist. A bridge that is up but
+            %% busy must not hold the console's poll.
+            after 100 -> null
             end
     end.
 

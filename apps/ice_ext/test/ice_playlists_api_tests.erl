@@ -22,7 +22,8 @@ api_test_() ->
      {timeout, 20, {"problems are kept and cleared", fun problems_are_kept_and_cleared/0}},
      {timeout, 30, {"a file is deleted into the trash, listed, and restored", fun delete_trash_restore/0}},
      {timeout, 20, {"a zip member is refused with 409, an unknown ref is 404", fun delete_refusals/0}},
-     {timeout, 20, {"the error log and the audit trail are served, newest first", fun logs_and_audit/0}}].
+     {timeout, 20, {"the error log and the audit trail are served, newest first", fun logs_and_audit/0}},
+     {timeout, 20, {"a bridge that does not answer does not hold the request", fun silent_bridge_does_not_stall/0}}].
 
 %% No token, or a wrong one: 401 on every route, before anything else.
 unauthorized_on_every_route() ->
@@ -250,6 +251,27 @@ logs_and_audit() ->
             {200, []} = req(Port, "GET", "/logs", "", token())
         after
             catch rm_rf(Dir)
+        end
+    end).
+
+%% A bridge that is up but silent (busy, or stuck) must not turn a
+%% playlist listing into a second per playlist: the console polls it.
+%% The answer is a local message round trip, so the wait is short.
+silent_bridge_does_not_stall() ->
+    with_api(fun(Port) ->
+        {201, _} = req(Port, "POST", "/playlists", "{\"name\":\"s\",\"entries\":[]}", token()),
+        %% registered, and never answers
+        Bridge = spawn(fun() -> receive stop -> ok end end),
+        register(playout_instances, Bridge),
+        try
+            T0 = erlang:monotonic_time(millisecond),
+            {200, P} = req(Port, "GET", "/playlists/s", "", token()),
+            Elapsed = erlang:monotonic_time(millisecond) - T0,
+            ?assertEqual(null, maps:get(<<"now">>, P)),
+            ?assert(Elapsed < 500, {"the request took", Elapsed, "ms"})
+        after
+            Bridge ! stop,
+            unregister(playout_instances)
         end
     end).
 

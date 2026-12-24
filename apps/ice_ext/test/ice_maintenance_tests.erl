@@ -13,7 +13,9 @@ maintenance_test_() ->
      {timeout, 30, {"a file the library lacks is not found, and nothing is audited", fun unknown_file_is_not_found/0}},
      {timeout, 30, {"an unwritable trash is storage, and the file stays", fun unwritable_trash_keeps_the_file/0}},
      {timeout, 30, {"a restored file comes back and is audited", fun restored_file_comes_back/0}},
-     {timeout, 30, {"a zip member is refused, and its archive named", fun zip_member_is_refused/0}}].
+     {timeout, 30, {"a zip member is refused, and its archive named", fun zip_member_is_refused/0}},
+     {timeout, 30, {"an audit file that cannot be written refuses the delete", fun audit_failure_refuses_the_delete/0}},
+     {timeout, 30, {"a restore that cannot put the file back is audited as failed", fun failed_restore_is_audited_as_failed/0}}].
 
 %% The order is the point: the audit row exists before the file moves,
 %% the playing track is told to stop, and the file is in the trash.
@@ -78,6 +80,39 @@ zip_member_is_refused() ->
         Ref = "zip:" ++ filename:join(Dir, "album.zip") ++ "!x/01.flac",
         ok = ice_playlists_store:set_tracks([#track{ref = Ref, title = "Z", kind = zip_member}]),
         ?assertMatch({error, {zip_member, _}}, ice_maintenance:delete(Ref))
+    end).
+
+%% An audit file that cannot be written refuses the delete: an unaudited
+%% deletion is worse than a refused one. Nothing is moved.
+audit_failure_refuses_the_delete() ->
+    with_store(fun(Dir) ->
+        Src = make_file(Dir, "a.flac"),
+        ok = ice_playlists_store:set_tracks([#track{ref = Src, title = "A", kind = file}]),
+        %% the config's dir is a regular file, so audit.log cannot be made
+        ok = file:write_file(filename:join(Dir, "audit-is-a-file"), <<"x">>),
+        ok = ice_library:set_config(#{port => 0, dir => filename:join(Dir, "audit-is-a-file"),
+                                      roots => [], bind => {127, 0, 0, 1}}),
+        ?assertMatch({error, {storage, {audit, _}}}, ice_maintenance:delete(Src)),
+        ?assert(filelib:is_regular(Src))
+    end).
+
+%% The file's old place has been taken, so the rename back fails: the
+%% file stays in the trash, and the audit says the restore failed, with
+%% the reason, rather than recording a restore that did not happen.
+failed_restore_is_audited_as_failed() ->
+    with_store(fun(Dir) ->
+        Src = make_file(Dir, "a.flac"),
+        ok = ice_playlists_store:set_tracks([#track{ref = Src, title = "A", kind = file}]),
+        {ok, #{id := Id}} = ice_maintenance:delete(Src),
+        %% something now sits where the file was
+        ok = file:write_file(Src, <<"in the way">>),
+        %% a rename onto an existing file succeeds on Unix, so the old place
+        %% is made a directory instead, which a file cannot be renamed onto
+        file:delete(Src),
+        ok = file:make_dir(Src),
+        ?assertMatch({error, {storage, _}}, ice_maintenance:restore(Id)),
+        ?assertMatch({ok, [_]}, ice_playlists_store:trash()),
+        ?assertEqual(<<"restore_failed">>, maps:get(<<"action">>, lists:last(audit_rows(Dir))))
     end).
 
 %% ---- helpers ----

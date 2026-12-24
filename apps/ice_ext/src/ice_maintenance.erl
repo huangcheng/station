@@ -38,9 +38,10 @@ delete(Ref) ->
             ["zip:" ++ Archive, _Member] = string:split(Ref, "!"),
             {error, {zip_member, Archive}};
         #track{} ->
-            audit(delete, Ref),
-            stop_playing(Ref),
-            move_to_trash(Ref);
+            case audit(delete, Ref) of
+                ok -> stop_playing(Ref), move_to_trash(Ref);
+                {error, Reason} -> {error, {storage, {audit, Reason}}}
+            end;
         false ->
             {error, not_found}
     end.
@@ -50,12 +51,16 @@ delete(Ref) ->
 restore(Id) ->
     case mnesia:dirty_read(trashed_file, Id) of
         [#trashed_file{ref = Ref, trash_path = Trash}] ->
-            audit(restore, Ref),
             case file:rename(Trash, Ref) of
                 ok ->
+                    %% audited once it has happened: a failed restore is
+                    %% audited as that, below
+                    audit(restore, Ref),
                     {atomic, ok} = mnesia:transaction(fun() -> mnesia:delete({trashed_file, Id}) end),
                     ok;
-                {error, Reason} -> {error, {storage, Reason}}
+                {error, Reason} ->
+                    audit(restore_failed, Ref, Reason),
+                    {error, {storage, Reason}}
             end;
         [] ->
             {error, not_found}
@@ -101,8 +106,15 @@ stop_playing(Ref) ->
     end.
 
 move_to_trash(Ref) ->
-    ok = make_trash_dir(),
-    Id = binary:encode_hex(crypto:strong_rand_bytes(8)),
+    case make_trash_dir() of
+        {error, Reason} ->
+            audit(delete_failed, Ref, Reason),
+            {error, {storage, Reason}};
+        ok ->
+            move_to_trash(Ref, binary:encode_hex(crypto:strong_rand_bytes(8)))
+    end.
+
+move_to_trash(Ref, Id) ->
     %% a plain string name: filename:join does not take a binary component
     Trash = filename:join(trash_dir(), binary_to_list(Id) ++ "-" ++ filename:basename(Ref)),
     case file:rename(Ref, Trash) of
@@ -120,22 +132,30 @@ move_to_trash(Ref) ->
             {error, {storage, Reason}}
     end.
 
+%% A trash path that already exists is fine; anything else is returned,
+%% so the caller can audit the failure and answer storage, rather than
+%% crash the request that asked.
 make_trash_dir() ->
     case file:make_dir(trash_dir()) of
         ok -> ok;
         {error, eexist} -> ok;
-        {error, Reason} -> erlang:error({trash, Reason})
+        {error, Reason} -> {error, Reason}
     end.
 
 %% One JSON object per line, appended: the record exists even when the
 %% action that follows fails.
 audit(Action, Target) -> audit(Action, Target, null).
 
+%% The row is written before the action; a file that cannot be written
+%% is returned, and the action that depended on the record does not run:
+%% an unaudited deletion is worse than a refused one.
 audit(Action, Target, Detail) ->
     Row = #{<<"at">> => erlang:system_time(second), <<"action">> => atom_to_binary(Action, utf8),
             <<"target">> => list_to_binary(Target), <<"detail">> => detail(Detail)},
-    ok = filelib:ensure_dir(audit_file()),
-    file:write_file(audit_file(), [[json:encode(Row), $\n]], [append, sync]).
+    case filelib:ensure_dir(audit_file()) of
+        ok -> file:write_file(audit_file(), [[json:encode(Row), $\n]], [append, sync]);
+        Error -> Error
+    end.
 
 detail(null) -> null;
 detail(Reason) when is_atom(Reason) -> atom_to_binary(Reason, utf8);
