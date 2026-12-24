@@ -141,6 +141,8 @@ dispatch(#{method := <<"GET">>}, {[<<"trash">>], _}) -> {200, trash_json()};
 dispatch(#{method := <<"POST">>}, {[<<"trash">>], _}) -> empty_trash();
 dispatch(#{method := <<"POST">>}, {[<<"trash">>, Id, <<"restore">>], _}) -> restore(Id);
 dispatch(_Req, {[<<"trash">> | _], _}) -> {405, err(method_not_allowed, <<"use GET or POST">>)};
+dispatch(#{method := <<"GET">>}, {[<<"logs">>], Query}) -> logs(Query);
+dispatch(#{method := <<"GET">>}, {[<<"audit">>], Query}) -> audit_trail(Query);
 dispatch(_Req, {[<<"library">>, What], Query}) -> library(What, Query);
 dispatch(_Req, {_Path, _}) -> {404, err(not_found, <<"no such route">>)}.
 
@@ -253,6 +255,35 @@ restore(Id) ->
         {error, {storage, Reason}} ->
             {507, err(storage, iolist_to_binary(io_lib:format("~w", [Reason])))}
     end.
+
+%% The station's error log, newest first. The file is where the
+%% station's config puts it; the access log, which holds listener
+%% addresses, is never served. An absent file is an empty list.
+logs(Query) ->
+    Path = filename:join(maps:get(logdir, ice_config:get(paths), "."),
+                         maps:get(errorlog, ice_config:get(logging), "error.log")),
+    {200, rows(ice_log_tail:read(Path, tail_query(Query)))}.
+
+%% The audit trail, newest first: one JSON object per line.
+audit_trail(Query) ->
+    Path = ice_maintenance:audit_file(),
+    Lines = ice_log_tail:read(Path, tail_query(Query)),
+    {200, [json:decode(maps:get(text, R)) || R <- Lines]}.
+
+%% The log reader's query, from the request's.
+tail_query(Query) ->
+    #{q => maps:get(<<"q">>, Query, <<>>),
+      level => string:uppercase(maps:get(<<"level">>, Query, <<>>)),
+      limit => limit_of(maps:get(<<"limit">>, Query, <<"200">>))}.
+
+limit_of(Bin) ->
+    try binary_to_integer(Bin)
+    catch _:_ -> 200
+    end.
+
+rows(Lines) ->
+    [#{<<"text">> => maps:get(text, R), <<"level">> => maps:get(level, R), <<"at">> => maps:get(at, R)}
+     || R <- Lines].
 
 
 %% ------------------------------------------------------------------

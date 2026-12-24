@@ -21,7 +21,8 @@ api_test_() ->
      {timeout, 20, {"library roots round trip", fun library_roots_round_trip/0}},
      {timeout, 20, {"problems are kept and cleared", fun problems_are_kept_and_cleared/0}},
      {timeout, 30, {"a file is deleted into the trash, listed, and restored", fun delete_trash_restore/0}},
-     {timeout, 20, {"a zip member is refused with 409, an unknown ref is 404", fun delete_refusals/0}}].
+     {timeout, 20, {"a zip member is refused with 409, an unknown ref is 404", fun delete_refusals/0}},
+     {timeout, 20, {"the error log and the audit trail are served, newest first", fun logs_and_audit/0}}].
 
 %% No token, or a wrong one: 401 on every route, before anything else.
 unauthorized_on_every_route() ->
@@ -219,6 +220,38 @@ rm_rf(Path) ->
         true -> [catch rm_rf(filename:join(Path, N)) || N <- filelib:wildcard("*", Path)], catch file:del_dir(Path);
         false -> catch file:delete(Path)
     end.
+
+%% GET /logs tails the error log: newest first, filtered, bounded. The
+%% path comes from the station's config. GET /audit serves the audit
+%% file the same way, decoded. An absent file is an empty list.
+logs_and_audit() ->
+    with_api(fun(Port) ->
+        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-log-" ++ integer_to_list(erlang:system_time(nanosecond))),
+        ok = file:make_dir(Dir),
+        try
+            %% a log where the station keeps it: <logdir>/<errorlog>
+            {ok, _} = ice_config:load(ice_test_helpers:write_config([{listen_socket, [{port, 0}]}])),
+            #{logdir := LogDir} = ice_config:get(paths),
+            ok = filelib:ensure_dir(filename:join(LogDir, "x")),
+            ok = file:write_file(filename:join(LogDir, "error.log"),
+                                 <<"[2026-12-24  10:00:00] INFO old\n"
+                                   "[2026-12-24  10:00:01] WARN newer\n">>),
+            {200, Rows} = req(Port, "GET", "/logs?limit=10", "", token()),
+            ?assertEqual([<<"[2026-12-24  10:00:01] WARN newer">>, <<"[2026-12-24  10:00:00] INFO old">>],
+                         [maps:get(<<"text">>, R) || R <- Rows]),
+            {200, Warn} = req(Port, "GET", "/logs?level=WARN&limit=10", "", token()),
+            ?assertEqual(1, length(Warn)),
+            %% an action was audited earlier in this test run; the route serves it
+            ice_maintenance:audit(probe, "/x"),
+            {200, Audit} = req(Port, "GET", "/audit?limit=5", "", token()),
+            ?assertEqual(<<"probe">>, maps:get(<<"action">>, hd(Audit))),
+            %% a log that does not exist is empty, not an error
+            file:delete(filename:join(LogDir, "error.log")),
+            {200, []} = req(Port, "GET", "/logs", "", token())
+        after
+            catch rm_rf(Dir)
+        end
+    end).
 
 %% ---- helpers ----
 

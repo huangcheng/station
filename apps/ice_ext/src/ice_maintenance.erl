@@ -12,7 +12,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_maintenance).
 
--export([trash_dir/0, audit_file/0, delete/1, restore/1, empty_trash/0, expire/0]).
+-export([trash_dir/0, audit_file/0, audit/2, delete/1, restore/1, empty_trash/0, expire/0]).
 
 -include("ice_playlists.hrl").
 
