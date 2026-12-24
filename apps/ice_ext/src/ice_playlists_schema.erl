@@ -41,7 +41,19 @@ migrate(Dir) ->
     end,
     ok = mnesia:start(),
     case ensure_meta() of
-        ok -> run_pending();
+        ok ->
+            case run_pending() of
+                ok ->
+                    %% Every time, not only when a migration ran: on a
+                    %% directory that needs nothing, no table is waited
+                    %% for otherwise, and the first read after boot would
+                    %% race the load of a disc table.
+                    case wait_for_tables() of
+                        ok -> ok;
+                        Error -> mnesia:stop(), {error, {tables, Error}}
+                    end;
+                Error -> mnesia:stop(), Error
+            end;
         Error -> mnesia:stop(), Error
     end.
 
@@ -72,7 +84,17 @@ migrations() ->
     lists:keysort(1, Inj ++ base_migrations()).
 
 base_migrations() ->
-    [{1, fun create_tables/0}].
+    [{1, fun create_tables/0},
+     {2, fun create_roots_table/0}].
+
+%% The roots table, and its one row. In its own transaction, as every
+%% migration is: create_table opens one of its own.
+create_roots_table() ->
+    {atomic, ok} = mnesia:create_table(library_roots,
+                                       [{attributes, record_info(fields, library_roots)},
+                                        {disc_copies, [node()]}]),
+    {atomic, ok} = mnesia:transaction(fun() -> mnesia:write(library_roots, #library_roots{roots = []}, write) end),
+    ok.
 
 %% Test seam: a migration the tests define, merged into the list.
 -spec inject_migration(pos_integer(), fun(() -> ok)) -> ok.
@@ -150,8 +172,13 @@ create_tables() ->
     ok = wait_for_tables(),
     ok.
 
+%% Every table the schema holds, not a named list: a migration that adds
+%% a table would otherwise leave it unloaded when migrate returns, and the
+%% first read after a restart would find it missing. schema is Mnesia's
+%% own and is never waited for.
 wait_for_tables() ->
-    case mnesia:wait_for_tables([playlist, playlist_entry, track], 5000) of
+    Tables = [T || T <- mnesia:system_info(tables), T =/= schema],
+    case mnesia:wait_for_tables(Tables, 5000) of
         ok -> ok;
         Error -> mnesia:abort(Error)
     end.

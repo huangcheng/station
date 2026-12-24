@@ -17,7 +17,8 @@ api_test_() ->
      {timeout, 20, {"replace and delete", fun replace_and_delete/0}},
      {timeout, 20, {"bind address is honoured", fun bind_address_is_honoured/0}},
      {timeout, 20, {"empty playlist reports empty", fun empty_playlist_reports_empty/0}},
-     {timeout, 20, {"tracks without a mount report stopped", fun tracks_without_a_mount_report_stopped/0}}].
+     {timeout, 20, {"tracks without a mount report stopped", fun tracks_without_a_mount_report_stopped/0}},
+     {timeout, 20, {"library roots round trip", fun library_roots_round_trip/0}}].
 
 %% No token, or a wrong one: 401 on every route, before anything else.
 unauthorized_on_every_route() ->
@@ -132,6 +133,25 @@ tracks_without_a_mount_report_stopped() ->
         ?assertEqual(<<"stopped">>, maps:get(<<"status">>, P)),
         ?assertEqual(null, maps:get(<<"now">>, P)),
         ?assertEqual(0, maps:get(<<"listeners">>, P))
+    end).
+
+%% The roots are read and replaced through the API, and a root that is
+%% not a directory is refused without changing the ones in force.
+library_roots_round_trip() ->
+    with_api(fun(Port) ->
+        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-roots-" ++ integer_to_list(erlang:unique_integer([positive]))),
+        ok = file:make_dir(Dir),
+        try
+            {200, R0} = req(Port, "GET", "/library/roots", "", token()),
+            ?assertEqual([], maps:get(<<"roots">>, R0)),
+            {200, R1} = req(Port, "PUT", "/library/roots", "{\"roots\":[\"" ++ Dir ++ "\"]}", token()),
+            ?assertEqual([list_to_binary(Dir)], maps:get(<<"roots">>, R1)),
+            {400, Bad} = req(Port, "PUT", "/library/roots", "{\"roots\":[\"/no/such/dir\"]}", token()),
+            ?assertEqual(<<"invalid_root">>, maps:get(<<"error">>, Bad)),
+            {200, R2} = req(Port, "GET", "/library/roots", "", token()),
+            ?assertEqual([list_to_binary(Dir)], maps:get(<<"roots">>, R2))
+        after file:del_dir(Dir)
+        end
     end).
 
 %% ---- helpers ----

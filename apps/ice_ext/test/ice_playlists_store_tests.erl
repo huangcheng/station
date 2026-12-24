@@ -17,21 +17,21 @@ dir() ->
     filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-store-" ++
                   integer_to_list(erlang:unique_integer([positive]))).
 
-fresh_dir_creates_schema_v1_test() ->
+fresh_dir_creates_schema_v1() ->
     ?assertEqual(ok, ice_playlists_schema:migrate(?DIR)),
     ?assertEqual(disc_copies, mnesia:table_info(playlist, storage_type)),
     ?assertEqual(disc_copies, mnesia:table_info(playlist_entry, storage_type)),
     ?assertEqual(ram_copies, mnesia:table_info(track, storage_type)),
-    ?assertEqual(1, version()),
+    ?assertEqual(latest(), version()),
     stop().
 
 %% A second start finds the version row and runs nothing.
-migration_runs_once_test() ->
+migration_runs_once() ->
     with_cleanup(fun() ->
     ok = ice_playlists_schema:migrate(?DIR),
     put(migration_runs, 0),
     ok = ice_playlists_schema:migrate(?DIR),
-    ?assertEqual(1, version()),
+    ?assertEqual(latest(), version()),
     ?assertEqual(0, get(migration_runs)),
     ok
     end).
@@ -39,37 +39,39 @@ migration_runs_once_test() ->
 %% A migration that raises stops Mnesia and reports the failure, so the
 %% supervisor restarts instead of running on a half-applied schema. The
 %% stored version is unchanged, which can only be read after a restart.
-failed_migration_refuses_test() ->
+failed_migration_refuses() ->
     with_cleanup(fun() ->
     ok = ice_playlists_schema:migrate(?DIR),
-    ok = inject_migration(2, fun() -> error(boom) end),
-    ?assertMatch({error, {migration, 2, _}}, ice_playlists_schema:migrate(?DIR)),
+    Next = latest() + 1,
+    ok = inject_migration(Next, fun() -> error(boom) end),
+    ?assertMatch({error, {migration, Next, _}}, ice_playlists_schema:migrate(?DIR)),
     ?assertEqual(no, mnesia_system_running()),
     uninject_migration(),
     %% Recover the way a supervisor restart would: run migrate again. It
     %% finds the schema, starts Mnesia, sees nothing pending, and the
     %% stored version is still 1.
     ?assertEqual(ok, ice_playlists_schema:migrate(?DIR)),
-    ?assertEqual(1, version()),
+    ?assertEqual(latest(), version()),
     ok
     end).
 
 %% A migration that runs after v1 does run exactly once, then bumps the
 %% version so it never runs again.
-second_migration_applies_once_test() ->
+second_migration_applies_once() ->
     with_cleanup(fun() ->
     ok = ice_playlists_schema:migrate(?DIR),
     put(migration_runs, 0),
-    ok = inject_migration(2, fun() -> put(migration_runs, get(migration_runs) + 1), ok end),
+    Next = latest() + 1,
+    ok = inject_migration(Next, fun() -> put(migration_runs, get(migration_runs) + 1), ok end),
     ok = ice_playlists_schema:migrate(?DIR),
     ok = ice_playlists_schema:migrate(?DIR),
-    ?assertEqual(2, version()),
+    ?assertEqual(Next, version()),
     ?assertEqual(1, get(migration_runs)),
     uninject_migration(),
     ok
     end).
 
-create_and_replace_test() ->
+create_and_replace() ->
     with_cleanup(fun() ->
     with_store(),
     ?assertMatch({ok, _}, ice_playlists_store:create("genshin", sorted,
@@ -88,7 +90,7 @@ create_and_replace_test() ->
     ok
     end).
 
-delete_cascades_entries_test() ->
+delete_cascades_entries() ->
     with_cleanup(fun() ->
     with_store(),
     {ok, _} = ice_playlists_store:create("a", sorted, [{genre, "G"}]),
@@ -101,7 +103,7 @@ delete_cascades_entries_test() ->
     ok
     end).
 
-tracks_round_trip_test() ->
+tracks_round_trip() ->
     with_cleanup(fun() ->
     with_store(),
     ok = ice_playlists_store:set_tracks([#track{ref = "r1", title = "T1", genre = "G"},
@@ -119,7 +121,7 @@ tracks_round_trip_test() ->
 %% Order, Refs}: a create, a replace, a rescan of the library, and a
 %% delete with an empty list. Refs, not records: playout must not need
 %% ice_ext's record definition to read the message.
-subscribers_hear_every_change_test() ->
+subscribers_hear_every_change() ->
     with_cleanup(fun() ->
     with_store(),
     ok = ice_playlists_store:set_tracks([#track{ref = "r1", genre = "G"},
@@ -145,7 +147,7 @@ subscribers_hear_every_change_test() ->
 %% A subscriber may register by plain message, not only by call: the
 %% bridge in playout must not call into ice_ext. It hears a change like a
 %% caller does. A subscriber that dies is dropped from the list.
-subscribe_by_message_test() ->
+subscribe_by_message() ->
     with_cleanup(fun() ->
     with_store(),
     {ok, _} = ice_playlists_store:start_link(),
@@ -164,7 +166,42 @@ subscribe_by_message_test() ->
     ok
     end).
 
+%% Migration 2 adds the roots table to a directory already at version 1,
+%% and the roots survive a stop and a start.
+roots_persist_across_a_restart() ->
+    with_cleanup(fun() ->
+    with_store(),
+    ?assertEqual({ok, []}, ice_playlists_store:roots()),
+    ok = ice_playlists_store:set_roots(["/a", "/b"]),
+    ?assertEqual({ok, ["/a", "/b"]}, ice_playlists_store:roots()),
+    %% a second migrate on the same directory finds the latest version and runs nothing
+    ?assertEqual(latest(), version()),
+    ok = ice_playlists_schema:migrate(?DIR),
+    ?assertEqual({ok, ["/a", "/b"]}, ice_playlists_store:roots())
+    end).
+
+%% One after another, each with its own timeout. Every test boots and
+%% stops the VM's one Mnesia; run in parallel, as eunit runs plain test
+%% functions, one test's cleanup stops the Mnesia another just started.
+store_test_() ->
+    [     {timeout, 30, {"fresh dir creates schema v1", fun fresh_dir_creates_schema_v1/0}},
+     {timeout, 30, {"migration runs once", fun migration_runs_once/0}},
+     {timeout, 30, {"failed migration refuses", fun failed_migration_refuses/0}},
+     {timeout, 30, {"second migration applies once", fun second_migration_applies_once/0}},
+     {timeout, 30, {"create and replace", fun create_and_replace/0}},
+     {timeout, 30, {"delete cascades entries", fun delete_cascades_entries/0}},
+     {timeout, 30, {"tracks round trip", fun tracks_round_trip/0}},
+     {timeout, 30, {"subscribers hear every change", fun subscribers_hear_every_change/0}},
+     {timeout, 30, {"subscribe by message", fun subscribe_by_message/0}},
+     {timeout, 30, {"roots persist across a restart", fun roots_persist_across_a_restart/0}}].
+
 %% ---- helpers ----
+
+%% The version a fresh directory is migrated to: the last base
+%% migration. Tests read it rather than name it, so adding a migration
+%% does not turn every test red.
+latest() -> element(1, lists:last(ice_playlists_schema:migrations())).
+
 
 %% Mnesia is per VM: a test that fails mid-way must still stop it and drop
 %% its schema, or every test after it is cancelled.

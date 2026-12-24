@@ -8,7 +8,7 @@
 
 -include_lib("xmerl/include/xmerl.hrl").
 
--export([config_elements/0, config_loaded/0, parse_playlists/1]).
+-export([config_elements/0, config_loaded/0, parse_playlists/1, announce_roots/0, seed_roots/0]).
 
 -spec config_elements() -> [{atom(), fun((term()) -> term())}].
 config_elements() ->
@@ -52,11 +52,29 @@ config_loaded() ->
     end,
     erase(ice_playlists_config),
     ok = ice_library:set_config(Config),
-    %% playout must not depend on ice_ext, so the scanner learns the roots
-    %% by message, not by calling in. Absent, it keeps PLAYOUT_DIR.
-    case ice_library:roots() of
-        [] -> ok;
-        Roots -> announce(playout_scanner, {library_roots, Roots})
+    ok.
+
+%% The library's roots in force, told to the scanner by message: playout
+%% must not depend on ice_ext, so it is never called. The retry is for
+%% boot, when the config is loaded before playout has started.
+-spec announce_roots() -> ok.
+announce_roots() ->
+    case ice_playlists_store:roots() of
+        {ok, []} -> ok;
+        {ok, Roots} -> announce(playout_scanner, {library_roots, Roots})
+    end.
+
+%% Seed the roots on a fresh directory: the config's <library> is what a
+%% new installation starts from. Once a row exists the stored value is
+%% the one in force, and the config no longer overrides it.
+-spec seed_roots() -> ok.
+seed_roots() ->
+    case ice_playlists_store:roots() of
+        {ok, []} -> case ice_library:roots() of
+                        [] -> ok;
+                        Roots -> ice_playlists_store:set_roots(Roots)
+                    end;
+        _ -> ok
     end.
 
 first(Content, Name) ->

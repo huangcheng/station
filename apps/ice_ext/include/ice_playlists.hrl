@@ -19,3 +19,10 @@
                 genre :: string() | undefined,
                 track_no :: pos_integer() | undefined,
                 kind :: file | zip_member}).
+
+%% The library's roots as runtime state: one row, key `roots`, so the
+%% roots can be replaced through the API and survive a restart. The
+%% <playlists><library> element in icecast.xml seeds it on a fresh
+%% directory; after that the stored value is what is scanned.
+-record(library_roots, {key = roots :: roots,
+                        roots :: [string()]}).

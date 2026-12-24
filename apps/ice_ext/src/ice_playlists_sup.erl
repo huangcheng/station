@@ -21,6 +21,10 @@
 start_link() ->
     Dir = ice_library:dir(),
     ok = ice_playlists_schema:migrate(Dir),
+    %% The schema exists from here: seed a fresh directory from the
+    %% config, and tell the scanner the roots in force.
+    ok = ice_playlists_hooks:seed_roots(),
+    ok = ice_playlists_hooks:announce_roots(),
     supervisor:start_link({local, ?SERVER}, ?MODULE, []).
 
 init([]) ->

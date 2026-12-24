@@ -131,6 +131,7 @@ authorised(#{headers := Headers}) ->
 
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
 dispatch(#{method := M, body := Body}, {[<<"playlists">>, Name], _}) -> playlist(M, Name, Body);
+dispatch(Req, {[<<"library">>, <<"roots">>], _}) -> library_roots(Req);
 dispatch(_Req, {[<<"library">>, What], Query}) -> library(What, Query);
 dispatch(_Req, {_Path, _}) -> {404, err(not_found, <<"no such route">>)}.
 
@@ -179,6 +180,28 @@ one(Name, Fun) ->
         {ok, P} -> Fun(P);
         {error, not_found} -> {404, err(not_found, <<"no such playlist">>)}
     end.
+
+%% The library's roots: read, or replaced wholesale. A root that is not
+%% an existing directory is refused, and the roots in force stay.
+library_roots(#{method := <<"GET">>}) ->
+    {200, roots_json(ice_playlists_store:roots())};
+library_roots(#{method := <<"PUT">>, body := Body}) ->
+    case decode(Body) of
+        {ok, #{<<"roots">> := Roots}} when is_list(Roots) ->
+            case [R || R <- Roots, not valid_root(R)] of
+                [] -> ok = ice_playlists_store:set_roots([binary_to_list(R) || R <- Roots]),
+                      {200, roots_json(ice_playlists_store:roots())};
+                [Bad | _] -> {400, err(invalid_root, Bad)}
+            end;
+        {ok, _} -> {400, err(invalid_roots, <<"roots must be a list of paths">>)};
+        {error, bad_json} -> {400, err(bad_json, <<"body is not JSON">>)}
+    end;
+library_roots(_) -> {405, err(method_not_allowed, <<"use GET or PUT">>)}.
+
+valid_root(R) when is_binary(R) -> filelib:is_dir(binary_to_list(R));
+valid_root(_) -> false.
+
+roots_json({ok, Roots}) -> #{<<"roots">> => [list_to_binary(R) || R <- Roots]}.
 
 library(<<"genres">>, _) -> {200, distinct(#track.genre)};
 library(<<"artists">>, _) -> {200, distinct(#track.artist)};

@@ -16,7 +16,7 @@
 
 -export([start_link/0, subscribe/1, clear/0]).
 -export([list/0, get/1, entries/1, create/3, replace/3, delete/1]).
--export([set_tracks/1, tracks/0, find/1, resolve/1]).
+-export([set_tracks/1, tracks/0, find/1, resolve/1, roots/0, set_roots/1]).
 
 -behaviour(gen_server).
 
@@ -55,6 +55,7 @@ handle_call({subscribe, Pid}, _From, S) ->
     _ = erlang:monitor(process, Pid),
     {reply, ok, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
 handle_call(subscribers, _From, S) -> {reply, maps:get(subs, S), S};
+
 handle_call(_Request, _From, S) -> {reply, ok, S}.
 
 handle_cast(_Msg, S) -> {noreply, S}.
@@ -103,6 +104,22 @@ get(Name) ->
         [P] -> {ok, P};
         [] -> {error, not_found}
     end.
+
+%% The library's roots in force. {ok, []} when the row is not there yet.
+-spec roots() -> {ok, [string()]}.
+roots() ->
+    case mnesia:dirty_read(library_roots, roots) of
+        [#library_roots{roots = R}] -> {ok, R};
+        [] -> {ok, []}
+    end.
+
+%% Replace the roots, and tell the scanner: the library is rescanned at
+%% once, the index follows, and every playlist is resolved against it.
+-spec set_roots([string()]) -> ok.
+set_roots(Roots) ->
+    {atomic, ok} = mnesia:transaction(fun() -> mnesia:write(library_roots, #library_roots{roots = Roots}, write) end),
+    ok = ice_playlists_hooks:announce_roots(),
+    ok.
 
 %% The selectors of a playlist, in play order.
 -spec entries(string()) -> [{atom(), string()}].
