@@ -29,6 +29,41 @@ Use the same account and a private, writable `HOME` for every command: the
 launcher and the node share `$HOME/.erlang.cookie` for `eval`, `upgrade`
 and `versions`.
 
+A fresh install is also how a release with playlists is first deployed:
+`<playlists><dir>` does not exist yet, and the node creates the schema
+there the first time it starts with the element present. Keep the
+directory across restarts and upgrades (a volume, in Docker); it holds
+the playlists. Mnesia records the node name in the schema, so `-sname`
+must not change while the directory is in use.
+
+### Playlists: the schema
+
+Playlists are kept by Mnesia in `<playlists><dir>`, with a schema version
+of its own (`ice_playlists_schema`). A later release that changes the
+schema carries a migration; it runs when the node starts, before the
+API listens, and applies once: a node restarted on the same directory
+runs nothing again. A migration that fails stops the node from starting
+with `{error, {migration, Version, Reason}}` in the log, leaving the
+directory as it was, so the previous release still starts on it. A
+migration is a code change like any other and needs no step at upgrade
+time: install the release and start it.
+
+The data directory is not part of the release archive. Back it up as the
+operator's data it is; an upgrade never rewrites it beyond what a
+migration does.
+
+`upgrade.sh` refuses when the node is not rooted at `RELEASE_ROOT`, when the
+permanent release is not the one the patch was built from, when a *different*
+release is current (an earlier upgrade that installed but never became
+permanent), when the installed files differ from the base archive, or when
+another package for that version is already staged. Staging a package is
+atomic: an interrupted copy leaves only a `.tmp` behind and never blocks the
+retry.
+
+A fresh install is also the answer for a change to `icecast.xml` structure,
+a mount's state record, or the Erlang/OTP release. Stop the old node, install
+the new version into a **new** `RELEASE_ROOT`, and start it there.
+
 ## Compatible patches
 
 A patch is an **adjacent** version (`0.1.0` → `0.1.1`) that changes only
@@ -70,17 +105,10 @@ something a relup cannot do safely. The comparison is of what was built —
 A refused patch publishes nothing, so the same version number is still
 buildable once the cause is addressed.
 
-`upgrade.sh` refuses when the node is not rooted at `RELEASE_ROOT`, when the
-permanent release is not the one the patch was built from, when a *different*
-release is current (an earlier upgrade that installed but never became
-permanent), when the installed files differ from the base archive, or when
-another package for that version is already staged. Staging a package is
-atomic: an interrupted copy leaves only a `.tmp` behind and never blocks the
-retry.
-
-A fresh install is also the answer for a change to `icecast.xml` structure,
-a mount's state record, or the Erlang/OTP release. Stop the old node, install
-the new version into a **new** `RELEASE_ROOT`, and start it there.
+The release with playlists is such a patch, from any release before it:
+`ice_ext` declares `mnesia` (its `applications` changed) and every app
+gained modules. A node running an earlier release moves to it by a fresh
+install, not by `upgrade`.
 
 ### Downgrade
 

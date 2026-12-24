@@ -59,6 +59,13 @@ handle_call(_Request, _From, S) -> {reply, ok, S}.
 
 handle_cast(_Msg, S) -> {noreply, S}.
 
+%% A subscription by plain message, from a process in another app that
+%% must not call into this one: playout's bridge. Registered like the
+%% call, and watched the same way, so a subscriber that dies is not
+%% mailed again.
+handle_info({subscribe, Pid}, S) when is_pid(Pid) ->
+    _ = erlang:monitor(process, Pid),
+    {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
 handle_info({'DOWN', _MRef, process, Pid, _}, S) ->
     {noreply, S#{subs => maps:get(subs, S) -- [Pid]}};
 handle_info(_Info, S) -> {noreply, S}.

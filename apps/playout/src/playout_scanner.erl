@@ -65,7 +65,14 @@ roots_from_env() ->
 handle_call(catalog, _From, S) -> {reply, maps:get(catalog, S), S, until_scan(S)};
 handle_call(_Request, _From, S) -> {reply, ok, S, until_scan(S)}.
 
+%% A new subscriber is told the catalog as it is now: a scan that finds
+%% no change publishes nothing, so a subscriber that only listened for
+%% the next one could wait forever for a library that is already there.
 handle_cast({subscribe, Pid}, S) ->
+    case maps:get(catalog, S) of
+        [] -> ok;
+        Catalog -> Pid ! {catalog, Catalog}
+    end,
     {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}, until_scan(S)};
 handle_cast(_Msg, S) -> {noreply, S, until_scan(S)}.
 
@@ -93,6 +100,10 @@ handle_info(timeout, S) ->
 %% without it sends nothing, so PLAYOUT_DIR keeps applying.
 handle_info({library_roots, Roots}, S) when is_list(Roots) ->
     {noreply, S#{roots => Roots, next_scan => now_ms()}, 0};
+%% A subscription by plain message, from a process in another app that
+%% must not call into this one. Answered like the cast.
+handle_info({subscribe, Pid}, S) when is_pid(Pid) ->
+    handle_cast({subscribe, Pid}, S);
 handle_info(_Info, S) -> {noreply, S, until_scan(S)}.
 
 %% How often the roots are rescanned, and how long until the next one.

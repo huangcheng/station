@@ -71,7 +71,8 @@ init([]) ->
     process_flag(trap_exit, true),
     #{"host" := Host, "port" := Port} = parse_url(playout_env:get(url, "http://127.0.0.1:8000")),
     self() ! connect,
-    {ok, #state{url = Host, port = Port, mount = playout_env:get(mount, "/playout")}};
+    {ok, #state{url = Host, port = Port, mount = playout_env:get(mount, "/playout"),
+                name = playout_env:get(name, "playout")}};
 init({instance, Name, Sup}) ->
     process_flag(trap_exit, true),
     #{"host" := Host, "port" := Port} = parse_url(playout_env:get(url, "http://127.0.0.1:8000")),

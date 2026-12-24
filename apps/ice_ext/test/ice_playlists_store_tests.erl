@@ -8,7 +8,10 @@
 %% A fresh directory per test: Mnesia is per VM, so each test must own its
 %% schema and remove it afterwards, or the next test's create_schema lands
 %% on the previous one's leftovers.
--define(DIR, dir()).
+%% One directory per test. A macro that called dir() at every use gave a
+%% test that names ?DIR twice two directories, and its second migrate ran
+%% on an empty one; so ?DIR is bound once, by with_cleanup.
+-define(DIR, get(zz_dir)).
 
 dir() ->
     filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-store-" ++
@@ -139,6 +142,28 @@ subscribers_hear_every_change_test() ->
     ok
     end).
 
+%% A subscriber may register by plain message, not only by call: the
+%% bridge in playout must not call into ice_ext. It hears a change like a
+%% caller does. A subscriber that dies is dropped from the list.
+subscribe_by_message_test() ->
+    with_cleanup(fun() ->
+    with_store(),
+    {ok, _} = ice_playlists_store:start_link(),
+    ok = ice_playlists_store:set_tracks([#track{ref = "r1", genre = "G"}]),
+    %% a message, as playout's bridge sends it
+    ice_playlists_store ! {subscribe, self()},
+    ok = ice_test_helpers:await(fun() -> gen_server:call(ice_playlists_store, subscribers) end, [self()], 50),
+    {ok, _} = ice_playlists_store:create("p", sorted, [{genre, "G"}]),
+    ?assertMatch({playlist_changed, "p", sorted, ["r1"]}, recv_change()),
+    %% a subscriber that goes away is forgotten
+    Watcher = spawn(fun() -> receive stop -> ok end end),
+    ice_playlists_store ! {subscribe, Watcher},
+    ok = ice_test_helpers:await(fun() -> length(gen_server:call(ice_playlists_store, subscribers)) end, 2, 50),
+    Watcher ! stop,
+    ok = ice_test_helpers:await(fun() -> gen_server:call(ice_playlists_store, subscribers) end, [self()], 100),
+    ok
+    end).
+
 %% ---- helpers ----
 
 %% Mnesia is per VM: a test that fails mid-way must still stop it and drop
@@ -150,6 +175,7 @@ recv_change() ->
     end.
 
 with_cleanup(Fun) ->
+    put(zz_dir, dir()),
     try Fun()
     after
         %% a test that started the store process stops it, so it does not
@@ -161,7 +187,8 @@ with_cleanup(Fun) ->
         case mnesia:system_info(is_running) of
             yes -> stop();
             _ -> ok
-        end
+        end,
+        erase(zz_dir)
     end.
 
 with_store() ->

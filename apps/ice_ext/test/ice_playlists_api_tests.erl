@@ -130,7 +130,9 @@ with_api(Fun, Extra) ->
         gen_server:stop(ice_playlists_store),
         mnesia:stop(),
         no = wait_stopped(100),
-        mnesia:delete_schema([node()])
+        mnesia:delete_schema([node()]),
+        %% delete_schema removes Mnesia's files, not the directory
+        file:del_dir(Dir)
     end.
 
 %% An address of this host other than loopback, if there is one.

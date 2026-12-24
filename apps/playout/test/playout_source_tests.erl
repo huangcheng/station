@@ -12,7 +12,8 @@ mount_hears_playout() ->
         ok = playout_test_helpers:with_playout(Dir, fun() ->
             ok = playout_test_helpers:await_mount(),
             ?assert(is_pid(ice_mount:whereis_mount(<<"/playout">>))),
-            ?assertEqual(<<"playout">>, ice_stats:get({source, <<"/playout">>}, <<"ice-name">>)),
+            %% the ice-name is PLAYOUT_NAME's value, not a default
+            ?assertEqual(<<"playout test">>, ice_stats:get({source, <<"/playout">>}, <<"ice-name">>)),
             ok = playout_test_helpers:await_title(<<"Song One">>),
             {ok, L} = ice_test_helpers:listen(<<"/playout">>),
             %% Read for a couple of seconds: the stream is real-time, so

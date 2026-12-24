@@ -30,6 +30,11 @@ migrate(Dir) ->
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
     application:load(mnesia),
     ok = application:set_env(mnesia, dir, Dir),
+    %% mnesia is a declared dependency, so the release has it running
+    %% before this app starts, with no schema and no directory. A schema
+    %% is created on a node where Mnesia is not running, so stop it first;
+    %% started here afterwards, it picks up the directory just set.
+    stop_mnesia(),
     case mnesia:create_schema([node()]) of
         ok -> ok;
         {error, {_Node, {already_exists, _}}} -> ok
@@ -38,6 +43,18 @@ migrate(Dir) ->
     case ensure_meta() of
         ok -> run_pending();
         Error -> mnesia:stop(), Error
+    end.
+
+%% Stop Mnesia if it is running. is_running answers yes only once it is
+%% up; stopping an application that is merely loaded is not an error.
+stop_mnesia() ->
+    case mnesia:system_info(is_running) of
+        yes -> stopped = mnesia:stop(), ok;
+        _ -> ok
+    end,
+    case application:stop(mnesia) of
+        ok -> ok;
+        {error, {not_started, mnesia}} -> ok
     end.
 
 %% The version the data directory is at now.
@@ -85,8 +102,10 @@ ensure_meta() ->
              end,
     case Created of
         ok ->
-            %% A table in the schema is not yet a readable table: wait, or
-            %% the version read aborts with no_exists.
+            %% Always wait, created or not: a disc table that exists in
+            %% the schema is not loaded the moment Mnesia starts, and a
+            %% read before it loads finds it empty. A migrated directory
+            %% would then read as version 0 and run every migration again.
             case mnesia:wait_for_tables([?META], 5000) of
                 ok -> ok;
                 Error -> {error, {meta_table, Error}}

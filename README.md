@@ -38,12 +38,20 @@ rebar3 xref
 rebar3 as prod release   # station: the core and the extensions
 rebar3 as core release   # the core alone: an Icecast server with no station-only feature
 scripts/e2e-cluster.sh   # two real release processes, ffmpeg sources, cluster
+scripts/e2e-playlists.sh # one release process: the playlists API, two mounts, listeners
 ```
 
 `scripts/e2e-cluster.sh` boots two copies of the release with distinct node
 names and checks the cluster from the outside: a real source on one node, a
 listener on the other, stats agreement, and a fallback that exists only in
 the source node's config. It needs `ffmpeg` and `curl`.
+
+`scripts/e2e-playlists.sh` boots one copy of the release with a
+`<playlists>` element and drives what a dashboard would: it creates two
+playlists over generated audio through the JSON API (one by `genre`, one
+by `folder`), listens on both mounts, deletes one and checks that its
+listener is closed while the other keeps streaming, and that every route
+answers `401` without the token. It needs `ffmpeg` and `curl`.
 
 ## Run
 
@@ -155,6 +163,79 @@ When the directory is empty, `playout` keeps the mount up with silence
 rather than dropping it. It reconnects with backoff (1, 2, 4 … 30 s)
 whenever the server goes away, and the encoder keeps running across
 reconnects.
+
+## Playlists
+
+`playout` streams one directory on one mount. Playlists build on it: a
+library that spans several roots, selectors over the library's tags, and
+one mount per playlist. Each playlist is its own `playout` instance,
+pushing its own `SOURCE` into the server; the core does not know any of
+this exists, and a playlist's mount is replicated across a cluster like
+any other.
+
+It is a station-only feature, enabled by a `<playlists>` element in
+`icecast.xml`:
+
+```xml
+<playlists>
+    <port>9100</port>                     <!-- the API's own port -->
+    <bind>127.0.0.1</bind>                <!-- loopback unless told otherwise -->
+    <dir>/var/lib/station/playlists</dir> <!-- where playlists are kept (Mnesia) -->
+    <library>
+        <root>/srv/music/ost</root>
+        <root>/srv/music/ambient</root>
+    </library>
+</playlists>
+```
+
+With the element present, the library is scanned once for every playlist,
+and a playlist's tracks are selected from it. Without it, nothing changes:
+`PLAYOUT_DIR` keeps its meaning and no API listens.
+
+### The API
+
+The API listens on its own port, never on the Icecast one, and every
+request carries the station's admin password as a bearer token. A request
+without it, or with a wrong one, is `401`.
+
+```bash
+TOKEN="Authorization: Bearer $ADMIN_PASSWORD"
+curl -s -H "$TOKEN" 127.0.0.1:9100/playlists
+curl -s -H "$TOKEN" -X POST 127.0.0.1:9100/playlists \
+    -d '{"name":"ost","order":"shuffle","entries":[{"type":"genre","value":"Soundtrack"}]}'
+curl -s -H "$TOKEN" -X PUT 127.0.0.1:9100/playlists/ost \
+    -d '{"entries":[{"type":"artist","value":"HOYO-MiX"},{"type":"folder","value":"/srv/music/ost"}]}'
+curl -s -H "$TOKEN" -X DELETE 127.0.0.1:9100/playlists/ost
+curl -s -H "$TOKEN" 127.0.0.1:9100/library/genres     # the values that exist
+```
+
+| Method | Path | Result |
+|--------|------|--------|
+| `GET` | `/playlists` | every playlist, with its track count |
+| `POST` | `/playlists` | `{name, order?, entries}`; `201`, or `409` if the name is taken |
+| `GET` | `/playlists/<name>` | one playlist |
+| `PUT` | `/playlists/<name>` | replaces `order` and `entries`; the track playing finishes first |
+| `DELETE` | `/playlists/<name>` | stops the mount; `204` |
+| `GET` | `/library/artists`, `/library/albums`, `/library/genres` | the values that exist, normalised and sorted |
+| `GET` | `/library/tracks?q=` | tracks whose title, artist or album contains `q` |
+
+A playlist's name is its mount (`ost` plays on `/ost`), so it must match
+`^[a-z0-9-]{1,32}$`. An entry is a selector: `artist`, `album`, `genre`
+(matched without regard to case or surrounding space), `track` (a
+library track's `ref`), or `folder` (a path prefix: every track under
+it, and every member of a zip album in it). A track that two entries
+both select plays once. Entries play in order; within an entry, tracks
+sort by album, track number and title, so an album plays whole.
+`order` is `sorted` or `shuffle` (whole albums shuffled, never split),
+and a playlist loops forever.
+
+A playlist with no matching tracks has no mount: there is nothing to
+play. Creating one whose tracks are already indexed mounts it at once;
+deleting one closes its listeners (or hands them to a fallback, as any
+mount's death does). Playlists are kept in `<dir>` and survive a restart.
+
+`deploy/README.md` has the reverse-proxy setup for reaching the API from
+another host.
 
 ## Cluster
 

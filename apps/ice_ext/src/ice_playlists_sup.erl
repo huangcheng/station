@@ -3,7 +3,7 @@
 %% runs before the supervisor starts, so a failed migration makes
 %% start_link fail and ice_ext_sup reports it rather than the node running
 %% on a half-applied schema. Then the store, which the API and the
-%% instances and the JSON API build on.
+%% index, the instances and the JSON API build on.
 %%
 %% ice_ext_sup starts this child only when the config carries a
 %% <playlists> dir; a node without the element never touches Mnesia.
@@ -28,6 +28,8 @@ init([]) ->
     SupFlags = #{strategy => one_for_all, intensity => 5, period => 10},
     Children = [
         #{id => ice_playlists_store, start => {ice_playlists_store, start_link, []}},
+        %% The index follows the scanner's catalog into the store.
+        #{id => ice_library_index, start => {ice_library_index, start_link, []}},
         #{id => ice_playlists_api, start => {ice_playlists_api, start_link, []}}
     ],
     {ok, {SupFlags, Children}}.

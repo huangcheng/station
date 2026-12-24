@@ -95,6 +95,10 @@ with_playout(Dir, ServerPort, Fun) ->
            end,
     Env = [{dir, Dir}, {url, "http://127.0.0.1:" ++ integer_to_list(ServerPort)},
            {mount, "/playout"},
+           %% Not the default: the source's ice-name must come from this,
+           %% and a test asserting on the name could not tell the default
+           %% from the setting if they were the same.
+           {name, "playout test"},
            {password, maps:get(source_password, Auth, "pw")},
            {admin_password, maps:get(admin_password, Auth, "pw")},
            {order, sorted}, {api_port, Api}, {scan_ms, 500}],

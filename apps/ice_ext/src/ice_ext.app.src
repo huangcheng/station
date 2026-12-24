@@ -6,6 +6,9 @@
     {applications, [
         kernel,
         stdlib,
+        %% The playlists' store. Declared, so the release carries it: a
+        %% library an app uses but does not declare is left out by relx.
+        mnesia,
         ice
     ]},
     %% Named for ice_hooks:config_elements/0, which runs before this app starts.

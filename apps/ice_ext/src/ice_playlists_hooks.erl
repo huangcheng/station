@@ -56,7 +56,7 @@ config_loaded() ->
     %% by message, not by calling in. Absent, it keeps PLAYOUT_DIR.
     case ice_library:roots() of
         [] -> ok;
-        Roots -> tell(playout_scanner, {library_roots, Roots})
+        Roots -> announce(playout_scanner, {library_roots, Roots})
     end.
 
 first(Content, Name) ->
@@ -70,8 +70,20 @@ elements(Content) -> [E || #xmlElement{} = E <- Content].
 text(Content) ->
     unicode:characters_to_list(iolist_to_binary([T#xmlText.value || #xmlText{} = T <- Content, T#xmlText.value =/= []])).
 
-tell(Name, Msg) ->
+%% The config is loaded while the ice app starts, and playout starts
+%% after it: at boot the scanner is not there yet to hear the roots. The
+%% message is sent again, briefly, until the process exists, so the boot
+%% order does not decide whether the library is scanned. A process that
+%% never appears ends the retry with a warning.
+announce(Name, Msg) ->
+    spawn(fun() -> announce(Name, Msg, 100) end),
+    ok.
+
+announce(Name, _Msg, 0) ->
+    logger:warning("playlists: ~p never started; library roots not delivered", [Name]);
+announce(Name, Msg, N) ->
     case whereis(Name) of
-        undefined -> ok;
-        Pid -> Pid ! Msg, ok
+        undefined -> timer:sleep(100), announce(Name, Msg, N - 1);
+        Pid -> Pid ! Msg
     end.
+
