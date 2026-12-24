@@ -202,6 +202,7 @@ start_track(S) ->
                     S1#state{decoder = Pid};
                 {error, Reason} ->
                     logger:warning("playout: cannot start ~ts: ~p", [maps:get(title, T), Reason]),
+                    playout_decoder:report(T, Reason),
                     case maps:get(failures, S1, 0) + 1 of
                         N when N >= 3 -> S1#state{decoder = undefined, failures = 0};
                         N -> start_track(S1#state{failures = N})

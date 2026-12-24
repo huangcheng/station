@@ -18,7 +18,8 @@ api_test_() ->
      {timeout, 20, {"bind address is honoured", fun bind_address_is_honoured/0}},
      {timeout, 20, {"empty playlist reports empty", fun empty_playlist_reports_empty/0}},
      {timeout, 20, {"tracks without a mount report stopped", fun tracks_without_a_mount_report_stopped/0}},
-     {timeout, 20, {"library roots round trip", fun library_roots_round_trip/0}}].
+     {timeout, 20, {"library roots round trip", fun library_roots_round_trip/0}},
+     {timeout, 20, {"problems are kept and cleared", fun problems_are_kept_and_cleared/0}}].
 
 %% No token, or a wrong one: 401 on every route, before anything else.
 unauthorized_on_every_route() ->
@@ -152,6 +153,23 @@ library_roots_round_trip() ->
             ?assertEqual([list_to_binary(Dir)], maps:get(<<"roots">>, R2))
         after file:del_dir(Dir)
         end
+    end).
+
+%% A problem is kept per file, newest first, and cleared when the file
+%% later plays.
+problems_are_kept_and_cleared() ->
+    with_api(fun(Port) ->
+        ice_playlists_store ! {problem, "/lib/broken.flac", {ffmpeg_exit, 1}},
+        ice_playlists_store ! {problem, "/lib/other.flac", {decoder_failed, eof}},
+        ok = ice_test_helpers:await(fun() -> length(ice_playlists_store:problems()) end, 2, 100),
+        {200, List} = req(Port, "GET", "/library/problems", "", token()),
+        ?assertEqual([<<"/lib/other.flac">>, <<"/lib/broken.flac">>], [maps:get(<<"ref">>, P) || P <- List]),
+        ?assertEqual(<<"decoder_failed,eof">>, maps:get(<<"reason">>, hd(List))),
+        ?assert(is_integer(maps:get(<<"at">>, hd(List)))),
+        ice_playlists_store ! {problem, "/lib/broken.flac", solved},
+        ok = ice_test_helpers:await(fun() -> [R || #{ref := R} <- ice_playlists_store:problems()] end, ["/lib/other.flac"], 100),
+        {200, List2} = req(Port, "GET", "/library/problems", "", token()),
+        ?assertEqual([<<"/lib/other.flac">>], [maps:get(<<"ref">>, P) || P <- List2])
     end).
 
 %% ---- helpers ----

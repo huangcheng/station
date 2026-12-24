@@ -203,6 +203,9 @@ valid_root(_) -> false.
 
 roots_json({ok, Roots}) -> #{<<"roots">> => [list_to_binary(R) || R <- Roots]}.
 
+library(<<"problems">>, _) ->
+    {200, [#{<<"ref">> => list_to_binary(R), <<"reason">> => Reason, <<"at">> => At}
+           || #{ref := R, reason := Reason, at := At} <- ice_playlists_store:problems()]};
 library(<<"genres">>, _) -> {200, distinct(#track.genre)};
 library(<<"artists">>, _) -> {200, distinct(#track.artist)};
 library(<<"albums">>, _) -> {200, distinct(#track.album)};

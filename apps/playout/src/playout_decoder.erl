@@ -7,7 +7,7 @@
 %%%-------------------------------------------------------------------
 -module(playout_decoder).
 
--export([start_link/1, start_link/2, start_link/3, current/0, current/1]).
+-export([start_link/1, start_link/2, start_link/3, current/0, current/1, report/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 
@@ -95,10 +95,21 @@ terminate(Reason, #{track := T, port := Port, encoder := Encoder}) ->
     %% The queue links to this process and moves on when it exits.
     _ = feed(Encoder, idle),
     case Reason of
-        normal -> ok;
-        _ -> logger:warning("playout: cannot play ~ts: ~p", [maps:get(title, T), Reason])
+        normal -> report(T, solved);
+        _ ->
+            logger:warning("playout: cannot play ~ts: ~p", [maps:get(title, T), Reason]),
+            report(T, Reason)
     end;
 terminate(_Reason, _) -> ok.
+
+%% Tell the store, by message, how this track ended. A message to a
+%% name, never a call: playout depends on nothing in ice_ext, and a
+%% station without the store simply never hears.
+report(#{ref := Ref}, Outcome) ->
+    case whereis(ice_playlists_store) of
+        undefined -> ok;
+        Pid -> Pid ! {problem, Ref, Outcome}
+    end.
 
 %% Both paths are casts, which is what the encoder's handlers expect.
 feed(playout_encoder, {feeding, On}) -> playout_encoder:feeding(On);

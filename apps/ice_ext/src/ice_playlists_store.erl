@@ -16,7 +16,7 @@
 
 -export([start_link/0, subscribe/1, clear/0]).
 -export([list/0, get/1, entries/1, create/3, replace/3, delete/1]).
--export([set_tracks/1, tracks/0, find/1, resolve/1, roots/0, set_roots/1]).
+-export([set_tracks/1, tracks/0, find/1, resolve/1, roots/0, set_roots/1, problems/0]).
 
 -behaviour(gen_server).
 
@@ -49,13 +49,18 @@ clear() ->
     {atomic, ok} = mnesia:clear_table(track),
     ok.
 
-init([]) -> {ok, #{subs => []}}.
+init([]) -> {ok, #{subs => [], problems => #{}}}.
 
 handle_call({subscribe, Pid}, _From, S) ->
     _ = erlang:monitor(process, Pid),
     {reply, ok, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
 handle_call(subscribers, _From, S) -> {reply, maps:get(subs, S), S};
-
+handle_call(problems, _From, S) ->
+    %% one row per file, newest report first
+    Rows = [#{ref => Ref, reason => Reason, at => At, seq => Seq}
+            || {Ref, #{reason := Reason, at := At, seq := Seq}} <- maps:to_list(maps:get(problems, S))],
+    Newest = fun(#{at := A, seq := Sa}, #{at := B, seq := Sb}) -> {A, Sa} >= {B, Sb} end,
+    {reply, [maps:remove(seq, R) || R <- lists:sort(Newest, Rows)], S};
 handle_call(_Request, _From, S) -> {reply, ok, S}.
 
 handle_cast(_Msg, S) -> {noreply, S}.
@@ -67,6 +72,17 @@ handle_cast(_Msg, S) -> {noreply, S}.
 handle_info({subscribe, Pid}, S) when is_pid(Pid) ->
     _ = erlang:monitor(process, Pid),
     {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
+%% A file the station could not play, reported by playout's decoder or
+%% queue by message. The latest report per file is kept; a later success
+%% clears it.
+handle_info({problem, Ref, solved}, S) ->
+    {noreply, S#{problems => maps:remove(Ref, maps:get(problems, S))}};
+handle_info({problem, Ref, Reason}, S) when is_list(Ref) ->
+    %% A sequence number beside the timestamp: two reports in the same
+    %% second have no order by time alone.
+    Seq = maps:get(problem_seq, S, 0) + 1,
+    Row = #{reason => reason_text(Reason), at => erlang:system_time(second), seq => Seq},
+    {noreply, S#{problems => maps:put(Ref, Row, maps:get(problems, S)), problem_seq => Seq}};
 handle_info({'DOWN', _MRef, process, Pid, _}, S) ->
     {noreply, S#{subs => maps:get(subs, S) -- [Pid]}};
 handle_info(_Info, S) -> {noreply, S}.
@@ -120,6 +136,22 @@ set_roots(Roots) ->
     {atomic, ok} = mnesia:transaction(fun() -> mnesia:write(library_roots, #library_roots{roots = Roots}, write) end),
     ok = ice_playlists_hooks:announce_roots(),
     ok.
+
+%% The files the station could not play, newest first. Keyed by file,
+%% since a file's unreadability is a fact about the library; a later
+%% success clears it.
+-spec problems() -> [#{ref => string(), reason => binary(), at => integer()}].
+problems() ->
+    case whereis(?SERVER) of
+        undefined -> [];
+        _ -> gen_server:call(?SERVER, problems)
+    end.
+
+%% A reason as short text, without the braces a tuple prints with: it is
+%% read on a maintenance page.
+reason_text({decoder_failed, Detail}) -> iolist_to_binary(["decoder_failed,", io_lib:format("~w", [Detail])]);
+reason_text({ffmpeg_exit, Status}) -> iolist_to_binary(io_lib:format("ffmpeg_exit,~w", [Status]));
+reason_text(Other) -> iolist_to_binary(io_lib:format("~w", [Other])).
 
 %% The selectors of a playlist, in play order.
 -spec entries(string()) -> [{atom(), string()}].

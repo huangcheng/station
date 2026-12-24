@@ -12,11 +12,23 @@ undecodable_file_is_skipped() ->
         ok = file:make_dir(filename:join(Dir, "a")),
         ok = file:write_file(filename:join(Dir, "a/0-broken.flac"), <<"not audio at all">>),
         ok = playout_test_helpers:make_flac(filename:join(Dir, "a/1-good.flac"), "A", "Good"),
-        ok = playout_test_helpers:with_playout(Dir, fun() ->
+        %% the failure is reported to the store, by message. This test
+        %% stands in for the store, so playout's own suite needs no
+        %% ice_ext; it must be there before playout starts, since the
+        %% broken file sorts first and fails before anything plays.
+        register(ice_playlists_store, self()),
+        try playout_test_helpers:with_playout(Dir, fun() ->
             ok = playout_test_helpers:await_title(<<"Good">>),
             ?assert(is_process_alive(whereis(playout_source))),
-            ?assert(is_process_alive(whereis(playout_encoder)))
+            ?assert(is_process_alive(whereis(playout_encoder))),
+            receive
+                {problem, Ref, _Reason} ->
+                    ?assertEqual(filename:join(Dir, "a/0-broken.flac"), Ref)
+            after 3000 -> error(no_problem_reported)
+            end
         end)
+        after unregister(ice_playlists_store)
+        end
     end).
 
 %% The server restarting mid-stream: playout reconnects and the mount
