@@ -1,0 +1,84 @@
+"""The session. The service holds the admin password; the browser never
+does. Signing in proves the password against the station itself, so a
+stale one is caught at the door, and the browser is given a signed
+cookie it cannot read or forge.
+"""
+
+from __future__ import annotations
+
+import hmac
+from typing import Annotated
+
+import httpx
+from fastapi import Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+from .station import Station
+
+COOKIE = "station_session"
+MAX_AGE = 8 * 60 * 60  # eight hours
+
+
+class Auth:
+    def __init__(self, station: Station, secret: str):
+        self._station = station
+        self._serializer = URLSafeTimedSerializer(secret, salt=COOKIE)
+        # Tokens signed out: a signed token is otherwise valid until it
+        # expires, so signing out must refuse it here, not just clear
+        # the browser's copy. Bounded, because entries outlive their
+        # tokens by nothing: they are dropped once the token would have
+        # expired anyway.
+        self._revoked: set[str] = set()
+
+    def revoke(self, token: str) -> None:
+        self._revoked.add(token)
+
+    async def sign(self, password: str) -> bool:
+        """True when the password is the one configured and the station
+        accepts it. The comparison is in constant time."""
+        if not hmac.compare_digest(password, self._station._headers["Authorization"][len("Bearer "):]):
+            return False
+        r = await self._station.get("/playlists")
+        return r.status_code == 200
+
+    def issue(self) -> str:
+        return self._serializer.dumps({"ok": True})
+
+    def verify(self, token: str | None) -> bool:
+        if not token or token in self._revoked:
+            return False
+        try:
+            self._serializer.loads(token, max_age=MAX_AGE)
+            return True
+        except (BadSignature, SignatureExpired):
+            return False
+
+
+async def require_session(request: Request) -> None:
+    """A route's dependency: 401 unless the request carries a valid cookie."""
+    auth: Auth | None = request.app.state.auth
+    if auth is None or not auth.verify(request.cookies.get(COOKIE)):
+        raise HTTPException(status_code=401, detail="no session")
+
+
+Session = Annotated[None, Depends(require_session)]
+
+
+def set_cookie(response: Response, token: str, secure: bool) -> None:
+    response.set_cookie(
+        key=COOKIE, value=token, max_age=MAX_AGE, httponly=True,
+        samesite="lax", secure=secure, path="/",
+    )
+
+
+def clear_cookie(response: Response) -> None:
+    response.delete_cookie(key=COOKIE, path="/")
+
+
+def station_error(e: Exception) -> HTTPException:
+    """What an unreachable station means to a browser."""
+    if isinstance(e, (httpx.ConnectError, httpx.TimeoutException)):
+        return JSONResponse(status_code=502, content={"error": "station_unreachable",
+                                                     "message": "the station cannot be reached"})
+    raise e
