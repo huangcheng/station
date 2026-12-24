@@ -17,7 +17,12 @@ start_link() ->
 init([]) ->
     process_flag(trap_exit, true),
     SupFlags = #{strategy => one_for_one, intensity => 10, period => 10},
-    Children = [
-        #{id => ice_cluster, start => {ice_cluster, start_link, []}}
-    ],
+    %% Playlists exist only when the config names a data directory; the
+    %% child is omitted entirely otherwise, so no node without the
+    %% <playlists> element ever starts Mnesia.
+    Children = [#{id => ice_cluster, start => {ice_cluster, start_link, []}}]
+                ++ case ice_library:dir() of
+                       undefined -> [];
+                       _ -> [#{id => ice_playlists_sup, start => {ice_playlists_sup, start_link, []}}]
+                   end,
     {ok, {SupFlags, Children}}.

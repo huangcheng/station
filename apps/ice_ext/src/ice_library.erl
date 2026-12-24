@@ -38,7 +38,11 @@ port() -> get_from(config, port, undefined).
 dir() -> get_from(config, dir, undefined).
 
 get_from(Key, Field, Default) ->
-    case ets:lookup(?TABLE, Key) of
-        [{_, Config}] -> maps:get(Field, Config, Default);
-        [] -> Default
+    case ets:info(?TABLE) of
+        undefined -> Default;
+        _ ->
+            case ets:lookup(?TABLE, Key) of
+                [{_, Config}] -> maps:get(Field, Config, Default);
+                [] -> Default
+            end
     end.

@@ -1,0 +1,216 @@
+%%%-------------------------------------------------------------------
+%% @doc Playlists, their entries and the library index, over Mnesia.
+%%
+%% Every write publishes {playlist_changed, Name, ResolvedTracks} to the
+%% subscribers: an empty list for a delete. A write here is the effect;
+%% nothing polls. The track index is replaced wholesale from each scan
+%% message, which re-resolves every playlist against it.
+%% @end
+%%%-------------------------------------------------------------------
+-module(ice_playlists_store).
+
+-include("ice_playlists.hrl").
+
+%% get/1 is the store's lookup by name; it is not erlang:get/1.
+-compile({no_auto_import, [get/1]}).
+
+-export([start_link/0, subscribe/1, clear/0]).
+-export([list/0, get/1, entries/1, create/3, replace/3, delete/1]).
+-export([set_tracks/1, tracks/0, find/1]).
+
+-behaviour(gen_server).
+
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-define(SERVER, ?MODULE).
+
+-define(TYPES, [artist, album, genre, folder, track]).
+
+%% ------------------------------------------------------------------
+%% Process: the subscription list. The tables are accessed directly.
+%% ------------------------------------------------------------------
+
+-spec start_link() -> {ok, pid()} | {error, term()}.
+start_link() ->
+    gen_server:start_link({local, ?SERVER}, ?MODULE, [], []).
+
+%% Receive {playlist_changed, Name, [#track{}]} on every write and on every
+%% library rescan that changes a playlist's resolution.
+-spec subscribe(pid()) -> ok.
+subscribe(Pid) ->
+    gen_server:call(?SERVER, {subscribe, Pid}).
+
+%% Empty every table. For tests and for a fresh index.
+-spec clear() -> ok.
+clear() ->
+    %% clear_table is transactional on its own; wrapping it nests.
+    {atomic, ok} = mnesia:clear_table(playlist),
+    {atomic, ok} = mnesia:clear_table(playlist_entry),
+    {atomic, ok} = mnesia:clear_table(track),
+    ok.
+
+init([]) -> {ok, #{subs => []}}.
+
+handle_call({subscribe, Pid}, _From, S) ->
+    _ = erlang:monitor(process, Pid),
+    {reply, ok, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
+handle_call(subscribers, _From, S) -> {reply, maps:get(subs, S), S};
+handle_call(_Request, _From, S) -> {reply, ok, S}.
+
+handle_cast(_Msg, S) -> {noreply, S}.
+
+handle_info({'DOWN', _MRef, process, Pid, _}, S) ->
+    {noreply, S#{subs => maps:get(subs, S) -- [Pid]}};
+handle_info(_Info, S) -> {noreply, S}.
+
+terminate(_Reason, _S) -> ok.
+code_change(_OldVsn, S, _Extra) -> {ok, S}.
+
+publish(Name, Resolved) ->
+    Subs = case whereis(?SERVER) of
+              undefined -> [];
+              P -> gen_server:call(P, subscribers, infinity)
+          end,
+    [Pid ! {playlist_changed, Name, Resolved} || Pid <- Subs],
+    ok.
+
+%% ------------------------------------------------------------------
+%% Reads
+%% ------------------------------------------------------------------
+
+-spec list() -> [#playlist{}].
+list() ->
+    mnesia:dirty_select(playlist, [{#playlist{_ = '_'}, [], ['$_']}]).
+
+-spec get(string()) -> {ok, #playlist{}} | {error, not_found}.
+get(Name) ->
+    case mnesia:dirty_read(playlist, Name) of
+        [P] -> {ok, P};
+        [] -> {error, not_found}
+    end.
+
+%% The selectors of a playlist, in play order.
+-spec entries(string()) -> [{atom(), string()}].
+entries(Name) ->
+    Entries = mnesia:dirty_select(playlist_entry,
+                                  [{#playlist_entry{playlist = Name, _ = '_'}, [], ['$_']}]),
+    [{Type, Value} || #playlist_entry{type = Type, value = Value}
+                          <- lists:keysort(#playlist_entry.position, Entries)].
+
+-spec tracks() -> [#track{}].
+tracks() ->
+    mnesia:dirty_select(track, [{#track{_ = '_'}, [], ['$_']}]).
+
+-spec find(fun((#track{}) -> boolean())) -> [#track{}].
+find(Pred) ->
+    [T || T <- tracks(), Pred(T)].
+
+%% ------------------------------------------------------------------
+%% Writes
+%% ------------------------------------------------------------------
+
+-spec create(string(), sorted | shuffle, [{atom(), string()}]) ->
+    {ok, #playlist{}} | {error, exists | {invalid_entry, term()}}.
+create(Name, Order, Entries) ->
+    case valid(Entries) of
+        ok -> write_new(Name, Order, Entries);
+        Error -> Error
+    end.
+
+-spec replace(string(), sorted | shuffle, [{atom(), string()}]) ->
+    ok | {error, not_found | {invalid_entry, term()}}.
+replace(Name, Order, Entries) ->
+    case valid(Entries) of
+        ok ->
+            case get(Name) of
+                {ok, _} ->
+                    {atomic, ok} = mnesia:transaction(fun() -> write_entries(Name, Order, Entries) end),
+                    publish(Name, resolve(Name)),
+                    ok;
+                Error -> Error
+            end;
+        Error -> Error
+    end.
+
+-spec delete(string()) -> ok | {error, not_found}.
+delete(Name) ->
+    case get(Name) of
+        {ok, _} ->
+            {atomic, ok} = mnesia:transaction(
+                             fun() ->
+                                     mnesia:delete({playlist, Name}),
+                                     [mnesia:delete({playlist_entry, K})
+                                      || #playlist_entry{key = K} <- mnesia:index_read(playlist_entry, Name, #playlist_entry.playlist)],
+                                     ok
+                             end),
+            publish(Name, []),
+            ok;
+        Error -> Error
+    end.
+
+write_new(Name, Order, Entries) ->
+    Fun = fun() ->
+                  case mnesia:read(playlist, Name, write) of
+                      [_] -> mnesia:abort(exists);
+                      [] -> write_entries(Name, Order, Entries)
+                  end
+          end,
+    case mnesia:transaction(Fun) of
+        {atomic, ok} -> publish(Name, resolve(Name)), get(Name);
+        {aborted, exists} -> {error, exists}
+    end.
+
+write_entries(Name, Order, Entries) ->
+    Now = erlang:system_time(second),
+    ok = mnesia:write(playlist, #playlist{name = Name, order = Order, updated_at = Now}, write),
+    %% One key per entry: {playlist, position}. A shorter list leaves the
+    %% positions past its end to be dropped.
+    Old = [I || #playlist_entry{position = I} <- mnesia:index_read(playlist_entry, Name, #playlist_entry.playlist)],
+    [mnesia:delete({playlist_entry, {Name, I}}) || I <- Old, I > length(Entries)],
+    [mnesia:write(playlist_entry,
+                  #playlist_entry{key = {Name, I}, playlist = Name, position = I, type = T, value = V},
+                  write)
+     || {I, {T, V}} <- lists:zip(lists:seq(1, length(Entries)), Entries)],
+    ok.
+
+valid(Entries) ->
+    case [{T, V} || {T, V} <- Entries, not (lists:member(T, ?TYPES) andalso is_string(V) andalso V =/= "")] of
+        [] -> ok;
+        [Bad | _] -> {error, {invalid_entry, Bad}}
+    end.
+
+is_string(S) when is_list(S) -> io_lib:printable_list(unicode:characters_to_list(S));
+is_string(_) -> false.
+
+%% ------------------------------------------------------------------
+%% The index
+%% ------------------------------------------------------------------
+
+%% Replace the whole index. Every playlist is re-resolved against it,
+%% since a rescan may add or remove tracks under any selector. The old
+%% rows go first, outside the write transaction: clear_table nests.
+-spec set_tracks([#track{}]) -> ok.
+set_tracks(Tracks) ->
+    {atomic, ok} = mnesia:clear_table(track),
+    {atomic, ok} = mnesia:transaction(fun() -> [mnesia:write(track, T, write) || T <- Tracks], ok end),
+    [publish(P#playlist.name, resolve(P#playlist.name)) || P <- list()],
+    ok.
+
+%% What a playlist selects, resolved against the current index: every
+%% matching track once, in index order. The per-selector ordering and the
+%% shuffle are applied by ice_playlists_resolve, which swaps this in place.
+resolve(Name) ->
+    dedupe(lists:append([match(T, V) || {T, V} <- entries(Name)])).
+
+dedupe(L) -> lists:ukeysort(#track.ref, L).
+
+match(Type, Value) ->
+    Normal = fun(undefined) -> ""; (S) -> string:lowercase(string:trim(S)) end,
+    Pred = case Type of
+               artist -> fun(#track{artist = A}) -> Normal(A) =:= Normal(Value) end;
+               album -> fun(#track{album = A}) -> Normal(A) =:= Normal(Value) end;
+               genre -> fun(#track{genre = G}) -> Normal(G) =:= Normal(Value) end;
+               track -> fun(#track{ref = R}) -> R =:= Value end;
+               folder -> fun(#track{ref = R}) -> lists:prefix(string:trim(Value), R) end
+           end,
+    find(Pred).
