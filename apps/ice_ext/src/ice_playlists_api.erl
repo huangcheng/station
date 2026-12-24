@@ -131,6 +131,8 @@ authorised(#{headers := Headers}) ->
 
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
 dispatch(#{method := M, body := Body}, {[<<"playlists">>, Name], _}) -> playlist(M, Name, Body);
+dispatch(#{method := <<"POST">>}, {[<<"playlists">>, Name, <<"skip">>], _}) -> skip(Name);
+dispatch(_Req, {[<<"playlists">>, _Name, <<"skip">>], _}) -> {405, err(method_not_allowed, <<"use POST">>)};
 dispatch(Req, {[<<"library">>, <<"roots">>], _}) -> library_roots(Req);
 dispatch(#{method := <<"DELETE">>}, {[<<"library">>, <<"tracks">>, Ref], _}) ->
     delete_track(binary_to_list(ice_http:urldecode(Ref)));
@@ -185,6 +187,28 @@ playlist(<<"DELETE">>, Name, _) ->
         {error, not_found} -> {404, err(not_found, <<"no such playlist">>)}
     end;
 playlist(_, _, _) -> {405, err(method_not_allowed, <<"use GET, PUT or DELETE">>)}.
+
+%% Skip the playlist's current track: the console's action. The track
+%% is read from the bridge by the now-playing message, then the bridge is
+%% asked to stop it, by message; ice_ext never calls into playout.
+-spec skip(binary()) -> {integer(), map() | list()}.
+skip(Name) ->
+    case ice_playlists_store:get(binary_to_list(Name)) of
+        {ok, _} ->
+            Now = now_playing(binary_to_list(Name)),
+            Ref = case Now of #{<<"ref">> := R} -> binary_to_list(R); _ -> undefined end,
+            case whereis(playout_instances) of
+                undefined -> ok;
+                Pid when Ref =/= undefined ->
+                    Ref0 = make_ref(),
+                    Pid ! {skip_track, self(), Ref, Ref0},
+                    receive {skip_track, Ref0, ok} -> ok after 2000 -> ok end;
+                _ -> ok
+            end,
+            {204, #{}};
+        _ ->
+            {404, err(not_found, <<"no such playlist">>)}
+    end.
 
 one(Name, Fun) ->
     case ice_playlists_store:get(binary_to_list(Name)) of

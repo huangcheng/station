@@ -1,0 +1,65 @@
+"""The service's own routes: a gate in front of the station's API.
+
+The service adds no transformation and no field. It holds the session,
+so the browser never holds the admin password, and every call it makes
+is traced; what comes back from the station is what the browser gets,
+including the station's own errors and their messages.
+
+An unreachable station is one answer everywhere, so a page can show
+"the station cannot be reached" rather than a stack trace.
+"""
+
+from __future__ import annotations
+
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from opentelemetry import trace
+
+from .auth import Session
+
+router = APIRouter(dependencies=[Session], prefix="/api")
+
+
+async def forward(request: Request, method: str, path: str, params: dict | None = None,
+                  json=None, station_path: str | None = None) -> JSONResponse:
+    """Call the station and pass its answer through. `station_path` is the
+    path on the station when it differs from the console's own."""
+    station = request.app.state.station
+    target = station_path if station_path is not None else path
+    span = trace.get_current_span()
+    if span is not trace.INVALID_SPAN:
+        span.set_attribute("station.path", target)
+        span.set_attribute("station.method", method)
+    try:
+        r = (await station.get(target, params) if method == "GET"
+             else await station.send(method, target, json=json))
+    except (httpx.ConnectError, httpx.TimeoutException) as e:
+        if span is not trace.INVALID_SPAN:
+            span.set_attribute("station.unreachable", True)
+        return JSONResponse(status_code=502, content={"error": "station_unreachable",
+                                                     "message": "the station cannot be reached"})
+    headers = {"Content-Type": r.headers.get("content-type", "application/json")}
+    return JSONResponse(status_code=r.status_code, content=r.json() if r.content else None,
+                        headers=headers) if r.content else JSONResponse(status_code=r.status_code)
+
+
+@router.get("/playlists")
+async def playlists(request: Request):
+    return await forward(request, "GET", "/playlists")
+
+
+@router.get("/problems")
+async def problems(request: Request):
+    return await forward(request, "GET", "/library/problems")
+
+
+@router.post("/playlists/{name}/skip")
+async def skip(request: Request, name: str):
+    return await forward(request, "POST", f"/api/playlists/{name}/skip",
+                         station_path=f"/playlists/{name}/skip")
+
+
+@router.get("/logs")
+async def logs(request: Request):
+    return await forward(request, "GET", "/logs", params=dict(request.query_params))

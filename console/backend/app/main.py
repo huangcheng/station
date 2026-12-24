@@ -13,7 +13,8 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from . import telemetry
-from .auth import Auth, Session, clear_cookie, set_cookie, station_error
+from .auth import Auth, clear_cookie, set_cookie, station_error
+from .proxy import router as proxy_router
 from .config import Settings
 from .station import Station
 
@@ -28,6 +29,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.auth = Auth(app.state.station, settings.session_secret)
     app.state.tracer = telemetry.configure(settings)
     telemetry.instrument(app)
+    app.include_router(proxy_router)
 
     @app.get("/api/health")
     def health() -> dict:

@@ -23,7 +23,7 @@ async def test_an_unreachable_station_is_one_error_not_a_stack_trace():
 def test_a_trace_reaches_the_station(station):
     """The trace context travels: the station's handler sees a traceparent."""
     seen: list[str | None] = []
-    station.on_request(lambda headers: seen.append(headers.get("traceparent")))
+    station.on_request(lambda headers, _path: seen.append(headers.get("traceparent")))
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
     trace.set_tracer_provider(TracerProvider())

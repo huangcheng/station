@@ -39,3 +39,13 @@ start() ->
     playout_queue:start_link().
 stop() ->
     gen_server:stop(playout_queue).
+
+%% since_ms is milliseconds. It was computed in native time units, so a
+%% track that began a moment ago read as many thousands of minutes old.
+since_ms_is_milliseconds_test() ->
+    {ok, Q} = playout_queue:start_link(),
+    ok = playout_queue:set_catalog(Q, [#{ref => "/x.flac", title => "X", kind => file}]),
+    {ok, _} = gen_server:call(Q, next),
+    #{since_ms := Ms} = playout_queue:now(Q),
+    ?assert(Ms < 1000),
+    gen_server:stop(Q).

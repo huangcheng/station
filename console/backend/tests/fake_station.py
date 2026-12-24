@@ -16,7 +16,9 @@ PASSWORD = "hackme"
 
 class _Handler(BaseHTTPRequestHandler):
     playlists: list[dict] = []
-    on_request: Callable | None = None  # a test's hook, called with each request's headers
+    problems: list[dict] = []
+    logs: list[dict] = []
+    on_request: Callable | None = None  # a test's hook: (headers, path with query)
 
     def _reply(self, status: int, body=None):
         data = json.dumps(body if body is not None else {}).encode()
@@ -31,13 +33,17 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if _Handler.on_request is not None:
-            _Handler.on_request(self.headers)
+            _Handler.on_request(self.headers, self.path)
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
         if self.path == "/playlists":
             return self._reply(200, _Handler.playlists)
         if self.path == "/library/roots":
             return self._reply(200, {"roots": []})
+        if self.path.startswith("/library/problems"):
+            return self._reply(200, _Handler.problems)
+        if self.path.startswith("/logs"):
+            return self._reply(200, _Handler.logs)
         return self._reply(404, {"error": "not_found", "message": "no such route"})
 
     def log_message(self, *_args):
@@ -61,7 +67,7 @@ class FakeStation:
         self._server.shutdown()
 
     def on_request(self, hook: Callable):
-        """Call `hook(headers)` for every request the fake receives."""
+        """Call `hook(headers, path)` for every request the fake receives."""
         _Handler.on_request = hook
 
     def set_playlists(self, playlists: list[dict]):

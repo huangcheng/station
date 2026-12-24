@@ -128,7 +128,10 @@ handle_call(next, _From, #state{catalog = Cat} = S) ->
 handle_call(now, _From, #state{current = undefined} = S) ->
     {reply, idle, S};
 handle_call(now, _From, #state{current = T, since = Since} = S) ->
-    {reply, T#{since_ms => erlang:monotonic_time() - Since}, S};
+    %% milliseconds, as the field's name says: monotonic_time() is in
+    %% native units, nanoseconds on this machine
+    Elapsed = erlang:convert_time_unit(erlang:monotonic_time() - Since, native, millisecond),
+    {reply, T#{since_ms => Elapsed}, S};
 handle_call(upcoming, _From, S) ->
     {reply, S#state.pending, S};
 handle_call(decoder, _From, S) -> {reply, S#state.decoder, S};

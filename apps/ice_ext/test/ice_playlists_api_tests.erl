@@ -23,7 +23,8 @@ api_test_() ->
      {timeout, 30, {"a file is deleted into the trash, listed, and restored", fun delete_trash_restore/0}},
      {timeout, 20, {"a zip member is refused with 409, an unknown ref is 404", fun delete_refusals/0}},
      {timeout, 20, {"the error log and the audit trail are served, newest first", fun logs_and_audit/0}},
-     {timeout, 20, {"a bridge that does not answer does not hold the request", fun silent_bridge_does_not_stall/0}}].
+     {timeout, 20, {"a bridge that does not answer does not hold the request", fun silent_bridge_does_not_stall/0}},
+     {timeout, 20, {"skip asks the bridge to move on, and 404 for an unknown playlist", fun skip_asks_the_bridge/0}}].
 
 %% No token, or a wrong one: 401 on every route, before anything else.
 unauthorized_on_every_route() ->
@@ -272,6 +273,22 @@ silent_bridge_does_not_stall() ->
         after
             Bridge ! stop,
             unregister(playout_instances)
+        end
+    end).
+
+%% Skip: the console's action. The station asks playout's bridge, by
+%% message, to stop the playlist's current track; the bridge answers ok.
+skip_asks_the_bridge() ->
+    with_api(fun(Port) ->
+        {201, _} = req(Port, "POST", "/playlists", "{\"name\":\"s\",\"entries\":[]}", token()),
+        %% a stand-in for the bridge: it receives the skip request and answers
+        Bridge = spawn(fun() -> receive {skip_track, From, _Ref, R0} -> From ! {skip_track, R0, ok} after 5000 -> ok end end),
+        register(playout_instances, Bridge),
+        try
+            {204, _} = req(Port, "POST", "/playlists/s/skip", "", token()),
+            {404, _} = req(Port, "POST", "/playlists/nope/skip", "", token())
+        after
+            Bridge ! stop, unregister(playout_instances)
         end
     end).
 
