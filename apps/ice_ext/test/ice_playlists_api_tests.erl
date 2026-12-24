@@ -19,7 +19,9 @@ api_test_() ->
      {timeout, 20, {"empty playlist reports empty", fun empty_playlist_reports_empty/0}},
      {timeout, 20, {"tracks without a mount report stopped", fun tracks_without_a_mount_report_stopped/0}},
      {timeout, 20, {"library roots round trip", fun library_roots_round_trip/0}},
-     {timeout, 20, {"problems are kept and cleared", fun problems_are_kept_and_cleared/0}}].
+     {timeout, 20, {"problems are kept and cleared", fun problems_are_kept_and_cleared/0}},
+     {timeout, 30, {"a file is deleted into the trash, listed, and restored", fun delete_trash_restore/0}},
+     {timeout, 20, {"a zip member is refused with 409, an unknown ref is 404", fun delete_refusals/0}}].
 
 %% No token, or a wrong one: 401 on every route, before anything else.
 unauthorized_on_every_route() ->
@@ -171,6 +173,52 @@ problems_are_kept_and_cleared() ->
         {200, List2} = req(Port, "GET", "/library/problems", "", token()),
         ?assertEqual([<<"/lib/other.flac">>], [maps:get(<<"ref">>, P) || P <- List2])
     end).
+
+%% The console's path: DELETE moves the file to the trash and answers
+%% with its id; GET /trash lists it; restore puts it back.
+delete_trash_restore() ->
+    with_api(fun(Port) ->
+        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-del-" ++ integer_to_list(erlang:system_time(nanosecond))),
+        ok = file:make_dir(Dir),
+        try
+            Src = filename:join(Dir, "a.flac"),
+            ok = file:write_file(Src, <<"audio">>),
+            ok = ice_playlists_store:set_tracks([#track{ref = Src, title = "A", kind = file}]),
+            %% the ref is URL-encoded in the path
+            Enc = uri_string:quote(Src),
+            {200, D} = req(Port, "DELETE", "/library/tracks/" ++ Enc, "", token()),
+            Id = maps:get(<<"id">>, D),
+            ?assertNot(filelib:is_regular(Src)),
+            {200, [Row]} = req(Port, "GET", "/trash", "", token()),
+            ?assertEqual(Id, maps:get(<<"id">>, Row)),
+            {204, _} = req(Port, "POST", "/trash/" ++ binary_to_list(Id) ++ "/restore", "", token()),
+            ?assert(filelib:is_regular(Src)),
+            {200, []} = req(Port, "GET", "/trash", "", token()),
+            %% the audit file has the delete and the restore, in that order
+            {ok, Bin} = file:read_file(filename:join(ice_library:dir(), "audit.log")),
+            Actions = [maps:get(<<"action">>, json:decode(L)) || L <- binary:split(Bin, <<"\n">>, [global, trim_all])],
+            ?assertEqual([<<"delete">>, <<"restore">>], Actions)
+        after
+            catch rm_rf(Dir)
+        end
+    end).
+
+%% A zip member cannot go alone; an unknown ref is not there.
+delete_refusals() ->
+    with_api(fun(Port) ->
+        Ref = "zip:/nowhere/album.zip!x/01.flac",
+        ok = ice_playlists_store:set_tracks([#track{ref = Ref, title = "Z", kind = zip_member}]),
+        {409, C} = req(Port, "DELETE", "/library/tracks/" ++ uri_string:quote(Ref), "", token()),
+        ?assertEqual(<<"zip_member">>, maps:get(<<"error">>, C)),
+        {404, N} = req(Port, "DELETE", "/library/tracks/" ++ uri_string:quote("/no/such.flac"), "", token()),
+        ?assertEqual(<<"not_found">>, maps:get(<<"error">>, N))
+    end).
+
+rm_rf(Path) ->
+    case filelib:is_dir(Path) of
+        true -> [catch rm_rf(filename:join(Path, N)) || N <- filelib:wildcard("*", Path)], catch file:del_dir(Path);
+        false -> catch file:delete(Path)
+    end.
 
 %% ---- helpers ----
 

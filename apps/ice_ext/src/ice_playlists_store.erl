@@ -16,7 +16,7 @@
 
 -export([start_link/0, subscribe/1, clear/0]).
 -export([list/0, get/1, entries/1, create/3, replace/3, delete/1]).
--export([set_tracks/1, tracks/0, find/1, resolve/1, roots/0, set_roots/1, problems/0]).
+-export([set_tracks/1, tracks/0, find/1, resolve/1, roots/0, set_roots/1, problems/0, trash/0]).
 
 -behaviour(gen_server).
 
@@ -136,6 +136,11 @@ set_roots(Roots) ->
     {atomic, ok} = mnesia:transaction(fun() -> mnesia:write(library_roots, #library_roots{roots = Roots}, write) end),
     ok = ice_playlists_hooks:announce_roots(),
     ok.
+
+%% What is in the trash.
+-spec trash() -> {ok, [#trashed_file{}]}.
+trash() ->
+    {ok, mnesia:dirty_select(trashed_file, [{#trashed_file{_ = '_'}, [], ['$_']}])}.
 
 %% The files the station could not play, newest first. Keyed by file,
 %% since a file's unreadability is a fact about the library; a later

@@ -85,7 +85,15 @@ migrations() ->
 
 base_migrations() ->
     [{1, fun create_tables/0},
-     {2, fun create_roots_table/0}].
+     {2, fun create_roots_table/0},
+     {3, fun create_trash_table/0}].
+
+%% The trash table: what was deleted, for restoring and for expiring.
+create_trash_table() ->
+    {atomic, ok} = mnesia:create_table(trashed_file,
+                                       [{attributes, record_info(fields, trashed_file)},
+                                        {disc_copies, [node()]}]),
+    ok.
 
 %% The roots table, and its one row. In its own transaction, as every
 %% migration is: create_table opens one of its own.

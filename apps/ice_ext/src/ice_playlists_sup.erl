@@ -25,6 +25,8 @@ start_link() ->
     %% config, and tell the scanner the roots in force.
     ok = ice_playlists_hooks:seed_roots(),
     ok = ice_playlists_hooks:announce_roots(),
+    %% files past the grace period leave the trash for good
+    {ok, _} = ice_maintenance:expire(),
     supervisor:start_link({local, ?SERVER}, ?MODULE, []).
 
 init([]) ->

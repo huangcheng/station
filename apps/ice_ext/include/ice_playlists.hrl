@@ -26,3 +26,10 @@
 %% directory; after that the stored value is what is scanned.
 -record(library_roots, {key = roots :: roots,
                         roots :: [string()]}).
+
+%% A file moved to the trash: where it came from, where it is now, and
+%% when, so it can be restored or expired.
+-record(trashed_file, {id :: binary(),
+                       ref :: string(),
+                       trash_path :: string(),
+                       at :: integer()}).

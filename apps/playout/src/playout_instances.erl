@@ -122,6 +122,21 @@ handle_info({now, From, Name, Ref}, S) when is_pid(From) ->
               end,
     From ! {now, Ref, Playing},
     {noreply, S};
+%% Stop the track with this ref if it is playing on any playlist, and
+%% move on to the next: the station asks when a file is deleted. A plain
+%% message, so the caller names itself for the answer. The answer is
+%% always ok, whether or not the ref was playing.
+handle_info({skip_track, From, Ref, Ref0}, S) when is_pid(From) ->
+    [case playout_instance:sibling(Sup, playout_queue) of
+         Q when is_pid(Q) ->
+             case playout_queue:now(Q) of
+                 #{ref := Ref} -> playout_queue:skip(Q);
+                 _ -> ok
+             end;
+         _ -> ok
+     end || {_, Sup} <- maps:to_list(S#state.instances)],
+    From ! {skip_track, Ref0, ok},
+    {noreply, S};
 handle_info(_Info, S) -> {noreply, S}.
 
 terminate(_Reason, _S) -> ok.

@@ -132,6 +132,15 @@ authorised(#{headers := Headers}) ->
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
 dispatch(#{method := M, body := Body}, {[<<"playlists">>, Name], _}) -> playlist(M, Name, Body);
 dispatch(Req, {[<<"library">>, <<"roots">>], _}) -> library_roots(Req);
+dispatch(#{method := <<"DELETE">>}, {[<<"library">>, <<"tracks">>, Ref], _}) ->
+    delete_track(binary_to_list(ice_http:urldecode(Ref)));
+%% only a request for one track's path is refused here; the bare
+%% /library/tracks is the search, handled by library/2 below
+dispatch(_Req, {[<<"library">>, <<"tracks">>, _Ref], _}) -> {405, err(method_not_allowed, <<"use DELETE">>)};
+dispatch(#{method := <<"GET">>}, {[<<"trash">>], _}) -> {200, trash_json()};
+dispatch(#{method := <<"POST">>}, {[<<"trash">>], _}) -> empty_trash();
+dispatch(#{method := <<"POST">>}, {[<<"trash">>, Id, <<"restore">>], _}) -> restore(Id);
+dispatch(_Req, {[<<"trash">> | _], _}) -> {405, err(method_not_allowed, <<"use GET or POST">>)};
 dispatch(_Req, {[<<"library">>, What], Query}) -> library(What, Query);
 dispatch(_Req, {_Path, _}) -> {404, err(not_found, <<"no such route">>)}.
 
@@ -214,6 +223,37 @@ library(<<"tracks">>, Query) ->
     Hits = [T || #track{} = T <- ice_playlists_store:tracks(), matches(T, Q)],
     {200, [track_json(T) || T <- Hits]};
 library(_, _) -> {404, err(<<"not_found">>, <<"no such library view">>)}.
+
+%% A file, deleted by the station: stopped if playing, moved to the
+%% trash, audited. The station does it; this only asks.
+delete_track(Ref) ->
+    case ice_maintenance:delete(Ref) of
+        {ok, #{id := Id, path := Path}} ->
+            {200, #{<<"id">> => Id, <<"path">> => list_to_binary(Path)}};
+        {error, not_found} -> {404, err(not_found, <<"no such track">>)};
+        {error, {zip_member, Archive}} ->
+            {409, err(zip_member, [<<"one member cannot leave its archive: ">>, list_to_binary(Archive)])};
+        {error, {storage, Reason}} ->
+            {507, err(storage, iolist_to_binary(io_lib:format("~w", [Reason])))}
+    end.
+
+trash_json() ->
+    {ok, Rows} = ice_playlists_store:trash(),
+    [#{<<"id">> => Id, <<"ref">> => list_to_binary(Ref), <<"at">> => At}
+     || #trashed_file{id = Id, ref = Ref, at = At} <- Rows].
+
+empty_trash() ->
+    {ok, _} = ice_maintenance:empty_trash(),
+    {204, #{}}.
+
+restore(Id) ->
+    case ice_maintenance:restore(Id) of
+        ok -> {204, #{}};
+        {error, not_found} -> {404, err(not_found, <<"no such file in the trash">>)};
+        {error, {storage, Reason}} ->
+            {507, err(storage, iolist_to_binary(io_lib:format("~w", [Reason])))}
+    end.
+
 
 %% ------------------------------------------------------------------
 %% JSON

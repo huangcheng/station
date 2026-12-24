@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, next/0, skip/0, now/0, now/1, upcoming/0, catalog/0, play/0, track_done/1,
+-export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, next/0, skip/0, skip/1, now/0, now/1, upcoming/0, catalog/0, play/0, track_done/1,
          decoder/0, source_connected/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -68,6 +68,11 @@ next() ->
 -spec skip() -> ok.
 skip() ->
     gen_server:cast(?SERVER, skip).
+
+%% For an instance's queue, which is not registered.
+-spec skip(pid()) -> ok.
+skip(Queue) ->
+    gen_server:cast(Queue, skip).
 
 %% The pid of the decoder playing now, for tests.
 -spec decoder() -> pid() | undefined.
