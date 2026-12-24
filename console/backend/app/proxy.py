@@ -33,18 +33,28 @@ async def forward(request: Request, method: str, path: str, params: dict | None 
     if span is not trace.INVALID_SPAN:
         span.set_attribute("station.path", target)
         span.set_attribute("station.method", method)
+    unreachable = {"error": "station_unreachable", "message": "the station cannot be reached"}
     try:
         r = (await station.get(target, params) if method == "GET"
              else await station.send(method, target, json=json))
-    except (httpx.ConnectError, httpx.TimeoutException) as e:
+    except httpx.HTTPError:
+        # cannot connect, timed out, or closed the connection mid-answer
         if span is not trace.INVALID_SPAN:
             span.set_attribute("station.unreachable", True)
-        return JSONResponse(status_code=502, content={"error": "station_unreachable",
-                                                     "message": "the station cannot be reached"})
+        return JSONResponse(status_code=502, content=unreachable)
     if r.status_code == 204 or not r.content:
         # no content: a 204 with a JSON body is not a 204
-        return JSONResponse(status_code=r.status_code, content=None) if r.status_code != 204 else Response(status_code=204)
-    return JSONResponse(status_code=r.status_code, content=r.json(),
+        return Response(status_code=204) if r.status_code == 204 else JSONResponse(status_code=r.status_code, content=None)
+    try:
+        body = r.json()
+    except ValueError:
+        # not JSON: a proxy's error page in front of the station, or an
+        # answer cut short. Say what a person can act on, and keep the
+        # station's own status.
+        if span is not trace.INVALID_SPAN:
+            span.set_attribute("station.not_json", True)
+        return JSONResponse(status_code=502, content=unreachable)
+    return JSONResponse(status_code=r.status_code, content=body,
                         headers={"Content-Type": r.headers.get("content-type", "application/json")})
 
 

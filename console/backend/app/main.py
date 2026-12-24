@@ -86,6 +86,7 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
         token = request.cookies.get("station_session")
         if token:
             app.state.auth.revoke(token)
+            app.state.auth.forget_expired()
         clear_cookie(response)
         response.status_code = 204
         return response

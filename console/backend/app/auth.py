@@ -34,6 +34,23 @@ class Auth:
     def revoke(self, token: str) -> None:
         self._revoked.add(token)
 
+    def forget_expired(self) -> None:
+        """Drop the revoked tokens that could no longer be valid anyway.
+        A token's age counts from when it was issued, not from when it
+        was signed out: one revoked late in its life is still live for
+        the rest of that life, and must stay refused until then. A token
+        past its life is refused by its age, without the set. Called after
+        each sign-out, so the set stays the size of a session's worth of
+        sign-outs, not the process's lifetime of them."""
+        self._revoked = {t for t in self._revoked if self._within_life(t)}
+
+    def _within_life(self, token: str) -> bool:
+        try:
+            self._serializer.loads(token, max_age=MAX_AGE)
+            return True
+        except (BadSignature, SignatureExpired):
+            return False
+
     async def sign(self, password: str) -> bool:
         """True when the password is the one configured and the station
         accepts it. The comparison is in constant time."""

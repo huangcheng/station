@@ -114,3 +114,32 @@ def test_trash_and_audit_pass_through(client, station):
     assert client.post("/api/trash/abc/restore").status_code == 204
     assert client.post("/api/trash/empty").status_code == 204
     assert client.get("/api/audit").status_code == 200
+
+
+def test_a_station_that_answers_something_that_is_not_json_is_one_clear_answer(client, station):
+    """A proxy's error page, a half-written response: the browser gets a
+    clear answer, not a 500 and a stack trace in the console's log."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Garbage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(502)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<html>bad gateway</html>")
+
+        def log_message(self, *_a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Garbage)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    client.post("/api/login", json={"password": PASSWORD})
+    # signed in; now the station the console calls turns into the garbage server
+    client.app.state.station.base_url = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        r = client.get("/api/playlists")
+    finally:
+        srv.shutdown()
+    assert r.status_code == 502, r.status_code
+    assert r.json()["error"] == "station_unreachable"
