@@ -108,6 +108,20 @@ handle_info({'DOWN', _Ref, process, _Pid, _}, S) ->
 %% The store publishes to its subscribers as a plain message.
 handle_info({playlist_changed, Name, Order, Refs}, S) ->
     {noreply, changed(Name, Order, Refs, S)};
+%% What a playlist's instance is playing, for a caller in another app:
+%% a plain message, so the caller names itself for the answer. The
+%% queue's own answer is passed through, with idle read as none.
+handle_info({now, From, Name, Ref}, S) when is_pid(From) ->
+    Playing = case maps:find(Name, S#state.instances) of
+                  {ok, Sup} ->
+                      case playout_instance:sibling(Sup, playout_queue) of
+                          undefined -> none;
+                          Q -> case playout_queue:now(Q) of idle -> none; Now -> Now end
+                      end;
+                  error -> none
+              end,
+    From ! {now, Ref, Playing},
+    {noreply, S};
 handle_info(_Info, S) -> {noreply, S}.
 
 terminate(_Reason, _S) -> ok.

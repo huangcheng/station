@@ -7,8 +7,20 @@
 
 -define(TOKEN, "hackme").
 
+%% Each test boots Mnesia and the API; real processes take longer than
+%% eunit's default five seconds, and naming each here runs it once.
+api_test_() ->
+    [     {timeout, 20, {"unauthorized on every route", fun unauthorized_on_every_route/0}},
+     {timeout, 20, {"create conflict and get", fun create_conflict_and_get/0}},
+     {timeout, 20, {"invalid name", fun invalid_name/0}},
+     {timeout, 20, {"library values", fun library_values/0}},
+     {timeout, 20, {"replace and delete", fun replace_and_delete/0}},
+     {timeout, 20, {"bind address is honoured", fun bind_address_is_honoured/0}},
+     {timeout, 20, {"empty playlist reports empty", fun empty_playlist_reports_empty/0}},
+     {timeout, 20, {"tracks without a mount report stopped", fun tracks_without_a_mount_report_stopped/0}}].
+
 %% No token, or a wrong one: 401 on every route, before anything else.
-unauthorized_on_every_route_test() ->
+unauthorized_on_every_route() ->
     with_api(fun(Port) ->
         ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/playlists"))),
         ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "POST", "/playlists",
@@ -18,7 +30,7 @@ unauthorized_on_every_route_test() ->
         ?assertEqual([], ice_playlists_store:list())
     end).
 
-create_conflict_and_get_test() ->
+create_conflict_and_get() ->
     with_api(fun(Port) ->
         Body = "{\"name\":\"genshin\",\"order\":\"sorted\",\"entries\":[{\"type\":\"genre\",\"value\":\"Soundtrack\"}]}",
         {201, Created} = req(Port, "POST", "/playlists", Body, token()),
@@ -39,7 +51,7 @@ create_conflict_and_get_test() ->
     end).
 
 %% A name is the mount: lowercase letters, digits and dashes only.
-invalid_name_test() ->
+invalid_name() ->
     with_api(fun(Port) ->
         {400, Bad} = req(Port, "POST", "/playlists",
                          "{\"name\":\"Genshin Impact\",\"entries\":[]}", token()),
@@ -53,7 +65,7 @@ invalid_name_test() ->
     end).
 
 %% The picker offers the values that exist, normalised and sorted.
-library_values_test() ->
+library_values() ->
     with_api(fun(Port) ->
         ok = ice_playlists_store:set_tracks(
                [#track{ref = "r1", artist = "HOYO-MiX", album = "A1", genre = "Soundtrack"},
@@ -69,7 +81,7 @@ library_values_test() ->
         ?assertEqual([<<"r3">>], [maps:get(<<"ref">>, T) || T <- Found])
     end).
 
-replace_and_delete_test() ->
+replace_and_delete() ->
     with_api(fun(Port) ->
         {201, _} = req(Port, "POST", "/playlists",
                        "{\"name\":\"p\",\"entries\":[{\"type\":\"genre\",\"value\":\"Pop\"}]}", token()),
@@ -86,7 +98,7 @@ replace_and_delete_test() ->
 
 %% A bind other than loopback makes the API reachable on that address,
 %% which is how a published port or a proxy on another host gets to it.
-bind_address_is_honoured_test() ->
+bind_address_is_honoured() ->
     case non_loopback_address() of
         undefined -> ok;    %% a host with no other address: nothing to prove
         Addr ->
@@ -99,6 +111,28 @@ bind_address_is_honoured_test() ->
                 ?assertEqual(<<"genshin">>, maps:get(<<"name">>, First))
             end, #{bind => Addr})
     end.
+
+%% No tracks: nothing to play, nobody listening.
+empty_playlist_reports_empty() ->
+    with_api(fun(Port) ->
+        {201, P} = req(Port, "POST", "/playlists", "{\"name\":\"e\",\"entries\":[]}", token()),
+        ?assertEqual(<<"empty">>, maps:get(<<"status">>, P)),
+        ?assertEqual(null, maps:get(<<"now">>, P)),
+        ?assertEqual(0, maps:get(<<"listeners">>, P))
+    end).
+
+%% Tracks but no instance running in this test: stopped, not empty,
+%% and nothing playing. The two fields are present, never missing.
+tracks_without_a_mount_report_stopped() ->
+    with_api(fun(Port) ->
+        ok = ice_playlists_store:set_tracks([#track{ref = "r1", title = "T1", artist = "A", genre = "G"}]),
+        {201, _} = req(Port, "POST", "/playlists",
+                       "{\"name\":\"g\",\"entries\":[{\"type\":\"genre\",\"value\":\"G\"}]}", token()),
+        {200, P} = req(Port, "GET", "/playlists/g", "", token()),
+        ?assertEqual(<<"stopped">>, maps:get(<<"status">>, P)),
+        ?assertEqual(null, maps:get(<<"now">>, P)),
+        ?assertEqual(0, maps:get(<<"listeners">>, P))
+    end).
 
 %% ---- helpers ----
 

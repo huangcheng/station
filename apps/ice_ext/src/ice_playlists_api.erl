@@ -212,15 +212,57 @@ entries(J) ->
 present(#playlist{name = N, order = O}) ->
     Entries = ice_playlists_store:entries(N),
     Resolved = length(ice_playlists_store:resolve(N)),
-    #{<<"name">> => list_to_binary(N), <<"mount">> => list_to_binary("/" ++ N),
+    Mount = "/" ++ N,
+    #{<<"name">> => list_to_binary(N), <<"mount">> => list_to_binary(Mount),
       <<"order">> => atom_to_binary(O, utf8),
       <<"entries">> => [#{<<"type">> => atom_to_binary(T, utf8), <<"value">> => list_to_binary(V)} || {T, V} <- Entries],
       <<"tracks">> => Resolved,
-      <<"status">> => status(Resolved),
-      <<"now">> => null}.
+      <<"status">> => status(Resolved, mount_playing(Mount)),
+      <<"listeners">> => listeners(Mount),
+      <<"now">> => now_playing(N)}.
 
-status(0) -> <<"empty">>;
-status(_) -> <<"stopped">>.
+%% The core's stats answer both, and answer 0 and false when the stats
+%% table does not exist: the API can be running without the station, as
+%% it is in its own tests, and a missing table must not fail the read.
+-define(STATS, ice_stats).
+listeners(Mount) ->
+    case ets:info(?STATS) of
+        undefined -> 0;
+        _ -> ice_stats:get({listeners, list_to_binary(Mount)})
+    end.
+
+mount_playing(Mount) ->
+    case ets:info(?STATS) of
+        undefined -> false;
+        _ -> lists:member(list_to_binary(Mount), ice_stats:sources())
+    end.
+
+%% empty: nothing selected. stopped: tracks, but no source holds the
+%% mount (the instance has not connected, or was stopped). playing: a
+%% source holds it.
+status(0, _) -> <<"empty">>;
+status(_, true) -> <<"playing">>;
+status(_, false) -> <<"stopped">>.
+
+%% The current track, asked of playout's bridge by message: ice_ext does
+%% not call into playout. null when the bridge is not running, when the
+%% playlist has no instance, or when nothing plays.
+-spec now_playing(string()) -> null | map().
+now_playing(Name) ->
+    case whereis(playout_instances) of
+        undefined -> null;
+        Pid ->
+            Ref = make_ref(),
+            Pid ! {now, self(), Name, Ref},
+            receive
+                {now, Ref, none} -> null;
+                {now, Ref, #{ref := R, title := T} = Now} ->
+                    #{<<"ref">> => list_to_binary(R), <<"title">> => text(T),
+                      <<"artist">> => text(maps:get(artist, Now, undefined)),
+                      <<"since_ms">> => maps:get(since_ms, Now, 0)}
+            after 1000 -> null
+            end
+    end.
 
 track_json(#track{ref = R, title = T, artist = A, album = B, genre = G, track_no = N}) ->
     #{<<"ref">> => list_to_binary(R), <<"title">> => text(T), <<"artist">> => text(A),

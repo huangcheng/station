@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, next/0, skip/0, now/0, upcoming/0, catalog/0, play/0, track_done/1,
+-export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, next/0, skip/0, now/0, now/1, upcoming/0, catalog/0, play/0, track_done/1,
          decoder/0, source_connected/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -77,6 +77,11 @@ decoder() -> gen_server:call(?SERVER, decoder).
 -spec now() -> map() | idle.
 now() ->
     gen_server:call(?SERVER, now).
+
+%% For an instance's queue, which is not registered.
+-spec now(pid()) -> map() | idle.
+now(Queue) ->
+    gen_server:call(Queue, now).
 
 -spec upcoming() -> [track()].
 upcoming() ->
