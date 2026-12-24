@@ -1,0 +1,275 @@
+%%%-------------------------------------------------------------------
+%% @doc The playlists API, on its own port. Never on the Icecast port:
+%% the core has no hook for an extra HTTP path, and this surface is not
+%% Icecast. Auth is the station's admin password as a Bearer token,
+%% checked before anything touches the store.
+%%
+%% One process per connection. The core's ice_http reads the head (and
+%% any body bytes that came with it); the rest of the body is read by
+%% Content-Length.
+%% @end
+%%%-------------------------------------------------------------------
+-module(ice_playlists_api).
+
+-behaviour(gen_server).
+
+-export([start_link/0, port/0]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+
+-define(TABLE, ?MODULE).
+-define(NAME_RE, "^[a-z0-9-]{1,32}$").
+-define(HEAD_TIMEOUT, 5000).
+
+-include("ice_playlists.hrl").
+
+-spec start_link() -> {ok, pid()} | {error, term()}.
+start_link() ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+%% The port the API bound; 0 was requested in tests.
+-spec port() -> inet:port_number().
+port() ->
+    ets:lookup_element(?TABLE, port, 2).
+
+init([]) ->
+    Port = case ice_library:port() of
+        undefined -> 0;
+        P -> P
+    end,
+    case gen_tcp:listen(Port, [binary, {packet, raw}, {active, false}, {ip, ice_library:bind()},
+                                  {reuseaddr, true}, {backlog, 16}]) of
+        {ok, L} ->
+            {ok, Bound} = inet:port(L),
+            case ets:info(?TABLE) of
+                undefined -> ets:new(?TABLE, [named_table, public, set, {read_concurrency, true}]);
+                _ -> ok
+            end,
+            ets:insert(?TABLE, {port, Bound}),
+            Self = self(),
+            Pid = spawn_link(fun() -> accept(L, Self) end),
+            {ok, #{listen => L, acceptor => Pid}};
+        {error, Reason} ->
+            {stop, {api_listen_failed, Reason}}
+    end.
+
+handle_call(_Request, _From, S) -> {reply, ok, S}.
+handle_cast(_Msg, S) -> {noreply, S}.
+
+handle_info({'EXIT', Pid, _}, #{acceptor := Pid} = S) -> {stop, acceptor_exited, S};
+handle_info(_Info, S) -> {noreply, S}.
+
+terminate(_Reason, #{listen := L}) -> gen_tcp:close(L), ok.
+
+code_change(_OldVsn, S, _Extra) -> {ok, S}.
+
+accept(L, Parent) ->
+    case gen_tcp:accept(L) of
+        {ok, S} ->
+            spawn(fun() -> serve(S) end),
+            accept(L, Parent);
+        {error, closed} -> ok;
+        {error, _} -> accept(L, Parent)
+    end.
+
+%% ------------------------------------------------------------------
+%% One connection
+%% ------------------------------------------------------------------
+
+serve(S) ->
+    case ice_http:read_request(S, ?HEAD_TIMEOUT) of
+        {ok, #{method := Method, path := Path, headers := Headers, body := Got}} ->
+            Length = case ice_http:header(Headers, <<"content-length">>) of
+                undefined -> 0;
+                V -> binary_to_integer(string:trim(V))
+            end,
+            Body = read_body(S, Got, Length),
+            reply(S, route(#{method => Method, path => Path, headers => Headers, body => Body}));
+        {error, _} ->
+            reply(S, {400, err(bad_request, <<"unparseable request">>)})
+    end,
+    gen_tcp:close(S).
+
+%% The core's head reader hands over whatever body bytes arrived with the
+%% head; the rest is read by length, in raw mode as the reader left it.
+read_body(_S, Got, Length) when byte_size(Got) >= Length -> Got;
+read_body(S, Got, Length) ->
+    case ice_http:recv(S, Length - byte_size(Got), ?HEAD_TIMEOUT) of
+        {ok, More} -> <<Got/binary, More/binary>>;
+        _ -> Got
+    end.
+
+
+%% ------------------------------------------------------------------
+%% Routing. Authorisation comes first on every path.
+%% ------------------------------------------------------------------
+
+route(#{path := Path} = Req) ->
+    case authorised(Req) of
+        false -> {401, err(unauthorized, <<"Bearer token must be the admin password">>)};
+        true -> dispatch(Req, split(Path))
+    end;
+route(_) -> {400, err(bad_request, <<"unparseable request">>)}.
+
+split(Path) ->
+    [RawPath | Query] = binary:split(Path, <<"?">>),
+    {segments(RawPath), parse_query(Query)}.
+
+segments(<<"/">>) -> [];
+segments(<<"/", Rest/binary>>) -> [S || S <- binary:split(Rest, <<"/">>, [global]), S =/= <<>>];
+segments(_) -> [].
+
+parse_query([]) -> #{};
+parse_query([Q]) ->
+    maps:from_list([{K, V} || {K, V} <- ice_http:parse_query(Q)]).
+
+authorised(#{headers := Headers}) ->
+    Expected = unicode:characters_to_binary(maps:get(admin_password, ice_config:get(auth), "")),
+    case ice_http:header(Headers, <<"authorization">>) of
+        <<"Bearer ", Token/binary>> -> Token =:= Expected andalso Expected =/= <<>>;
+        _ -> false
+    end.
+
+dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
+dispatch(#{method := M, body := Body}, {[<<"playlists">>, Name], _}) -> playlist(M, Name, Body);
+dispatch(_Req, {[<<"library">>, What], Query}) -> library(What, Query);
+dispatch(_Req, {_Path, _}) -> {404, err(not_found, <<"no such route">>)}.
+
+playlists(#{method := <<"GET">>}) ->
+    {200, [present(P) || P <- ice_playlists_store:list()]};
+playlists(#{method := <<"POST">>, body := Body}) ->
+    case decode(Body) of
+        {ok, #{<<"name">> := Name} = J} ->
+            case valid_name(Name) of
+                true ->
+                    case ice_playlists_store:create(binary_to_list(Name), order(J), entries(J)) of
+                        {ok, P} -> {201, present(P)};
+                        {error, exists} -> {409, err(exists, <<"a playlist of that name exists">>)};
+                        {error, {invalid_entry, E}} -> {400, err(invalid_entry, describe_entry(E))}
+                    end;
+                false -> {400, err(invalid_name, <<"name must match ", (list_to_binary(?NAME_RE))/binary>>)}
+            end;
+        {ok, _} -> {400, err(invalid_name, <<"name is required">>)};
+        {error, bad_json} -> {400, err(bad_json, <<"body is not JSON">>)}
+    end;
+playlists(_) -> {405, err(method_not_allowed, <<"use GET or POST">>)}.
+
+playlist(<<"GET">>, Name, _) -> one(Name, fun(P) -> {200, present(P)} end);
+playlist(<<"PUT">>, Name, Body) ->
+    case ice_playlists_store:get(binary_to_list(Name)) of
+        {error, not_found} -> {404, err(not_found, <<"no such playlist">>)};
+        {ok, _} ->
+            case decode(Body) of
+                {ok, J} ->
+                    case ice_playlists_store:replace(binary_to_list(Name), order(J), entries(J)) of
+                        ok -> one(Name, fun(P) -> {200, present(P)} end);
+                        {error, {invalid_entry, E}} -> {400, err(invalid_entry, describe_entry(E))}
+                    end;
+                {error, bad_json} -> {400, err(bad_json, <<"body is not JSON">>)}
+            end
+    end;
+playlist(<<"DELETE">>, Name, _) ->
+    case ice_playlists_store:delete(binary_to_list(Name)) of
+        ok -> {204, #{}};
+        {error, not_found} -> {404, err(not_found, <<"no such playlist">>)}
+    end;
+playlist(_, _, _) -> {405, err(method_not_allowed, <<"use GET, PUT or DELETE">>)}.
+
+one(Name, Fun) ->
+    case ice_playlists_store:get(binary_to_list(Name)) of
+        {ok, P} -> Fun(P);
+        {error, not_found} -> {404, err(not_found, <<"no such playlist">>)}
+    end.
+
+library(<<"genres">>, _) -> {200, distinct(#track.genre)};
+library(<<"artists">>, _) -> {200, distinct(#track.artist)};
+library(<<"albums">>, _) -> {200, distinct(#track.album)};
+library(<<"tracks">>, Query) ->
+    Q = string:lowercase(maps:get(<<"q">>, Query, <<>>)),
+    Hits = [T || #track{} = T <- ice_playlists_store:tracks(), matches(T, Q)],
+    {200, [track_json(T) || T <- Hits]};
+library(_, _) -> {404, err(<<"not_found">>, <<"no such library view">>)}.
+
+%% ------------------------------------------------------------------
+%% JSON
+%% ------------------------------------------------------------------
+
+decode(<<>>) -> {ok, #{}};
+decode(Body) ->
+    try {ok, json:decode(Body)}
+    catch _:_ -> {error, bad_json}
+    end.
+
+order(J) -> case maps:get(<<"order">>, J, <<"sorted">>) of
+                <<"sorted">> -> sorted;
+                <<"shuffle">> -> shuffle;
+                _ -> sorted
+              end.
+
+entries(J) ->
+    [{binary_to_atom(maps:get(<<"type">>, E, <<>>), utf8), binary_to_list(maps:get(<<"value">>, E, <<>>))}
+     || E <- maps:get(<<"entries">>, J, []), is_map(E)].
+
+present(#playlist{name = N, order = O}) ->
+    Entries = ice_playlists_store:entries(N),
+    Resolved = length(ice_playlists_store:resolve(N)),
+    #{<<"name">> => list_to_binary(N), <<"mount">> => list_to_binary("/" ++ N),
+      <<"order">> => atom_to_binary(O, utf8),
+      <<"entries">> => [#{<<"type">> => atom_to_binary(T, utf8), <<"value">> => list_to_binary(V)} || {T, V} <- Entries],
+      <<"tracks">> => Resolved,
+      <<"status">> => status(Resolved),
+      <<"now">> => null}.
+
+status(0) -> <<"empty">>;
+status(_) -> <<"stopped">>.
+
+track_json(#track{ref = R, title = T, artist = A, album = B, genre = G, track_no = N}) ->
+    #{<<"ref">> => list_to_binary(R), <<"title">> => text(T), <<"artist">> => text(A),
+      <<"album">> => text(B), <<"genre">> => text(G), <<"track_no">> => N}.
+
+text(undefined) -> null;
+text(S) -> list_to_binary(S).
+
+distinct(Index) ->
+    Values = [normal(element(Index, T)) || T <- ice_playlists_store:tracks(),
+                                               element(Index, T) =/= undefined, element(Index, T) =/= ""],
+    lists:usort(Values).
+
+normal(S) -> unicode:characters_to_binary(string:lowercase(string:trim(S))).
+
+matches(#track{title = T, artist = A, album = B}, Q) ->
+    Q =:= <<>> orelse lists:any(fun(S) -> contains(S, Q) end, [T, A, B]).
+
+contains(undefined, _) -> false;
+contains(S, Q) -> binary:match(string:lowercase(unicode:characters_to_binary(S)), Q) =/= nomatch.
+
+valid_name(Name) when is_binary(Name) ->
+    re:run(Name, ?NAME_RE, [{capture, none}]) =:= match;
+valid_name(_) -> false.
+
+describe_entry({T, V}) ->
+    unicode:characters_to_binary(io_lib:format("entry {~p, ~p} is not a known selector", [T, V])).
+
+err(Code, Msg) -> #{<<"error">> => atom_to_binary(Code, utf8), <<"message">> => Msg}.
+
+%% ------------------------------------------------------------------
+%% Reply
+%% ------------------------------------------------------------------
+
+reply(S, {Status, Json}) ->
+    Body = case Status of
+        204 -> <<>>;
+        _ -> iolist_to_binary(json:encode(Json))
+    end,
+    ok = gen_tcp:send(S, ["HTTP/1.1 ", status_line(Status), "\r\n",
+                          "Content-Type: application/json\r\n",
+                          "Content-Length: ", integer_to_list(byte_size(Body)), "\r\n",
+                          "Connection: close\r\n\r\n", Body]).
+
+status_line(200) -> <<"200 OK">>;
+status_line(201) -> <<"201 Created">>;
+status_line(204) -> <<"204 No Content">>;
+status_line(400) -> <<"400 Bad Request">>;
+status_line(401) -> <<"401 Unauthorized">>;
+status_line(404) -> <<"404 Not Found">>;
+status_line(405) -> <<"405 Method Not Allowed">>;
+status_line(409) -> <<"409 Conflict">>.

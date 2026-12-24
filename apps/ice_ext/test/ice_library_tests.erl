@@ -24,6 +24,17 @@ no_element_leaves_defaults_test() ->
     ?assertEqual([], ice_library:roots()),
     ?assertEqual(undefined, ice_library:port()).
 
+%% <bind> names the interface the API listens on. Without it the API
+%% stays on loopback, so it is reachable only from inside the node; a
+%% reverse proxy on another host or container needs it set.
+bind_defaults_to_loopback_test() ->
+    parse(?BLOCK),
+    ?assertEqual({127, 0, 0, 1}, ice_library:bind()),
+    parse("<playlists><port>9100</port><bind>0.0.0.0</bind></playlists>"),
+    ?assertEqual({0, 0, 0, 0}, ice_library:bind()),
+    parse("<playlists><port>9100</port><bind>10.1.2.3</bind></playlists>"),
+    ?assertEqual({10, 1, 2, 3}, ice_library:bind()).
+
 %% Two configs in a row: the second replaces the first entirely, so a
 %% removed root does not linger.
 config_reloaded_replaces_test() ->

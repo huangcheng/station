@@ -7,13 +7,14 @@
 %%%-------------------------------------------------------------------
 -module(ice_library).
 
--export([set_config/1, roots/0, port/0, dir/0]).
+-export([set_config/1, roots/0, port/0, dir/0, bind/0]).
 
 -define(TABLE, ?MODULE).
 
 -type config() :: #{port => inet:port_number() | undefined,
                     dir => file:filename() | undefined,
-                    roots => [file:filename()]}.
+                    roots => [file:filename()],
+                    bind => inet:ip_address()}.
 
 %% Replace the whole config: a removed root or port must not linger from
 %% the previous config.
@@ -36,6 +37,10 @@ port() -> get_from(config, port, undefined).
 
 -spec dir() -> file:filename() | undefined.
 dir() -> get_from(config, dir, undefined).
+
+%% The interface the API listens on; loopback when nothing says otherwise.
+-spec bind() -> inet:ip_address().
+bind() -> get_from(config, bind, {127, 0, 0, 1}).
 
 get_from(Key, Field, Default) ->
     case ets:info(?TABLE) of

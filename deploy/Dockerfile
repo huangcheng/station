@@ -21,8 +21,8 @@ RUN apk --no-cache --repositories-file /dev/null \
       add --quiet bash curl ffmpeg && \
     addgroup -S -g 10001 station && \
     adduser -S -D -u 10001 -G station -h /home/station station && \
-    mkdir -p /var/cache/playout && \
-    chown station:station /var/cache/playout
+    mkdir -p /var/cache/playout /var/lib/station/playlists && \
+    chown station:station /var/cache/playout /var/lib/station/playlists
 
 WORKDIR /opt/station
 COPY --from=builder /build/_build/prod/rel/station/ ./

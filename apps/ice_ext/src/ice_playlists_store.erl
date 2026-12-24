@@ -16,7 +16,7 @@
 
 -export([start_link/0, subscribe/1, clear/0]).
 -export([list/0, get/1, entries/1, create/3, replace/3, delete/1]).
--export([set_tracks/1, tracks/0, find/1]).
+-export([set_tracks/1, tracks/0, find/1, resolve/1]).
 
 -behaviour(gen_server).
 

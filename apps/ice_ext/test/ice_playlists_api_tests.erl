@@ -1,0 +1,195 @@
+%%% The playlists API: its own port, the admin password as a Bearer
+%%% token, JSON in and out, over a real socket.
+-module(ice_playlists_api_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+-include("ice_playlists.hrl").
+
+-define(TOKEN, "hackme").
+
+%% No token, or a wrong one: 401 on every route, before anything else.
+unauthorized_on_every_route_test() ->
+    with_api(fun(Port) ->
+        ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/playlists"))),
+        ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "POST", "/playlists",
+                                                                        "{\"name\":\"x\",\"entries\":[]}", ""))),
+        ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/library/genres", "", "Bearer wrong"))),
+        ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/playlists", "", "Bearer wrong"))),
+        ?assertEqual([], ice_playlists_store:list())
+    end).
+
+create_conflict_and_get_test() ->
+    with_api(fun(Port) ->
+        Body = "{\"name\":\"genshin\",\"order\":\"sorted\",\"entries\":[{\"type\":\"genre\",\"value\":\"Soundtrack\"}]}",
+        {201, Created} = req(Port, "POST", "/playlists", Body, token()),
+        ?assertEqual(<<"genshin">>, maps:get(<<"name">>, Created)),
+        ?assertEqual(<<"/genshin">>, maps:get(<<"mount">>, Created)),
+        ?assertEqual(0, maps:get(<<"tracks">>, Created)),
+        ?assertEqual(<<"empty">>, maps:get(<<"status">>, Created)),
+        ?assertEqual([{<<"genre">>, <<"Soundtrack">>}],
+                     [{maps:get(<<"type">>, E), maps:get(<<"value">>, E)} || E <- maps:get(<<"entries">>, Created)]),
+        {409, Conflict} = req(Port, "POST", "/playlists", Body, token()),
+        ?assertEqual(<<"exists">>, maps:get(<<"error">>, Conflict)),
+        {200, Got} = req(Port, "GET", "/playlists/genshin", token()),
+        ?assertEqual(<<"genshin">>, maps:get(<<"name">>, Got)),
+        {200, List} = req(Port, "GET", "/playlists", token()),
+        ?assertEqual([<<"genshin">>], [maps:get(<<"name">>, P) || P <- List]),
+        {404, Missing} = req(Port, "GET", "/playlists/nope", token()),
+        ?assertEqual(<<"not_found">>, maps:get(<<"error">>, Missing))
+    end).
+
+%% A name is the mount: lowercase letters, digits and dashes only.
+invalid_name_test() ->
+    with_api(fun(Port) ->
+        {400, Bad} = req(Port, "POST", "/playlists",
+                         "{\"name\":\"Genshin Impact\",\"entries\":[]}", token()),
+        ?assertEqual(<<"invalid_name">>, maps:get(<<"error">>, Bad)),
+        {400, Bad2} = req(Port, "POST", "/playlists",
+                          "{\"name\":\"ok\",\"entries\":[{\"type\":\"nope\",\"value\":\"x\"}]}", token()),
+        ?assertEqual(<<"invalid_entry">>, maps:get(<<"error">>, Bad2)),
+        {400, Bad3} = req(Port, "POST", "/playlists", "not json", token()),
+        ?assertEqual(<<"bad_json">>, maps:get(<<"error">>, Bad3)),
+        ?assertEqual([], ice_playlists_store:list())
+    end).
+
+%% The picker offers the values that exist, normalised and sorted.
+library_values_test() ->
+    with_api(fun(Port) ->
+        ok = ice_playlists_store:set_tracks(
+               [#track{ref = "r1", artist = "HOYO-MiX", album = "A1", genre = "Soundtrack"},
+                #track{ref = "r2", artist = "hoyo-mix", album = "A1", genre = "soundtrack "},
+                #track{ref = "r3", artist = "Lana", album = "A2", genre = "Pop"}]),
+        {200, Genres} = req(Port, "GET", "/library/genres", token()),
+        ?assertEqual([<<"pop">>, <<"soundtrack">>], Genres),
+        {200, Artists} = req(Port, "GET", "/library/artists", token()),
+        ?assertEqual([<<"hoyo-mix">>, <<"lana">>], Artists),
+        {200, Albums} = req(Port, "GET", "/library/albums", token()),
+        ?assertEqual([<<"a1">>, <<"a2">>], Albums),
+        {200, Found} = req(Port, "GET", "/library/tracks?q=lan", token()),
+        ?assertEqual([<<"r3">>], [maps:get(<<"ref">>, T) || T <- Found])
+    end).
+
+replace_and_delete_test() ->
+    with_api(fun(Port) ->
+        {201, _} = req(Port, "POST", "/playlists",
+                       "{\"name\":\"p\",\"entries\":[{\"type\":\"genre\",\"value\":\"Pop\"}]}", token()),
+        {200, Replaced} = req(Port, "PUT", "/playlists/p",
+                              "{\"order\":\"shuffle\",\"entries\":[{\"type\":\"artist\",\"value\":\"Lana\"}]}", token()),
+        ?assertEqual(<<"shuffle">>, maps:get(<<"order">>, Replaced)),
+        ?assertEqual([{<<"artist">>, <<"Lana">>}],
+                     [{maps:get(<<"type">>, E), maps:get(<<"value">>, E)} || E <- maps:get(<<"entries">>, Replaced)]),
+        {404, _} = req(Port, "PUT", "/playlists/nope", "{\"entries\":[]}", token()),
+        ?assertEqual({204, #{}}, req(Port, "DELETE", "/playlists/p", token())),
+        ?assertEqual([], ice_playlists_store:list()),
+        {404, _} = req(Port, "DELETE", "/playlists/p", token())
+    end).
+
+%% A bind other than loopback makes the API reachable on that address,
+%% which is how a published port or a proxy on another host gets to it.
+bind_address_is_honoured_test() ->
+    case non_loopback_address() of
+        undefined -> ok;    %% a host with no other address: nothing to prove
+        Addr ->
+            with_api(fun(Port) ->
+                {ok, S} = gen_tcp:connect(Addr, Port, [binary, {active, false}, {packet, raw}]),
+                ok = gen_tcp:send(S, ["GET /playlists HTTP/1.1\r\nHost: x\r\nAuthorization: ", token(),
+                                      "\r\n\r\n"]),
+                {200, [First | _]} = read_response(S),
+                gen_tcp:close(S),
+                ?assertEqual(<<"genshin">>, maps:get(<<"name">>, First))
+            end, #{bind => Addr})
+    end.
+
+%% ---- helpers ----
+
+token() -> "Bearer " ++ ?TOKEN.
+
+with_api(Fun) ->
+    with_api(Fun, #{}).
+
+%% Extra overrides the <playlists> config; tests of <bind> use it.
+with_api(Fun, Extra) ->
+    application:load(ice_ext),
+    {ok, _} = ice_config:load(ice_test_helpers:write_config([])),
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-api-" ++
+                        integer_to_list(erlang:unique_integer([positive]))),
+    ok = ice_playlists_schema:migrate(Dir),
+    ok = ice_playlists_store:clear(),
+    Config = maps:merge(#{port => 0, dir => Dir, roots => [], bind => {127, 0, 0, 1}}, Extra),
+    ok = ice_library:set_config(Config),
+    case maps:is_key(bind, Extra) of
+        true -> {ok, _} = ice_playlists_store:create("genshin", sorted, [{genre, "Soundtrack"}]);
+        false -> ok
+    end,
+    {ok, _} = ice_playlists_store:start_link(),
+    {ok, _} = ice_playlists_api:start_link(),
+    Port = ice_playlists_api:port(),
+    try Fun(Port)
+    after
+        gen_server:stop(ice_playlists_api),
+        gen_server:stop(ice_playlists_store),
+        mnesia:stop(),
+        no = wait_stopped(100),
+        mnesia:delete_schema([node()])
+    end.
+
+%% An address of this host other than loopback, if there is one.
+non_loopback_address() ->
+    {ok, Ifs} = inet:getif(),
+    case [Addr || {Addr, _Broad, _Mask} <- Ifs, not lists:member(Addr, [{127, 0, 0, 1}, {0, 0, 0, 0}])] of
+        [Addr | _] -> Addr;
+        [] -> undefined
+    end.
+
+wait_stopped(0) -> timeout;
+wait_stopped(N) ->
+    case mnesia:system_info(is_running) of
+        no -> no;
+        _ -> timer:sleep(20), wait_stopped(N - 1)
+    end.
+
+%% The status and the error code, for the routes where only those matter.
+code({Status, #{<<"error">> := E}}) -> {Status, E}.
+
+req(Port, Method, Path) -> req(Port, Method, Path, "", "").
+req(Port, Method, Path, Auth) -> req(Port, Method, Path, "", Auth).
+
+req(Port, Method, Path, Body, Auth) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}]),
+    Headers = case Auth of
+        "" -> [];
+        _ -> [{"Authorization", Auth}]
+    end ++ [{"Content-Type", "application/json"}],
+    Head = [[Method, " ", Path, " HTTP/1.1\r\nHost: x\r\n"],
+            [[K, ": ", V, "\r\n"] || {K, V} <- Headers],
+            "Content-Length: ", integer_to_list(iolist_size(Body)), "\r\n\r\n"],
+    ok = gen_tcp:send(S, [Head, Body]),
+    {Status, Json} = read_response(S),
+    gen_tcp:close(S),
+    {Status, Json}.
+
+read_response(S) ->
+    {ok, Head} = gen_tcp:recv(S, 0, 5000),
+    %% recv may deliver head and body together: the head ends at CRLFCRLF.
+    {HeadPart, BodyStart} = case binary:split(Head, <<"\r\n\r\n">>) of
+        [H, B] -> {H, B};
+        [H] -> {H, <<>>}
+    end,
+    [StatusLine | HeaderLines] = binary:split(HeadPart, <<"\r\n">>, [global]),
+    [_, Code | _] = binary:split(StatusLine, <<" ">>, [global]),
+    Headers = [string:lowercase(H) || H <- HeaderLines],
+    Len = case [L || <<"content-length:", L/binary>> <- Headers] of
+        [L] -> binary_to_integer(string:trim(L));
+        [] -> 0
+    end,
+    Body = case Len - byte_size(BodyStart) of
+        N when N =< 0 -> BodyStart;
+        N ->
+            {ok, More} = gen_tcp:recv(S, N, 5000),
+            <<BodyStart/binary, More/binary>>
+    end,
+    Json = case Body of
+        <<>> -> #{};
+        _ -> json:decode(Body)
+    end,
+    {binary_to_integer(Code), Json}.

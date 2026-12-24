@@ -30,10 +30,18 @@ parse_playlists(#xmlElement{name = playlists, content = C}) ->
         undefined -> [];
         #xmlElement{content = Lc} -> [text(R#xmlElement.content) || #xmlElement{name = root} = R <- elements(Lc)]
     end,
-    put(ice_playlists_config, #{port => Port, dir => Dir, roots => Roots}),
+    %% Loopback unless told otherwise: the API is reachable only from
+    %% inside the node until an operator names a wider interface.
+    Bind = case first(C, bind) of
+        undefined -> {127, 0, 0, 1};
+        #xmlElement{content = Bc} ->
+            {ok, Addr} = inet:parse_address(text(Bc)),
+            Addr
+    end,
+    put(ice_playlists_config, #{port => Port, dir => Dir, roots => Roots, bind => Bind}),
     ok;
 parse_playlists(_) ->
-    put(ice_playlists_config, #{port => undefined, dir => undefined, roots => []}),
+    put(ice_playlists_config, #{port => undefined, dir => undefined, roots => [], bind => {127, 0, 0, 1}}),
     ok.
 
 -spec config_loaded() -> ok.

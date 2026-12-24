@@ -40,4 +40,15 @@
         <loglevel>3</loglevel>
         <logsize>10000</logsize>
     </logging>
+    <!-- station-only: the playlists API and its data. The port and bind
+         must match docker-compose.yml: the port is published on the host's
+         loopback and a reverse proxy routes the API hostname to it. -->
+    <playlists>
+        <port>9100</port>
+        <bind>0.0.0.0</bind>
+        <dir>/var/lib/station/playlists</dir>
+        <library>
+            <root>/var/lib/radio/music</root>
+        </library>
+    </playlists>
 </icecast>

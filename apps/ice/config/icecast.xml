@@ -62,9 +62,13 @@
          select by artist, album, genre, folder or track. Each playlist
          streams on its own mount. The API that manages them listens on
          its own port, never on the Icecast port. -->
-    <!--
+    <!-- station-only: the playlists API and its data. Uncomment to use.
+         <bind> is the interface the API listens on: loopback (the default,
+         when the element is omitted) keeps it inside this host; a reverse
+         proxy on another host or container needs an address it can reach.
     <playlists>
         <port>9100</port>
+        <bind>0.0.0.0</bind>
         <dir>/var/lib/station/playlists</dir>
         <library>
             <root>/srv/music</root>

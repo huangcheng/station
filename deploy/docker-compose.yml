@@ -6,6 +6,9 @@
 #   STATION_SOURCE_PASSWORD  playout's source password and the station's
 #   STATION_ADMIN_PASSWORD   station admin password (titles go through it)
 #   STATION_HOSTNAME         the public hostname (radio.example.com)
+#   STATION_API_PORT         the playlists API's port on the host's loopback
+#                            (default 9100); a reverse proxy on the host
+#                            routes the API hostname to it
 #
 # The music directory is bind-mounted read-only; playout extracts zip
 # members into its own cache volume, on disk (the album is 2.3 GB).
@@ -39,6 +42,14 @@ services:
       - ./log:/opt/station/log
       - ./web:/opt/station/web
       - station-cache:/var/cache/playout
+      - station-playlists:/var/lib/station/playlists
+    # The playlists API. Published on the host's loopback only: a reverse
+    # proxy running on the host reaches it, nothing else does. The
+    # container's icecast.xml names the same port and bind 0.0.0.0, since
+    # a published port is forwarded to the container's own address, not
+    # its loopback.
+    ports:
+      - "127.0.0.1:${STATION_API_PORT:-9100}:9100"
     # The root filesystem is read-only; the two tmpfs mounts are the only
     # writable places besides the cache volume. Erlang writes its cookie
     # in $HOME, so /home/station must be writable (small, as the old stack
@@ -73,3 +84,7 @@ networks:
 
 volumes:
   station-cache:
+  # The playlists' Mnesia schema: the disc tables live here, so playlists
+  # survive a restart and an upgrade. The node name must not change while
+  # it is in use (Mnesia records it in the schema).
+  station-playlists:

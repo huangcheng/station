@@ -53,12 +53,77 @@ radio.example.com {
 }
 ```
 
+## Playlists API
+
+The playlists API (`docs/superpowers/specs/2025-12-24-playlists-design.md`)
+listens on its own port, not on the Icecast one. It is enabled by the
+`<playlists>` element in `icecast.xml` and the matching settings in
+`docker-compose.yml`:
+
+- `STATION_API_PORT` in `.env` (default `9100`) is the port on the
+  **host's loopback**. Docker publishes `127.0.0.1:<port>` only, so the
+  API is reachable from the host and from nowhere else.
+- `<port>` and `<bind>` in `icecast.xml` name the port and the interface
+  **inside the container**. `deploy/icecast.xml` has `9100` and
+  `0.0.0.0`: a published port is forwarded to the container's own
+  address, so a service bound to its loopback would not be reached. The
+  published loopback address is what keeps it private, not `<bind>`.
+- `<dir>` is the Mnesia directory, on the `station-playlists` volume, so
+  playlists survive a restart and an upgrade. Mnesia records the node
+  name in the schema; do not change `-sname` in `vm.args` while the
+  volume is in use.
+
+Every request needs the admin password as a bearer token:
+
+```
+Authorization: Bearer <STATION_ADMIN_PASSWORD>
+```
+
+A request without it, or with a wrong one, gets `401`.
+
+### Reverse proxy
+
+The proxy runs on the host and forwards a hostname to
+`127.0.0.1:9100`. Use whichever server you already run.
+
+Caddy (add a site block; `example_tls` is the snippet the stack above
+already uses):
+
+```
+api.radio.example.com {
+	import example_tls
+	reverse_proxy 127.0.0.1:9100
+}
+```
+
+nginx (in the `http` context):
+
+```
+server {
+    listen 443 ssl;
+    server_name api.radio.example.com;
+    ssl_certificate     /etc/nginx/certs/api.radio.example.com.pem;
+    ssl_certificate_key /etc/nginx/certs/api.radio.example.com.key;
+    location / {
+        proxy_pass http://127.0.0.1:9100;
+        proxy_set_header Host $host;
+    }
+}
+```
+
 ## Check
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://radio.example.com/status.xsl
 curl -sS https://radio.example.com/status-json.xsl | jq '.icestats.source | {mount, listeners, server_name, title}'
 curl -sS -D - --max-time 3 https://radio.example.com/stream -o /tmp/x.mp3 && file /tmp/x.mp3
+```
+
+With the playlists API enabled and proxied:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://api.radio.example.com/playlists   # 401 without the token
+curl -sS -H "Authorization: Bearer $STATION_ADMIN_PASSWORD" https://api.radio.example.com/playlists
 ```
 
 ## Upgrade
