@@ -13,6 +13,8 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppLibraryRouteImport } from './routes/_app/library'
+import { Route as AppLogsRouteImport } from './routes/_app/logs'
+import { Route as AppMaintenanceRouteImport } from './routes/_app/maintenance'
 import { Route as AppPlaylistsIndexRouteImport } from './routes/_app/playlists.index'
 import { Route as AppPlaylistsNameRouteImport } from './routes/_app/playlists.$name'
 
@@ -35,6 +37,16 @@ const AppLibraryRoute = AppLibraryRouteImport.update({
   path: '/library',
   getParentRoute: () => AppRoute,
 } as any)
+const AppLogsRoute = AppLogsRouteImport.update({
+  id: '/logs',
+  path: '/logs',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMaintenanceRoute = AppMaintenanceRouteImport.update({
+  id: '/maintenance',
+  path: '/maintenance',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppPlaylistsIndexRoute = AppPlaylistsIndexRouteImport.update({
   id: '/playlists/',
   path: '/playlists/',
@@ -50,12 +62,16 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/library': typeof AppLibraryRoute
+  '/logs': typeof AppLogsRoute
+  '/maintenance': typeof AppMaintenanceRoute
   '/playlists/$name': typeof AppPlaylistsNameRoute
   '/playlists/': typeof AppPlaylistsIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/library': typeof AppLibraryRoute
+  '/logs': typeof AppLogsRoute
+  '/maintenance': typeof AppMaintenanceRoute
   '/': typeof AppIndexRoute
   '/playlists/$name': typeof AppPlaylistsNameRoute
   '/playlists': typeof AppPlaylistsIndexRoute
@@ -65,20 +81,38 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/_app/library': typeof AppLibraryRoute
+  '/_app/logs': typeof AppLogsRoute
+  '/_app/maintenance': typeof AppMaintenanceRoute
   '/_app/': typeof AppIndexRoute
   '/_app/playlists/$name': typeof AppPlaylistsNameRoute
   '/_app/playlists/': typeof AppPlaylistsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/library' | '/playlists/$name' | '/playlists/'
+  fullPaths:
+    | '/'
+    | '/login'
+    | '/library'
+    | '/logs'
+    | '/maintenance'
+    | '/playlists/$name'
+    | '/playlists/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/library' | '/' | '/playlists/$name' | '/playlists'
+  to:
+    | '/login'
+    | '/library'
+    | '/logs'
+    | '/maintenance'
+    | '/'
+    | '/playlists/$name'
+    | '/playlists'
   id:
     | '__root__'
     | '/_app'
     | '/login'
     | '/_app/library'
+    | '/_app/logs'
+    | '/_app/maintenance'
     | '/_app/'
     | '/_app/playlists/$name'
     | '/_app/playlists/'
@@ -119,6 +153,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppLibraryRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/logs': {
+      id: '/_app/logs'
+      path: '/logs'
+      fullPath: '/logs'
+      preLoaderRoute: typeof AppLogsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/maintenance': {
+      id: '/_app/maintenance'
+      path: '/maintenance'
+      fullPath: '/maintenance'
+      preLoaderRoute: typeof AppMaintenanceRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/playlists/': {
       id: '/_app/playlists/'
       path: '/playlists'
@@ -138,6 +186,8 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppLibraryRoute: typeof AppLibraryRoute
+  AppLogsRoute: typeof AppLogsRoute
+  AppMaintenanceRoute: typeof AppMaintenanceRoute
   AppIndexRoute: typeof AppIndexRoute
   AppPlaylistsNameRoute: typeof AppPlaylistsNameRoute
   AppPlaylistsIndexRoute: typeof AppPlaylistsIndexRoute
@@ -145,6 +195,8 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppLibraryRoute: AppLibraryRoute,
+  AppLogsRoute: AppLogsRoute,
+  AppMaintenanceRoute: AppMaintenanceRoute,
   AppIndexRoute: AppIndexRoute,
   AppPlaylistsNameRoute: AppPlaylistsNameRoute,
   AppPlaylistsIndexRoute: AppPlaylistsIndexRoute,

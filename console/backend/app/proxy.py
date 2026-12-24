@@ -116,6 +116,26 @@ async def library_values(request: Request, what: str):
     return await forward(request, "GET", f"/api/library/{what}")
 
 
+@router.get("/trash")
+async def trash(request: Request):
+    return await forward(request, "GET", "/api/trash")
+
+
+@router.post("/trash/empty")
+async def empty_trash(request: Request):
+    return await forward(request, "POST", "/api/trash/empty")
+
+
+@router.post("/trash/{id}/restore")
+async def restore(request: Request, id: str):
+    return await forward(request, "POST", f"/api/trash/{id}/restore")
+
+
+@router.get("/audit")
+async def audit(request: Request):
+    return await forward(request, "GET", "/api/audit", params=dict(request.query_params))
+
+
 @router.get("/logs")
 async def logs(request: Request):
     return await forward(request, "GET", "/logs", params=dict(request.query_params))

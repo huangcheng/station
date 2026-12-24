@@ -105,3 +105,12 @@ def test_roots_pass_through(client, station):
     assert client.get("/api/library/roots").json() == {"roots": []}
     r = client.put("/api/library/roots", json={"roots": ["/no/such/dir"]})
     assert r.status_code in (200, 400)
+
+
+def test_trash_and_audit_pass_through(client, station):
+    client.post("/api/login", json={"password": PASSWORD})
+    station.set_trash([{"id": "abc", "ref": "/lib/a.flac", "at": 1798000000}])
+    assert client.get("/api/trash").json()[0]["id"] == "abc"
+    assert client.post("/api/trash/abc/restore").status_code == 204
+    assert client.post("/api/trash/empty").status_code == 204
+    assert client.get("/api/audit").status_code == 200

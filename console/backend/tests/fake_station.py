@@ -20,6 +20,8 @@ class _Handler(BaseHTTPRequestHandler):
     logs: list[dict] = []
     values: dict[str, list[str]] = {}
     roots: list[str] = []
+    trash: list[dict] = []
+    audit: list[dict] = []
     tracks: list[dict] = []
     on_request: Callable | None = None  # a test's hook: (headers, path with query)
 
@@ -50,6 +52,12 @@ class _Handler(BaseHTTPRequestHandler):
             _Handler.playlists.append(row)
             return self._reply(201, row)
         if self.path.endswith("/skip"):
+            return self._reply(204)
+        if self.path == "/trash/empty":
+            _Handler.trash = []
+            return self._reply(204)
+        if self.path.endswith("/restore"):
+            _Handler.trash = [t for t in _Handler.trash if t["id"] != self.path.split("/")[-2]]
             return self._reply(204)
         return self._reply(404, {"error": "not_found", "message": "no such route"})
 
@@ -107,6 +115,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(200, _Handler.values.get(self.path.rsplit("/", 1)[-1], []))
         if self.path == "/library/tracks":
             return self._reply(200, _Handler.tracks)
+        if self.path == "/trash":
+            return self._reply(200, _Handler.trash)
+        if self.path == "/audit":
+            return self._reply(200, _Handler.audit)
         if self.path.startswith("/library/problems"):
             return self._reply(200, _Handler.problems)
         if self.path.startswith("/logs"):
@@ -139,6 +151,9 @@ class FakeStation:
 
     def set_playlists(self, playlists: list[dict]):
         _Handler.playlists = playlists
+
+    def set_trash(self, trash: list[dict]):
+        _Handler.trash = trash
 
     def set_library(self, values: dict[str, list[str]], tracks: list[dict]):
         _Handler.values = values
