@@ -45,3 +45,30 @@ artist_album_tree_scan_test() ->
     [First | _] = playout_order:sort(Cat),
     ?assertEqual(filename:join([Dir, "Artist A", "Album 1"]), maps:get(album, First)),
     ?assertEqual("01 Intro.flac", maps:get(name, First)).
+
+%% The index needs artist, album tag, genre and track number off each
+%% file; a zip member's tags are read when it is decoded, so they are
+%% absent there until then.
+tags_carried_on_tracks_test() ->
+    Dir = playout_test_helpers:tmpdir("tags"),
+    ok = playout_test_helpers:make_flac(filename:join(Dir, "a.flac"), "Artist", "A",
+                                        [{"album", "B"}, {"genre", "G"}, {"track", "3"}]),
+    [T] = playout_scanner:scan(Dir),
+    ?assertEqual("Artist", maps:get(artist, T)),
+    ?assertEqual("B", maps:get(album_tag, T)),
+    ?assertEqual("G", maps:get(genre, T)),
+    ?assertEqual(3, maps:get(track_no, T)).
+
+%% The roots can arrive by message after boot, so a <playlists> config
+%% loaded later is picked up without restarting the scanner.
+library_roots_message_replaces_dir_test() ->
+    A = playout_test_helpers:tmpdir("root-a"),
+    B = playout_test_helpers:tmpdir("root-b"),
+    ok = playout_test_helpers:make_flac(filename:join(A, "one.flac"), "X", "One"),
+    ok = playout_test_helpers:make_flac(filename:join(B, "two.flac"), "X", "Two"),
+    {ok, _} = playout_scanner:start_link(),
+    playout_scanner ! {library_roots, [A, B]},
+    ok = ice_test_helpers:await(fun() -> length(playout_scanner:catalog()) end, 2, 200),
+    Cat = playout_scanner:catalog(),
+    ?assertEqual(["One", "Two"], lists:sort([maps:get(title, T) || T <- Cat])),
+    gen_server:stop(playout_scanner).

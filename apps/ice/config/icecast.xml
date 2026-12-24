@@ -56,4 +56,19 @@
         <node>c.radio.example.com</node>
     </cluster>
     -->
+
+    <!-- Playlists (station only; Icecast has no equivalent). The library is
+         every track under these roots, indexed by tag so a playlist can
+         select by artist, album, genre, folder or track. Each playlist
+         streams on its own mount. The API that manages them listens on
+         its own port, never on the Icecast port. -->
+    <!--
+    <playlists>
+        <port>9100</port>
+        <dir>/var/lib/station/playlists</dir>
+        <library>
+            <root>/srv/music</root>
+        </library>
+    </playlists>
+    -->
 </icecast>

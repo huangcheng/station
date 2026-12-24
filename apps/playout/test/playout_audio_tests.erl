@@ -39,3 +39,21 @@ collect_mp3(Acc, Until) ->
         {mp3, B} -> collect_mp3(<<Acc/binary, B/binary>>, Until)
     after max(0, Until - erlang:monotonic_time(millisecond)) -> Acc
     end.
+
+%% One ffprobe per track reads every tag the library index needs.
+tags_test() ->
+    Dir = playout_test_helpers:tmpdir("tags"),
+    Path = filename:join(Dir, "t.flac"),
+    ok = playout_test_helpers:make_flac(Path, "A", "T",
+                                        [{"album", "B"}, {"genre", "G"}, {"track", "3"}]),
+    ?assertMatch(#{title := "T", artist := "A", album := "B", genre := "G", track_no := 3},
+                 playout_audio:tags(Path)).
+
+%% A file with no tags at all yields undefined fields, never a crash.
+tags_absent_test() ->
+    Dir = playout_test_helpers:tmpdir("tags-none"),
+    Path = filename:join(Dir, "t.flac"),
+    ok = playout_test_helpers:make_flac(Path, "", "", []),
+    Tags = playout_audio:tags(Path),
+    ?assertEqual(undefined, maps:get(album, Tags)),
+    ?assertEqual(undefined, maps:get(track_no, Tags)).

@@ -9,7 +9,7 @@
         ice
     ]},
     %% Named for ice_hooks:config_elements/0, which runs before this app starts.
-    {env, [{hooks, [ice_cluster_hooks]}]},
+    {env, [{hooks, [ice_cluster_hooks, ice_playlists_hooks]}]},
     {modules, []},
     {licenses, ["Apache-2.0"]},
     {links, []}

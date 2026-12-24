@@ -6,7 +6,7 @@
 %%%-------------------------------------------------------------------
 -module(playout_audio).
 
--export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0, title/1]).
+-export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0, title/1, tags/1]).
 
 -define(RATE, 44100).
 -define(CHANNELS, 2).
@@ -68,30 +68,69 @@ close(Port) ->
     after 1000 -> ok
     end.
 
-%% The title tag of a file, or undefined when it has none or ffprobe
-%% cannot read it. One short ffprobe per track, at scan time.
--spec title(file:filename()) -> string() | undefined.
-title(Path) ->
+%% The tags the library index selects on, read with one short ffprobe per
+%% track at scan time. A tag the file lacks, or ffprobe failing, is undefined.
+-spec tags(file:filename()) ->
+    #{title => string() | undefined, artist => string() | undefined,
+      album => string() | undefined, genre => string() | undefined,
+      track_no => pos_integer() | undefined}.
+tags(Path) ->
     case os:find_executable("ffprobe") of
-        false -> undefined;
+        false -> blank();
         Probe ->
-            Args = ["-v", "error", "-show_entries", "format_tags=title", "-of", "default=nw=1:nk=1", Path],
+            Args = ["-v", "error", "-show_entries", "format_tags=title,artist,album,genre,track",
+                    "-of", "default=nw=1", unicode:characters_to_binary(Path)],
             try open_port({spawn_executable, unicode:characters_to_binary(Probe)},
                           [{args, Args}, binary, exit_status, stderr_to_stdout, eof]) of
-                Port -> probe(Port, <<>>)
-            catch error:_ -> undefined
+                Port -> parse_tags(probe(Port, <<>>))
+            catch error:_ -> blank()
             end
     end.
+
+-spec title(file:filename()) -> string() | undefined.
+title(Path) ->
+    maps:get(title, tags(Path)).
+
+blank() ->
+    #{title => undefined, artist => undefined, album => undefined,
+      genre => undefined, track_no => undefined}.
+
+%% ffprobe's default output is one "TAG:key=value" per line.
+-spec parse_tags(binary() | undefined) -> map().
+parse_tags(undefined) -> blank();
+parse_tags(Out) ->
+    Pairs = [pair(Line) || <<"TAG:", _/binary>> = Line <- binary:split(Out, <<"\n">>, [global])],
+    Get = fun(K) -> text(proplists:get_value(K, Pairs)) end,
+    Track = case Get("track") of
+        undefined -> undefined;
+        T -> try list_to_integer(string:trim(T)) of
+                 N when N > 0 -> N;
+                 _ -> undefined
+             catch _:_ -> undefined
+             end
+    end,
+    #{title => Get("title"), artist => Get("artist"), album => Get("album"),
+      genre => Get("genre"), track_no => Track}.
+
+-spec pair(binary()) -> {string(), string()} | false.
+pair(<<"TAG:", Line/binary>>) ->
+    case binary:split(Line, <<"=">>) of
+        [K, V] -> {binary_to_list(K), binary_to_list(V)};
+        _ -> false
+    end.
+
+%% An absent or empty tag reads as undefined, like a file without it.
+-spec text(undefined | string()) -> string() | undefined.
+text(undefined) -> undefined;
+text("") -> undefined;
+text(S) -> string:trim(S).
 
 probe(Port, Acc) ->
     receive
         {Port, {data, Data}} -> probe(Port, <<Acc/binary, Data/binary>>);
         {Port, eof} ->
             port_close(Port),
-            case string:trim(unicode:characters_to_list(Acc)) of
-                "" -> undefined;
-                T -> T
-            end
+            Acc
     after 5000 -> collect_port(Port), undefined
     end.
 

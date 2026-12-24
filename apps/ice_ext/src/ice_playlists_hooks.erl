@@ -1,0 +1,69 @@
+%%%-------------------------------------------------------------------
+%% @doc The library roots, API port and Mnesia dir for playlists: the
+%% station-only <playlists> element, parsed here and committed when the
+%% config is loaded (see ice_hooks). The core never parses the element.
+%% @end
+%%%-------------------------------------------------------------------
+-module(ice_playlists_hooks).
+
+-include_lib("xmerl/include/xmerl.hrl").
+
+-export([config_elements/0, config_loaded/0, parse_playlists/1]).
+
+-spec config_elements() -> [{atom(), fun((term()) -> term())}].
+config_elements() ->
+    [{playlists, fun parse_playlists/1}].
+
+%% Recorded, not committed: a config with no <playlists> must leave no stale
+%% roots behind, so the commit happens in config_loaded/0.
+-spec parse_playlists(term()) -> ok.
+parse_playlists(#xmlElement{name = playlists, content = C}) ->
+    Port = case first(C, port) of
+        undefined -> undefined;
+        #xmlElement{content = Pc} -> list_to_integer(text(Pc))
+    end,
+    Dir = case first(C, dir) of
+        undefined -> undefined;
+        #xmlElement{content = Dc} -> text(Dc)
+    end,
+    Roots = case first(C, library) of
+        undefined -> [];
+        #xmlElement{content = Lc} -> [text(R#xmlElement.content) || #xmlElement{name = root} = R <- elements(Lc)]
+    end,
+    put(ice_playlists_config, #{port => Port, dir => Dir, roots => Roots}),
+    ok;
+parse_playlists(_) ->
+    put(ice_playlists_config, #{port => undefined, dir => undefined, roots => []}),
+    ok.
+
+-spec config_loaded() -> ok.
+config_loaded() ->
+    Config = case get(ice_playlists_config) of
+        undefined -> #{port => undefined, dir => undefined, roots => []};
+        C -> C
+    end,
+    erase(ice_playlists_config),
+    ok = ice_library:set_config(Config),
+    %% playout must not depend on ice_ext, so the scanner learns the roots
+    %% by message, not by calling in. Absent, it keeps PLAYOUT_DIR.
+    case ice_library:roots() of
+        [] -> ok;
+        Roots -> tell(playout_scanner, {library_roots, Roots})
+    end.
+
+first(Content, Name) ->
+    case [E || E <- elements(Content), E#xmlElement.name =:= Name] of
+        [El | _] -> El;
+        [] -> undefined
+    end.
+
+elements(Content) -> [E || #xmlElement{} = E <- Content].
+
+text(Content) ->
+    unicode:characters_to_list(iolist_to_binary([T#xmlText.value || #xmlText{} = T <- Content, T#xmlText.value =/= []])).
+
+tell(Name, Msg) ->
+    case whereis(Name) of
+        undefined -> ok;
+        Pid -> Pid ! Msg, ok
+    end.

@@ -11,11 +11,20 @@
 -include_lib("kernel/include/file.hrl").
 
 -export([start_link/0, scan/1, catalog/0]).
--export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3, subscribe/1]).
 
 -define(SERVER, ?MODULE).
 
--type track() :: #{ref := string(), title := string(), kind := file | zip_member}.
+-type track() :: #{ref := string(), title := string(), kind := file | zip_member,
+                   artist => string() | undefined, album_tag => string() | undefined,
+                   genre => string() | undefined, track_no => pos_integer() | undefined}.
+
+%% Receive {catalog, [track()]} on every scan that changes the catalog.
+%% The library index (another app) is built from these, by message, so
+%% playout stays independent of it.
+-spec subscribe(pid()) -> ok.
+subscribe(Pid) ->
+    gen_server:cast(?SERVER, {subscribe, Pid}).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
@@ -27,35 +36,52 @@ start_link() ->
 scan(Dir) ->
     lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end, tracks(Dir, [])).
 
+%% The catalog of several directories, as one library.
+-spec scan_roots([file:filename()]) -> [track()].
+scan_roots(Roots) ->
+    lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end,
+               lists:append([tracks(R, []) || R <- Roots])).
+
 %% The last catalog the scanner handed to the queue.
 -spec catalog() -> [track()].
 catalog() ->
     gen_server:call(?SERVER, catalog).
 
 init([]) ->
-    {ok, #{catalog => []}, 0}.
+    {ok, #{catalog => [], roots => roots_from_env(), subs => []}, 0}.
+
+roots_from_env() ->
+    case playout_env:get(dir) of
+        D when D =:= undefined; D =:= "" -> [];
+        D -> [D]
+    end.
 
 handle_call(catalog, _From, S) -> {reply, maps:get(catalog, S), S};
 handle_call(_Request, _From, S) -> {reply, ok, S}.
 
+handle_cast({subscribe, Pid}, S) ->
+    {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}};
 handle_cast(_Msg, S) -> {noreply, S}.
 
 handle_info(timeout, S) ->
-    Dir = playout_env:get(dir),
-    Cat = scan(Dir),
-    case Dir of
-        D when D =/= undefined, D =/= "" ->
-            case filelib:is_dir(D) of
-                false -> warn_once(missing_dir, "playout: directory ~ts does not exist; waiting", [D]);
-                true -> clear_warning(missing_dir)
-            end;
-        _ -> ok
-    end,
+    Roots = maps:get(roots, S),
+    Cat = scan_roots(Roots),
+    [case filelib:is_dir(R) of
+         false -> warn_once({missing_dir, R}, "playout: directory ~ts does not exist; waiting", [R]);
+         true -> clear_warning({missing_dir, R})
+     end || R <- Roots],
     case Cat =:= maps:get(catalog, S) of
         true -> ok;
-        false -> playout_queue:set_catalog(Cat), playout_queue:play()
+        false ->
+            playout_queue:set_catalog(Cat),
+            [P ! {catalog, Cat} || P <- maps:get(subs, S)],
+            playout_queue:play()
     end,
     {noreply, S#{catalog => Cat}, playout_env:get(scan_ms, 5000)};
+%% The library roots, sent when the <playlists> config is loaded. A config
+%% without it sends nothing, so PLAYOUT_DIR keeps applying.
+handle_info({library_roots, Roots}, S) when is_list(Roots) ->
+    {noreply, S#{roots => Roots}, 0};
 handle_info(_Info, S) -> {noreply, S, playout_env:get(scan_ms, 5000)}.
 
 terminate(_Reason, _S) -> ok.
@@ -83,16 +109,22 @@ entry(Path, Name, Acc) ->
                     case playout_audio:is_audio(Name) of
                         true ->
                             Abs = filename:absname(Path),
+                            Tags = playout_audio:tags(Abs),
                             %% The title tag when the file has one, else the stem.
-                            Title = case playout_audio:title(Abs) of
+                            Title = case maps:get(title, Tags) of
                                         undefined -> filename:basename(Name, Ext);
                                         T -> T
                                     end,
                             %% album and name are what the play order sorts
                             %% on: the directory keeps an album whole and in
-                            %% track order, the name is the file's own.
+                            %% track order, the name is the file's own. The
+                            %% tag fields are what the library index selects on.
                             [#{ref => Abs, title => Title, kind => file,
-                               album => filename:dirname(Abs), name => Name} | Acc];
+                               album => filename:dirname(Abs), name => Name,
+                               artist => maps:get(artist, Tags),
+                               album_tag => maps:get(album, Tags),
+                               genre => maps:get(genre, Tags),
+                               track_no => maps:get(track_no, Tags)} | Acc];
                         false -> Acc
                     end
             end;
