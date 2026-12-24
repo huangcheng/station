@@ -25,12 +25,25 @@ permanent() {
     [[ $("$bin" eval "lists:keymember(\"$1\", 2, release_handler:which_releases(permanent)).") == true ]]
 }
 permanent "$from" || die "Expected running permanent release $from."
+# The relup is matched against the release that is running now. A boot reports
+# only its permanent release as running; `current` exists solely after an
+# upgrade that installed but never became permanent, which must not be
+# mistaken for $from.
+running="$("$bin" eval 'case release_handler:which_releases(current) of
+    [] -> "permanent_only";
+    [{_, V, _, _}] -> "current:" ++ V
+end.' | tr -d '"')"
+[[ $running == permanent_only || $running == "current:$from" ]] \
+    || die "The running release is ${running#current:}, not $from; the patch only applies to $from."
 
 # A reused version number is not evidence that the binaries match the base.
 stage=$(mktemp -d "${TMPDIR:-/tmp}/station-check.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT
+staged_tmp=
+trap 'rm -rf "$stage"; [[ -z "$staged_tmp" ]] || rm -f "$staged_tmp"' EXIT
+base="$out/station-$from.tar.gz"
+[[ -f "$base" ]] || die "Missing the base archive $base; keep every published archive."
 files=("lib/ice-$from" "lib/ice_ext-$from" "lib/playout-$from" "releases/$from/start.boot" "releases/$from/vm.args" "releases/$from/sys.config")
-tar -xzf "$out/station-$from.tar.gz" -C "$stage" "${files[@]}"
+tar -xzf "$base" -C "$stage" "${files[@]}"
 for file in "${files[@]}"; do
     diff -qr "$stage/$file" "$root/$file" || die "Installed $from differs from the patch base."
 done
@@ -40,7 +53,11 @@ if [[ -e "$dest" ]]; then
     cmp "$archive" "$dest" || die "A different package for $to is already staged."
 else
     [[ ! -e "$root/releases/$to" ]] || die "Version $to already exists in the installation."
-    cp "$archive" "$dest"
+    # Stage under a temp name and rename: an interrupted copy must not leave a
+    # truncated package that blocks the next attempt as "a different package".
+    staged_tmp="$dest.tmp.$$"
+    cp "$archive" "$staged_tmp"
+    mv "$staged_tmp" "$dest"
 fi
 
 "$bin" upgrade "$to"

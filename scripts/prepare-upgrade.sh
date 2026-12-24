@@ -18,7 +18,7 @@ fi
 
 stage=$(mktemp -d "$out/.patch.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-mkdir "$stage/base" "$stage/config"
+mkdir "$stage/base"
 tar -xzf "$base" -C "$stage/base" "releases/$from" "lib/ice-$from" "lib/ice_ext-$from" "lib/playout-$from"
 # Only the files the release itself carries: icecast.xml is runtime config,
 # bind-mounted at deploy, not part of the archive.
@@ -26,11 +26,10 @@ cmp apps/ice/config/vm.args "$stage/base/releases/$from/vm.args" || {
     echo "vm.args changed; use a fresh install." >&2
     exit 1
 }
-cmp apps/ice/config/vm.args "$stage/base/releases/$from/vm.args" || exit 1
 
 # Version only a private copy; neither the source nor an installation is a build tree.
-cp -RL apps deploy scripts rebar.config rebar.lock "$stage/" 2>/dev/null || true
-if [[ -d include ]]; then cp -R include "$stage/"; fi
+cp -RL apps rebar.config rebar.lock "$stage/"
+[[ ! -d include ]] || cp -R include "$stage/"
 for app in ice ice_ext playout; do
     sed -i.bak "s/{vsn, \"[0-9.]*\"}/{vsn, \"$to\"}/" "$stage/apps/$app/src/$app.app.src"
     rm -f "$stage/apps/$app/src/$app.app.src.bak"
@@ -46,44 +45,68 @@ archive="station-$to.tar.gz"
 erl -noshell -eval '
     [Base, From, To, Archive] = init:get_plain_arguments(),
     Apps = [ice, ice_ext, playout],
+    %% The app list exactly as the .rel states it, OTP versions included, so a
+    %% bumped OTP app or a dropped dependency is caught. Only the station apps
+    %% have their version masked: that one is expected to change. The generator
+    %% binds AppVsn fresh; reusing a bound name would match, not shadow.
+    Mask = fun Mask(RelApps) ->
+               lists:sort([case lists:member(A, Apps) of true -> {A, station}; false -> {A, AppVsn} end
+                           || {A, AppVsn} <- RelApps])
+           end,
     Read = fun(Root, V) ->
         Rel = filename:join([Root, "releases", V, "station"]),
         {ok, [{release, {"station", V}, Erts, RelApps}]} = file:consult(Rel ++ ".rel"),
+        %% The app list exactly as the .rel states it, OTP versions included, so
+        %% a bumped OTP app or a dropped dependency is caught. Only the station
+        %% apps have their version masked: that one is expected to change.
+        RelAppList = Mask(RelApps),
         Mods = lists:append([
             begin
                 Bin = filename:join([Root, "lib", atom_to_list(A) ++ "-" ++ V, "ebin"]),
                 {ok, [{application, A, Props}]} = file:consult(filename:join(Bin, atom_to_list(A) ++ ".app")),
                 V = proplists:get_value(vsn, Props),
-                [{A, Bin, proplists:get_value(modules, Props)}]
+                %% vsn is the only property allowed to differ between two versions.
+                [{A, Bin, lists:sort(proplists:get_value(modules, Props)),
+                  proplists:delete(modules, proplists:delete(vsn, Props))}]
             end || A <- Apps]),
-        {Erts, lists:sort([A || {A, _, _} <- Mods]), Mods}
+        {Erts, RelAppList, Mods}
     end,
-    {OldErts, OldApps, OldMods} = Read(Base, From),
-    {Erts, Apps2, NewMods} = Read(".", To),
+    {OldErts, OldRelApps, OldMods} = Read(Base, From),
+    {Erts, NewRelApps, NewMods} = Read(".", To),
     Require = fun
         (true, _) -> ok;
         (false, Why) ->
             io:format(standard_error, "~s; use a fresh install.~n", [Why]),
             halt(1)
     end,
-    Require(OldErts =:= Erts andalso OldApps =:= Apps2, "OTP or application layout changed"),
+    Require(OldErts =:= Erts, "OTP version changed"),
+    Require(OldRelApps =:= NewRelApps, "Application layout changed"),
     Digest = fun(Bin, M) ->
         {ok, {M, Hash}} = beam_lib:md5(filename:join(Bin, atom_to_list(M) ++ ".beam")),
         Hash
     end,
-    Changed = fun(A, OldBin, NewBin, Mods0) ->
-        Changed0 = [M || M <- Mods0, Digest(OldBin, M) =/= Digest(NewBin, M)],
+    %% Added and removed modules are a module-set change: load_module cannot
+    %% retire old code, and the running *_app/*_sup would keep executing it.
+    Changed = fun(A, OldBin, NewBin, OldMs, NewMs, OldProps, NewProps) ->
+        Added = NewMs -- OldMs,
+        Removed = OldMs -- NewMs,
+        io:format("~s added: ~p removed: ~p~n", [A, Added, Removed]),
+        Require(Added =:= [] andalso Removed =:= [], "Module set changed"),
+        Changed0 = [M || M <- NewMs, Digest(OldBin, M) =/= Digest(NewBin, M)],
         io:format("~s changed modules: ~p~n", [A, Changed0]),
         Require(not lists:member(list_to_atom(atom_to_list(A) ++ "_app"), Changed0) andalso
                 not lists:member(list_to_atom(atom_to_list(A) ++ "_sup"), Changed0),
                 "Startup or supervision changed"),
+        %% A load_module-only appup never restarts the app, so its env,
+        %% dependencies and callbacks would stay as the running node has them.
+        Require(OldProps =:= NewProps, "Application metadata changed"),
         Changed0
     end,
     Steps = lists:append([
         begin
-            {A, OldBin, OldMs} = lists:keyfind(A, 1, OldMods),
-            {A, NewBin, NewMs} = lists:keyfind(A, 1, NewMods),
-            C = Changed(A, OldBin, NewBin, [M || M <- NewMs, lists:member(M, OldMs)]),
+            {A, OldBin, OldMs, OldProps} = lists:keyfind(A, 1, OldMods),
+            {A, NewBin, NewMs, NewProps} = lists:keyfind(A, 1, NewMods),
+            C = Changed(A, OldBin, NewBin, OldMs, NewMs, OldProps, NewProps),
             [{A, NewBin, C}]
         end || A <- Apps]),
     Appups = [{A, Bin, {To, [{From, [{load_module, M, soft_purge, soft_purge, []} || M <- C]}],

@@ -54,12 +54,29 @@ sources across the switch: `scripts/test-upgrade.sh` proves it with a real
 ### What `prepare-upgrade.sh` refuses
 
 The script stops with "use a fresh install" when the patch would change
-something a relup cannot do safely:
+something a relup cannot do safely. The comparison is of what was built —
+`.rel`, `.app` and BEAM md5 — never of intent:
 
-- `vm.args` or the OTP version;
+- `vm.args`, or the OTP version or any OTP app's version in the `.rel`;
 - the application layout (an app added or removed);
+- the **module set** of any app: a module added or removed cannot be expressed
+  as `load_module`, and the old code would keep running under the new name;
 - any `*_app` or `*_sup` module — startup and supervision are not reloaded
-  into running processes.
+  into running processes;
+- the `.app` metadata other than `vsn` (`env`, `applications`, `mod`,
+  `registered`): a `load_module`-only appup never restarts the application,
+  so the running node would keep the old values.
+
+A refused patch publishes nothing, so the same version number is still
+buildable once the cause is addressed.
+
+`upgrade.sh` refuses when the node is not rooted at `RELEASE_ROOT`, when the
+permanent release is not the one the patch was built from, when a *different*
+release is current (an earlier upgrade that installed but never became
+permanent), when the installed files differ from the base archive, or when
+another package for that version is already staged. Staging a package is
+atomic: an interrupted copy leaves only a `.tmp` behind and never blocks the
+retry.
 
 A fresh install is also the answer for a change to `icecast.xml` structure,
 a mount's state record, or the Erlang/OTP release. Stop the old node, install

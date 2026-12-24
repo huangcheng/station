@@ -15,7 +15,10 @@ if [[ ! -d "$stage/station/lib/ice-$vsn" || ! -d "$stage/station/lib/ice_ext-$vs
     exit 1
 fi
 archive="station-$vsn.tar.gz"
-# A same-filesystem link publishes atomically and fails if the name is taken.
+[[ -f "$stage/station/$archive" ]] || { echo "The tar step did not produce $archive." >&2; exit 1; }
+[[ ! -e "$out/$archive" ]] || { echo "$out/$archive already exists. Existing versions are never replaced; see deploy/UPGRADES.md." >&2; exit 1; }
+# A same-filesystem link publishes atomically and would still fail if two
+# builds raced for the same name.
 if ! ln "$stage/station/$archive" "$out/"; then
     echo "Cannot publish $archive. Existing versions are never replaced; see deploy/UPGRADES.md." >&2
     exit 1

@@ -3,13 +3,13 @@
 set -euo pipefail
 cd -P "$(dirname "$0")/.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/station-upgrade.XXXXXXXX")
-node= epmd= ffm=
+node= epmd=
 stop() {
     [[ -n "$1" ]] || return 0
     kill "$1" 2>/dev/null || true
     wait "$1" 2>/dev/null || true
 }
-trap 'stop "$node"; stop "$epmd"; stop "$ffm"; rm -rf "$tmp"' EXIT
+trap 'stop "$node"; stop "$epmd"; rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
 mkdir -p "$tmp"/{home,install,project}
@@ -24,6 +24,8 @@ sed -i.bak "s/^-sname .*/-sname station_up_$$@localhost/" apps/ice/config/vm.arg
 # A test-only 8000-port station config, on a temp port, in the work tree.
 port=$(env -i PATH="$PATH" erl -noshell -eval '{ok, S} = gen_tcp:listen(0, [{ip, {127,0,0,1}}]), {ok, P} = inet:port(S), io:format("~B", [P]), halt().')
 sed -i.bak "s|<port>8000</port>|<port>$port</port>|" "$tmp/project/apps/ice/config/icecast.xml" && rm -f "$tmp/project/apps/ice/config/icecast.xml.bak"
+# A silent no-op here would point the test at a real station on 8000.
+grep -q "<port>$port</port>" "$tmp/project/apps/ice/config/icecast.xml"
 sed -i.bak "s|<hostname>.*</hostname>|<hostname>localhost</hostname>|" "$tmp/project/apps/ice/config/icecast.xml" && rm -f "$tmp/project/apps/ice/config/icecast.xml.bak"
 sed -i.bak "s|<logdir>.*</logdir>|<logdir>$tmp/log</logdir>|" "$tmp/project/apps/ice/config/icecast.xml" && rm -f "$tmp/project/apps/ice/config/icecast.xml.bak"
 mkdir -p "$tmp/log"
@@ -35,7 +37,7 @@ run=(env -i PATH="$PATH" HOME="$tmp/home" TMPDIR="$tmp" REBAR_OFFLINE=1
 ports=$("${run[@]}" erl -noshell -eval '
     Port = fun() -> {ok, S} = gen_tcp:listen(0, [{ip, {127,0,0,1}}]), {ok, P} = inet:port(S), P end,
     io:format("~B ~B", [Port(), Port()]), halt().')
-read -r epmd_port epmd_port2 <<< "$ports"
+read -r epmd_port _ <<< "$ports"
 run+=(ERL_EPMD_PORT="$epmd_port")
 
 probe() {
@@ -51,6 +53,8 @@ before=$(cksum rebar.config apps/ice/src/ice.app.src apps/ice_ext/src/ice_ext.ap
 
 "${run[@]}" epmd -address 127.0.0.1 -port "$epmd_port" &
 epmd=$!
+for _ in $(seq 1 40); do "${run[@]}" epmd -port "$epmd_port" -names >/dev/null 2>&1 && break; sleep 0.25; done
+"${run[@]}" epmd -port "$epmd_port" -names >/dev/null 2>&1 || { echo "epmd never came up on port $epmd_port."; exit 1; }
 bin="$tmp/install/bin/station"
 query() { "${run[@]}" "$bin" eval "$1"; }
 start() {
@@ -77,28 +81,107 @@ erlc -o "$tmp" scripts/lib/station_stream_client.erl >/dev/null
 "${run[@]}" erl -noshell -pa "$tmp" -eval "station_stream_client:start($port, \"/stream\", \"$tmp/count\")." \
     > "$tmp/stream.log" 2>&1 &
 stream_pid=$!
-trap 'stop "$node"; stop "$epmd"; stop "$ffm"; stop "$stream_pid"; rm -rf "$tmp"' EXIT
+trap 'stop "$node"; stop "$epmd"; stop "$stream_pid"; rm -rf "$tmp"' EXIT
 # Mount names are binaries in the registry.
 mounted() { [[ $(query 'is_pid(ice_mount_registry:whereis(<<"/stream">>)).') == true ]]; }
 for _ in $(seq 1 40); do mounted && break; sleep 0.25; done
 mounted || { echo "Source never mounted."; cat "$tmp/stream.log" >&2; exit 1; }
 
-count() { cat "$tmp/count" 2>/dev/null || echo 0; }
+count() { local c; c=$(cat "$tmp/count" 2>/dev/null) || c=; printf '%s' "${c:-0}"; }
 sleep 1
 before=$(count)
 [[ $before -gt 0 ]] || { echo "Listener received nothing before the upgrade."; cat "$tmp/stream.log" >&2; exit 1; }
 
 "${run[@]}" ./scripts/upgrade.sh 0.1.1
-[[ $(query 'whereis(ice_sup).') == "$sup" ]]
-[[ $(query 'station_probe:revision().') == patched ]]
-[[ $(query 'lists:keymember("0.1.1", 2, release_handler:which_releases(permanent)).') == true ]]
+[[ $(query 'whereis(ice_sup).') == "$sup" ]] || { echo "ice_sup restarted by the relup."; exit 1; }
+[[ $(query 'station_probe:revision().') == patched ]] || { echo "station_probe still baseline after the relup."; exit 1; }
+[[ $(query 'lists:keymember("0.1.1", 2, release_handler:which_releases(permanent)).') == true ]] || { echo "0.1.1 is not the permanent release."; exit 1; }
 mounted || { echo "Mount lost after the upgrade."; exit 1; }
 sleep 1
 after=$(count)
 [[ $after -gt $before ]] || { echo "Listener got no audio across the upgrade ($before -> $after)."; cat "$tmp/stream.log" >&2; exit 1; }
 kill -0 "$stream_pid" 2>/dev/null || { echo "Stream client died."; cat "$tmp/stream.log" >&2; exit 1; }
 
+# The patch tool refuses what a relup cannot do safely. Each refusal must
+# leave no package behind, so a retry after fixing the cause still works.
+refuses() { # <name> <expect-substring>
+    if "${run[@]}" ./scripts/prepare-upgrade.sh 0.1.2 >/dev/null 2>"$tmp/refusal.log"; then
+        echo "$1: prepare-upgrade.sh accepted an unsafe patch."; exit 1
+    fi
+    grep -q "$2" "$tmp/refusal.log" || { echo "$1: wrong reason:"; cat "$tmp/refusal.log" >&2; exit 1; }
+    [[ ! -e _build/releases/station-0.1.2.tar.gz ]] || { echo "$1: refused patch was still published."; exit 1; }
+}
+cp apps/ice/src/station_probe.erl "$tmp/probe.erl"
+cp apps/ice/src/ice.app.src "$tmp/ice.app.src"
+# A module that disappears: the old code keeps running under a load_module-only relup.
+rm apps/ice/src/station_probe.erl
+refuses "removed module" "Module set changed"
+cp "$tmp/probe.erl" apps/ice/src/station_probe.erl
+# A .app env change: the app is not restarted, so the running node keeps the old env.
+sed -i.bak 's/{env, \[$/{env, [{scan_ms, 1},/' apps/ice/src/ice.app.src && rm -f apps/ice/src/ice.app.src.bak
+refuses "application metadata" "Application metadata changed"
+cp "$tmp/ice.app.src" apps/ice/src/ice.app.src
+# An OTP app version that differs between the base and the patch: the .rel
+# carries those versions, and a patch cannot move the node onto another OTP.
+# Repack the base with sasl bumped, as if the installed base came from
+# another OTP. (The guards run before any node is touched.)
+cp _build/releases/station-0.1.1.tar.gz "$tmp/base-0.1.1.tar.gz"
+mkdir -p "$tmp/relfix" && tar -xzf "$tmp/base-0.1.1.tar.gz" -C "$tmp/relfix"
+sed -i.bak 's/{sasl, *"\([0-9.]*\)"/{sasl,"\1.1"}/' "$tmp/relfix/releases/0.1.1/station.rel"
+grep -qE '\{sasl, *"[0-9.]+\.1"\}' "$tmp/relfix/releases/0.1.1/station.rel" \
+    || { echo "Could not bump the sasl version in the base .rel; refusing to run a vacuous check."; exit 1; }
+# Repack with the same bare member names the patch archive uses, so the
+# script's member-selecting extraction sees an identical layout.
+( cd "$tmp/relfix" && tar -czf "$tmp/relfix.tar.gz" releases lib bin )
+mv "$tmp/relfix.tar.gz" _build/releases/station-0.1.1.tar.gz
+refuses "otp app version" "Application layout changed"
+mv "$tmp/base-0.1.1.tar.gz" _build/releases/station-0.1.1.tar.gz
+# A refused run publishes nothing, so the same version is still buildable once fixed.
+"${run[@]}" ./scripts/prepare-upgrade.sh 0.1.2 >/dev/null || { echo "prepare-upgrade.sh 0.1.2 failed after a refusal was cleared:"; exit 1; }
+
+# Once 0.1.1 is permanent, the 0.1.1 package no longer applies to this node.
+if "${run[@]}" ./scripts/upgrade.sh 0.1.1 >/dev/null 2>"$tmp/refusal.log"; then
+    echo "upgrade.sh re-applied an already-running version."; exit 1
+fi
+grep -q "permanent release 0.1.0" "$tmp/refusal.log" || { cat "$tmp/refusal.log" >&2; exit 1; }
+
+# An interrupted staging copy leaves only the temp name behind; it must not
+# block the retry, and the retry must go through while the stream is live.
+head -c 1000 _build/releases/station-0.1.2.tar.gz > "$tmp/install/releases/station-0.1.2.tar.gz.tmp"
+before2=$(count)
+"${run[@]}" ./scripts/upgrade.sh 0.1.2 >/dev/null
+[[ $(query 'application:get_key(ice, vsn) =:= {ok, "0.1.2"}.') == true ]] || { echo "0.1.2 did not go live: $(query 'application:get_key(ice, vsn).')"; exit 1; }
+[[ $(query 'lists:keymember("0.1.2", 2, release_handler:which_releases(permanent)).') == true ]] || { echo "0.1.2 is not permanent."; exit 1; }
+sleep 1
+after2=$(count)
+[[ $after2 -gt $before2 ]] || { echo "Listener got no audio across the second upgrade ($before2 -> $after2)."; exit 1; }
+# The leftover from the interrupted attempt is harmless and is left alone;
+# what must not exist is a temp file from this run's own staging.
+[[ -e "$tmp/install/releases/station-0.1.2.tar.gz.tmp" ]] || { echo "The pre-existing .tmp vanished; the test no longer proves a retry past it."; exit 1; }
+[[ -z $(ls "$tmp"/install/releases/station-0.1.2.tar.gz.tmp.* 2>/dev/null) ]] || { echo "This run left a staging temp behind."; exit 1; }
+
+# An upgrade that installed but never became permanent leaves a `current`
+# release that is not the permanent one. A patch built for the permanent
+# version must then refuse, since the relup would not match what is running.
+# Done last: it leaves the node in that state until it is restarted.
+"${run[@]}" ./scripts/prepare-upgrade.sh 0.1.3 >/dev/null \
+    || { echo "prepare-upgrade.sh 0.1.3 failed:"; exit 1; }
+# The launcher's `install` makes the release permanent as well, so the state
+# is reached the way a crash between install and make_permanent would leave
+# it: the launcher unpacks (correct file naming), release_handler installs.
+cp _build/releases/station-0.1.3.tar.gz "$tmp/install/releases/"
+"${run[@]}" "$bin" unpack 0.1.3 >/dev/null 2>&1 || { echo "could not unpack 0.1.3."; exit 1; }
+[[ $(query 'case release_handler:install_release("0.1.3") of {error, _} -> false; _ -> true end.') == true ]] \
+    || { echo "could not install 0.1.3 without making it permanent."; exit 1; }
+[[ $(query 'lists:keymember("0.1.3", 2, release_handler:which_releases(current)).') == true ]] || { echo "0.1.3 is not current; state not reached."; exit 1; }
+# The 0.1.3 package was built from 0.1.2, which is still permanent, so only
+# the current-release check stands between it and a wrong relup.
+if "${run[@]}" ./scripts/upgrade.sh 0.1.3 >/dev/null 2>"$tmp/refusal.log"; then
+    echo "upgrade.sh applied a patch over a non-permanent current release."; exit 1
+fi
+grep -q "running release is 0.1.3, not 0.1.2" "$tmp/refusal.log" || { cat "$tmp/refusal.log" >&2; exit 1; }
+
 stop "$node"
 start
-[[ $(query 'station_probe:revision().') == patched ]]
-echo "Upgrade test passed: 0.1.0 -> 0.1.1 (live relup and after restart; listener kept streaming: $before -> $after bytes)"
+[[ $(query 'application:get_key(ice, vsn) =:= {ok, "0.1.2"}.') == true ]] || { echo "0.1.2 is not the release that booted: $(query 'application:get_key(ice, vsn).')"; exit 1; }
+echo "Upgrade test passed: 0.1.0 -> 0.1.1 -> 0.1.2 live and after restart; listener kept streaming ($before -> $after -> $after2 bytes); refusals pinned: removed module, .app metadata, OTP app version, already-permanent, non-permanent current"
