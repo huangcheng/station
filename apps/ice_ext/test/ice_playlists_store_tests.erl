@@ -112,13 +112,51 @@ tracks_round_trip_test() ->
     ok
     end).
 
+%% Every write reaches the subscribers as {playlist_changed, Name,
+%% Tracks}: a create, a replace, a rescan of the library, and a delete
+%% with an empty list.
+subscribers_hear_every_change_test() ->
+    with_cleanup(fun() ->
+    with_store(),
+    ok = ice_playlists_store:set_tracks([#track{ref = "r1", genre = "G"},
+                                         #track{ref = "r2", genre = "Other"}]),
+    {ok, _} = ice_playlists_store:start_link(),
+    ok = ice_playlists_store:subscribe(self()),
+    {ok, _} = ice_playlists_store:create("p", sorted, [{genre, "G"}]),
+    ?assertMatch({playlist_changed, "p", [#track{ref = "r1"}]}, recv_change()),
+
+    %% a rescan changes what the selectors match, so it is published too
+    ok = ice_playlists_store:set_tracks([#track{ref = "r1", genre = "G"}, #track{ref = "r2", genre = "G"},
+                                         #track{ref = "r3", genre = "Other"}]),
+    ?assertMatch({playlist_changed, "p", [#track{ref = "r1"}, #track{ref = "r2"}]}, recv_change()),
+
+    ok = ice_playlists_store:replace("p", sorted, [{genre, "Other"}]),
+    ?assertMatch({playlist_changed, "p", [#track{ref = "r3"}]}, recv_change()),
+
+    ok = ice_playlists_store:delete("p"),
+    ?assertMatch({playlist_changed, "p", []}, recv_change()),
+    ok
+    end).
+
 %% ---- helpers ----
 
 %% Mnesia is per VM: a test that fails mid-way must still stop it and drop
 %% its schema, or every test after it is cancelled.
+recv_change() ->
+    receive
+        {playlist_changed, _, _} = M -> M
+    after 2000 -> throw(no_playlist_changed_message)
+    end.
+
 with_cleanup(Fun) ->
     try Fun()
     after
+        %% a test that started the store process stops it, so it does not
+        %% outlive the test and keep Mnesia up
+        case whereis(ice_playlists_store) of
+            undefined -> ok;
+            _ -> gen_server:stop(ice_playlists_store)
+        end,
         case mnesia:system_info(is_running) of
             yes -> stop();
             _ -> ok

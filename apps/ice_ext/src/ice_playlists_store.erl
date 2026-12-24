@@ -199,18 +199,12 @@ set_tracks(Tracks) ->
 %% What a playlist selects, resolved against the current index: every
 %% matching track once, in index order. The per-selector ordering and the
 %% shuffle are applied by ice_playlists_resolve, which swaps this in place.
+%% A playlist's tracks in play order: the selectors resolved against the
+%% index, ordered as the playlist asks.
+resolve(#playlist{name = N, order = O}) ->
+    ice_playlists_resolve:tracks(entries(N), O);
 resolve(Name) ->
-    dedupe(lists:append([match(T, V) || {T, V} <- entries(Name)])).
-
-dedupe(L) -> lists:ukeysort(#track.ref, L).
-
-match(Type, Value) ->
-    Normal = fun(undefined) -> ""; (S) -> string:lowercase(string:trim(S)) end,
-    Pred = case Type of
-               artist -> fun(#track{artist = A}) -> Normal(A) =:= Normal(Value) end;
-               album -> fun(#track{album = A}) -> Normal(A) =:= Normal(Value) end;
-               genre -> fun(#track{genre = G}) -> Normal(G) =:= Normal(Value) end;
-               track -> fun(#track{ref = R}) -> R =:= Value end;
-               folder -> fun(#track{ref = R}) -> lists:prefix(string:trim(Value), R) end
-           end,
-    find(Pred).
+    case get(Name) of
+        {ok, P} -> resolve(P);
+        _ -> []
+    end.

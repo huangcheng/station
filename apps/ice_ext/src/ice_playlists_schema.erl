@@ -72,19 +72,26 @@ uninject_migrations() ->
 %% ------------------------------------------------------------------
 
 ensure_meta() ->
-    case lists:member(?META, mnesia:system_info(tables)) of
-        true -> ok;
-        false ->
-            case mnesia:create_table(?META, [{attributes, record_info(fields, playout_meta)}, {disc_copies, [node()]}]) of
-                {atomic, ok} -> ok;
-                {aborted, Reason} -> {error, {meta_table, Reason}}
-            end
-    end,
-    %% A table in the schema is not yet a readable table: wait, or the
-    %% version read aborts with no_exists.
-    case mnesia:wait_for_tables([?META], 5000) of
-        ok -> ok;
-        Error -> {error, {meta_table, Error}}
+    %% Both steps must succeed: a failed create or a table that never
+    %% loads is returned here, not left to surface as a no_exists abort
+    %% further on. The caller stops Mnesia on any error.
+    Created = case lists:member(?META, mnesia:system_info(tables)) of
+                 true -> ok;
+                 false ->
+                     case mnesia:create_table(?META, [{attributes, record_info(fields, playout_meta)}, {disc_copies, [node()]}]) of
+                         {atomic, ok} -> ok;
+                         {aborted, Reason} -> {error, {meta_table, Reason}}
+                     end
+             end,
+    case Created of
+        ok ->
+            %% A table in the schema is not yet a readable table: wait, or
+            %% the version read aborts with no_exists.
+            case mnesia:wait_for_tables([?META], 5000) of
+                ok -> ok;
+                Error -> {error, {meta_table, Error}}
+            end;
+        Error -> Error
     end.
 
 run_pending() ->
