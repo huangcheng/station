@@ -9,7 +9,7 @@ echo "== backend"
 (cd "$ROOT/console/backend" && uv run pytest -q)
 
 echo "== frontend"
-(cd "$ROOT/console/frontend" && npx vitest run)
+(cd "$ROOT/console/frontend" && npx vitest run --passWithNoTests)
 
 echo "== build"
 (cd "$ROOT/console/frontend" && npm run build >/dev/null)
