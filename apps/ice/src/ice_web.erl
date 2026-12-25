@@ -17,7 +17,7 @@
 
 -compile({no_auto_import, [get/1, alias/1]}).
 
--export([handle/5, mount_for_path/1, status_html/0, escape/1, mount_rows/1]).
+-export([handle/5, mount_for_path/1, status_html/0, escape/1, mount_rows/1, mime/1]).
 
 %% Handle a GET or HEAD request.
 -spec handle(ice_http:socket(), binary(), binary(), [{binary(), binary()}], binary()) -> ok.
@@ -163,7 +163,21 @@ within(Web, Full) ->
     Segments = filename:split(Full),
     not lists:member("..", Segments) andalso lists:prefix(filename:split(Web), Segments).
 
+%% A served file's content type: from the configured mime-types file
+%% when it lists the extension, else from the map below, as Icecast's
+%% fserve.c falls back to its built-in types.
 mime(Path) ->
+    case ice_config:get(paths) of
+        #{mime_types := File} when File =/= "" ->
+            case ice_mime:type(File, Path) of
+                <<"application/octet-stream">> -> builtin_mime(Path);
+                Type -> Type
+            end;
+        _ -> builtin_mime(Path)
+    end.
+
+builtin_mime(Path) when is_binary(Path) -> builtin_mime(binary_to_list(Path));
+builtin_mime(Path) ->
     case string:lowercase(filename:extension(Path)) of
         ".html" -> <<"text/html">>;
         ".htm" -> <<"text/html">>;
