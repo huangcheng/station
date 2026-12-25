@@ -46,3 +46,17 @@ queue_size_below_burst_test() ->
     Cfg = ice_test_helpers:write_config([{'burst-size', "100"}, {'queue-size', "50"}]),
     {ok, _} = ice_config:load(Cfg),
     ?assertEqual(101, maps:get(queue_size, ice_config:get(limits))).
+
+%% Icecast's element is <ssl> on a <listen-socket>; the listener reads
+%% the setting as tls. Both names are accepted.
+ssl_element_enables_tls_test() ->
+    Path = ice_test_helpers:write_config([{listen_socket, [{port, 0}, {ssl, "1"}]}]),
+    ?assertMatch({ok, _}, ice_config:load(Path)),
+    [Socket] = ice_config:get(listen_sockets),
+    ?assertEqual("1", maps:get(tls, Socket)).
+
+tls_element_still_works_test() ->
+    Path = ice_test_helpers:write_config([{listen_socket, [{port, 0}, {tls, "1"}]}]),
+    ?assertMatch({ok, _}, ice_config:load(Path)),
+    [Socket] = ice_config:get(listen_sockets),
+    ?assertEqual("1", maps:get(tls, Socket)).

@@ -200,7 +200,16 @@ auth(S, Key, Value) ->
 
 %% <listen-socket>: port must be an integer; tls and shoutcast-mount are kept.
 listen_socket(M) ->
-    M#{port => to_int(maps:get(port, M, "8000"))}.
+    %% Icecast's element is <ssl>; tls is the name the listener reads.
+    %% Both are accepted, and an explicit tls wins.
+    M1 = case maps:is_key(tls, M) of
+             true -> M;
+             false -> case maps:take(ssl, M) of
+                          {Ssl, Rest} -> Rest#{tls => Ssl};
+                          error -> M
+                      end
+         end,
+    M1#{port => to_int(maps:get(port, M1, "8000"))}.
 
 %% <mount>: type attribute (default "normal"); <authentication> becomes a
 %% map #{type => string(), options => #{name => value}}; <http-headers> a list.
