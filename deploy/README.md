@@ -124,10 +124,23 @@ what is on air and for the station's playlists, library and files, and
 docker compose up -d            # builds the console image as well
 ```
 
-The console is reached through the reverse proxy on its own hostname,
-`console.<hostname>`, routed to `console:8200`. Jaeger's UI is reached on
-`jaeger.<hostname>`, routed to `jaeger:16686`. Neither port is published
-on the host. Put both behind the same access control as the station's
+Jaeger's UI is reached on `jaeger.<hostname>`, routed to `jaeger:16686`.
+Its port is not published on the host. Jaeger has no sign-in of its own
+and shows every request the console made, so the proxy asks for a
+password in front of it:
+
+```
+jaeger.example.com {
+	basic_auth {
+		jaeger <caddy hash-password of the password>
+	}
+	reverse_proxy jaeger:16686
+}
+```
+
+Make the hash with `docker exec caddy caddy hash-password --plaintext`,
+and keep the password out of the repository. The hostname needs a DNS
+A record before the proxy can get its certificate. Put both behind the same access control as the station's
 admin pages: the console holds the admin password, and Jaeger shows
 every request the console made.
 
