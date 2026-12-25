@@ -60,3 +60,22 @@ tls_element_still_works_test() ->
     ?assertMatch({ok, _}, ice_config:load(Path)),
     [Socket] = ice_config:get(listen_sockets),
     ?assertEqual("1", maps:get(tls, Socket)).
+
+%% <security><chroot>, and <changeowner><user>/<group>, are read, as
+%% Icecast reads them, and each setting that is on draws one notice:
+%% the station runs unprivileged in its own root, so they do not apply.
+security_settings_load_with_a_notice_test() ->
+    Security = [{chroot, "1"}, {changeowner, [{user, "ice"}, {group, "ice"}]}],
+    Path = ice_test_helpers:write_config([{security, Security}]),
+    {ok, Warnings} = ice_config:load(Path),
+    Sec = ice_config:get(security),
+    ?assertEqual("1", maps:get(chroot, Sec)),
+    ?assertMatch(#{user := "ice", group := "ice"}, maps:get(changeowner, Sec)),
+    ?assertEqual(3, length(Warnings)),
+    [?assertNotEqual(nomatch, binary:match(iolist_to_binary(W), <<"does not apply">>)) || W <- Warnings].
+
+security_absent_sets_nothing_test() ->
+    Path = ice_test_helpers:write_config([]),
+    {ok, Warnings} = ice_config:load(Path),
+    ?assertEqual("0", maps:get(chroot, ice_config:get(security))),
+    ?assertEqual([], Warnings).

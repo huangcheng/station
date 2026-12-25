@@ -31,7 +31,7 @@
     mounts = [] :: [mount()],
     paths = #{} :: map(),
     logging = #{} :: map(),
-    security = #{} :: map(),
+    security = #{chroot => "0"} :: map(),
     master = #{} :: map(),
     relays = [] :: [map()],
     aliases = [] :: [{string(), string()}],
@@ -240,9 +240,32 @@ fold_mount(#xmlElement{name = Name, content = C}, M) ->
 security(C) ->
     Change = [kv(E#xmlElement.content) || #xmlElement{name = 'changeowner', content = _} = E <- elements(C)],
     Base = kv([E || #xmlElement{name = N} = E <- elements(C), N =/= 'changeowner']),
-    case Change of
-        [Owner | _] -> Base#{changeowner => Owner};
-        [] -> Base
+    Sec = case Change of
+              [Owner | _] -> Base#{changeowner => Owner};
+              [] -> Base
+          end,
+    %% <chroot> is 0 unless set, as Icecast's default.
+    Sec1 = Sec#{chroot => maps:get(chroot, Sec, "0")},
+    inapplicable(Sec1),
+    Sec1.
+
+%% The station runs unprivileged in its own root, so the settings that
+%% would drop privileges or change the root cannot apply. Each one that
+%% is set says so once, at load, rather than being ignored in silence.
+inapplicable(Sec) ->
+    case maps:get(chroot, Sec, "0") of
+        "0" -> ok;
+        _ -> warn("config: <chroot> does not apply: the station runs unprivileged in its own root", [])
+    end,
+    case maps:get(changeowner, Sec, #{}) of
+        #{user := U} when U =/= "" ->
+            warn("config: <changeowner><user> does not apply: the station runs unprivileged in its own root", []);
+        _ -> ok
+    end,
+    case maps:get(changeowner, Sec, #{}) of
+        #{group := G} when G =/= "" ->
+            warn("config: <changeowner><group> does not apply: the station runs unprivileged in its own root", []);
+        _ -> ok
     end.
 
 %% <header name= value= status=/>: attributes per the docs; <name>, <value>
