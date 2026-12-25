@@ -79,3 +79,21 @@ security_absent_sets_nothing_test() ->
     {ok, Warnings} = ice_config:load(Path),
     ?assertEqual("0", maps:get(chroot, ice_config:get(security))),
     ?assertEqual([], Warnings).
+
+%% <threadpool> and a listen-socket's <so-sndbuf> are read and kept,
+%% as a standard config expects; neither has a counterpart here, so
+%% nothing reads them. The defaults are Icecast's.
+tuning_settings_are_kept_test() ->
+    Path = ice_test_helpers:write_config([{threadpool, "8"},
+                                         {listen_socket, [{port, 0}, {'so-sndbuf', "65536"}]}]),
+    {ok, _} = ice_config:load(Path),
+    ?assertEqual(8, ice_config:get(threadpool_size)),
+    [Socket] = ice_config:get(listen_sockets),
+    ?assertEqual(65536, maps:get(so_sndbuf, Socket)).
+
+tuning_settings_have_icecast_defaults_test() ->
+    Path = ice_test_helpers:write_config([{listen_socket, [{port, 0}]}]),
+    {ok, _} = ice_config:load(Path),
+    ?assertEqual(4, ice_config:get(threadpool_size)),
+    [Socket] = ice_config:get(listen_sockets),
+    ?assertNot(maps:is_key(so_sndbuf, Socket)).

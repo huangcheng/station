@@ -35,7 +35,10 @@
     master = #{} :: map(),
     relays = [] :: [map()],
     aliases = [] :: [{string(), string()}],
-    mp3_metadata_interval = 16000 :: pos_integer()
+    mp3_metadata_interval = 16000 :: pos_integer(),
+    %% <threadpool>: kept for a standard config, read by nothing. The
+    %% station has no thread pool to size.
+    threadpool_size = 4 :: pos_integer()
 }).
 
 -type config() :: #ice_config{}.
@@ -151,6 +154,8 @@ fold_root(#xmlElement{name = authentication, content = C}, S) ->
     lists:foldl(fun fold_auth/2, S, elements(C));
 fold_root(#xmlElement{name = limits, content = C}, S) ->
     S#ice_config{limits = integers(kv(C))};
+fold_root(#xmlElement{name = threadpool, content = C}, S) ->
+    S#ice_config{threadpool_size = to_int(text(C))};
 fold_root(#xmlElement{name = directory, content = C}, S) ->
     S#ice_config{directories = S#ice_config.directories ++ [integers(kv(C))]};
 fold_root(#xmlElement{name = 'listen-socket', content = C}, S) ->
@@ -209,7 +214,13 @@ listen_socket(M) ->
                           error -> M
                       end
          end,
-    M1#{port => to_int(maps:get(port, M1, "8000"))}.
+    M2 = M1#{port => to_int(maps:get(port, M1, "8000"))},
+    %% <so-sndbuf> is a socket's setting, kept as an integer and read by
+    %% nothing: OTP manages its own buffers.
+    case maps:take(so_sndbuf, M2) of
+        {Buf, Without} -> Without#{so_sndbuf => to_int(Buf)};
+        error -> M2
+    end.
 
 %% <mount>: type attribute (default "normal"); <authentication> becomes a
 %% map #{type => string(), options => #{name => value}}; <http-headers> a list.
@@ -370,6 +381,7 @@ record_index(master) -> 17;
 record_index(relays) -> 18;
 record_index(aliases) -> 19;
 record_index(mp3_metadata_interval) -> 20;
+record_index(threadpool_size) -> 21;
 record_index(Key) -> error({unknown_config_key, Key}).
 
 %% ------------------------------------------------------------------
