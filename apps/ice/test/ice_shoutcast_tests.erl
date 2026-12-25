@@ -51,3 +51,38 @@ tls_listener_test() ->
         ?assertEqual(pong, ice_mount:ping(<<"/tls">>)),
         ssl:close(S)
     end).
+
+%% Icecast's names: <ssl> on the socket, <ssl-certificate> and
+%% <ssl-allowed-ciphers> at the top level. A TLS source connects
+%% through them.
+icecast_ssl_names_test() ->
+    Cert = ice_test_helpers:self_signed_cert(),
+    Config = [{listen_socket, [{port, 0}, {'bind-address', "127.0.0.1"}, {ssl, "1"}]},
+              {'ssl-certificate', Cert},
+              {'ssl-allowed-ciphers', "TLS_AES_128_GCM_SHA256"}],
+    ice_test_helpers:with_station(Config, fun() ->
+        {ok, S} = ssl:connect({127, 0, 0, 1}, ice_test_helpers:port(),
+                              [binary, {active, false}, {verify, verify_none}], 3000),
+        ok = ssl:send(S, ["SOURCE /tls ICE/1.0\r\nAuthorization: Basic ",
+                          ice_test_helpers:b64("source:hackme"), "\r\n\r\n"]),
+        ?assertMatch({ok, <<"HTTP/1.0 200 OK", _/binary>>}, ssl:recv(S, 0, 2000)),
+        ?assertEqual(pong, ice_mount:ping(<<"/tls">>)),
+        ssl:close(S)
+    end).
+
+%% A <ssl> listener with no certificate is refused, and the reason names
+%% the missing file, rather than the listener starting unencrypted or
+%% failing on an empty path.
+ssl_without_certificate_test() ->
+    Config = ice_test_helpers:write_config(
+               [{listen_socket, [{port, 0}, {'bind-address', "127.0.0.1"}, {ssl, "1"}]}]),
+    {ok, _} = ice_config:load(Config),
+    %% a listener that cannot listen makes its init fail, with the reason
+    R = (catch gen_server:start_link(ice_listener, #{tls => "1", bind_address => "127.0.0.1"}, [])),
+    ?assertMatch({error, {{tls_no_certificate, _}, _}}, R),
+    ?assertNotMatch({error, {{options, _}, _}}, R),
+    ?assertNotMatch({error, {{certfile, _}, _}}, R),
+    %% the reason names the element the operator needs
+    {error, {{tls_no_certificate, Why}, _}} = R,
+    ?assertNotEqual(nomatch, binary:match(iolist_to_binary(Why), <<"ssl-certificate">>)),
+    {ok, _} = ice_config:load(ice_test_helpers:write_config([])).

@@ -139,7 +139,7 @@ render(Overrides) ->
      {"limits", ["clients", "sources", "queue-size", "client-timeout", "header-timeout",
                  "source-timeout", "burst-on-connect", "burst-size"]},
      {"paths", ["basedir", "logdir", "pidfile", "webroot", "adminroot", "allow-ip", "deny-ip",
-                "tls-certificate", "tls-allowed-ciphers", "alias"]}]).
+                "tls-certificate", "tls-allowed-ciphers", "ssl-certificate", "ssl-allowed-ciphers", "alias"]}]).
 
 render(Overrides, LogDir, Web, Admin) ->
     %% Only scalar top-level overrides are nested into their block; a block

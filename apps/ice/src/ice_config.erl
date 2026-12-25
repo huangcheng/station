@@ -165,7 +165,7 @@ fold_root(#xmlElement{name = 'http-headers', content = C}, S) ->
 fold_root(#xmlElement{name = mount, attributes = A, content = C}, S) ->
     S#ice_config{mounts = S#ice_config.mounts ++ [mount_block(A, C)]};
 fold_root(#xmlElement{name = paths, content = C}, S) ->
-    S#ice_config{paths = kv(C), aliases = aliases(C)};
+    S#ice_config{paths = icecast_ssl_names(kv(C)), aliases = aliases(C)};
 fold_root(#xmlElement{name = logging, content = C}, S) ->
     S#ice_config{logging = integers(kv(C))};
 fold_root(#xmlElement{name = security, content = C}, S) ->
@@ -247,6 +247,17 @@ fold_mount(#xmlElement{name = 'http-headers', content = C}, M) ->
     M#{http_headers => headers(C)};
 fold_mount(#xmlElement{name = Name, content = C}, M) ->
     M#{tag_to_atom(Name) => text(C)}.
+
+%% Icecast names its TLS files <ssl-certificate> and
+%% <ssl-allowed-ciphers>; the listener reads tls_certificate and
+%% tls_allowed_ciphers. Both names are accepted, and an explicit tls-*
+%% wins.
+icecast_ssl_names(Paths) ->
+    Renamed = maps:fold(fun(ssl_certificate, V, Acc) -> Acc#{tls_certificate => V};
+                           (ssl_allowed_ciphers, V, Acc) -> Acc#{tls_allowed_ciphers => V};
+                           (K, V, Acc) -> Acc#{K => V}
+                        end, #{}, Paths),
+    maps:merge(Paths, Renamed).
 
 security(C) ->
     Change = [kv(E#xmlElement.content) || #xmlElement{name = 'changeowner', content = _} = E <- elements(C)],

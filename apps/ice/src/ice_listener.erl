@@ -105,6 +105,12 @@ bind_opt(Str) ->
 tls_opts(_Props) ->
     Paths = ice_config:get(paths),
     Cert = maps:get(tls_certificate, Paths, undefined),
+    %% A <ssl> listener with no certificate is refused, and says why,
+    %% rather than passing an undefined file to ssl:listen.
+    case Cert of
+        undefined -> error({tls_no_certificate, "a <ssl> listen-socket needs a certificate: <ssl-certificate> under <paths>"});
+        _ -> ok
+    end,
     Ciphers = maps:get(tls_allowed_ciphers, Paths, undefined),
     Base = [binary, {packet, raw}, {active, false}, {reuseaddr, true}, {backlog, 1024},
             {certfile, unicode:characters_to_list(Cert)}],
