@@ -10,7 +10,9 @@
 
 %% The first YP touch is 5 s after add, by protocol; allow for it.
 yp_test_() ->
-    {timeout, 40, {"add, touch and remove", fun add_touch_remove/0}}.
+    [{timeout, 40, {"add, touch and remove", fun add_touch_remove/0}},
+     {timeout, 20, {"no-yp keeps a public mount off the directory", fun no_yp_keeps_a_mount_off/0}},
+     {timeout, 20, {"no-yp of 1 lets a public mount list", fun no_yp_one_lists/0}}].
 
 -define(TOUCH, "1").
 
@@ -125,13 +127,46 @@ add_touch_remove() ->
         ?assertEqual(<<"7">>, maps:get(<<"sid">>, Remove))
     end).
 
+%% Icecast's rule (cfgfile.c:730): <no-yp>0</no-yp> sets the sentinel
+%% that means never list; any other value clears it. So a public mount
+%% with no-yp 0 is not listed, whatever <public> says.
+no_yp_keeps_a_mount_off() ->
+    Dir = start_directory(["Sid: 1"]),
+    Mount = [{'mount-name', "/quiet"}, {public, "1"}, {'no-yp', "0"}],
+    ice_test_helpers:with_station([{directory, [{yp_url, Dir}]}, {'source-password', "pw"}, {mount, Mount}], fun() ->
+        {ok, S} = ice_test_helpers:source(<<"/quiet">>, #{<<"ice-public">> => <<"1">>}),
+        %% no add post reaches the directory; a touch of an earlier mount
+        %% is not this mount's listing
+        receive
+            {dir_post, #{<<"action">> := <<"add">>, <<"mount">> := <<"/quiet">>}} = P ->
+                error({listed, P})
+        after 800 -> ok
+        end,
+        gen_tcp:close(S)
+    end).
+
+no_yp_one_lists() ->
+    Dir = start_directory(["Sid: 1"]),
+    Mount = [{'mount-name', "/loud"}, {public, "1"}, {'no-yp', "1"}],
+    ice_test_helpers:with_station([{directory, [{yp_url, Dir}]}, {'source-password', "pw"}, {mount, Mount}], fun() ->
+        {ok, S} = ice_test_helpers:source(<<"/loud">>, #{}),
+        Add = await_post(<<"add">>, 100),
+        ?assertEqual(<<"/loud">>, maps:get(<<"mount">>, Add)),
+        gen_tcp:close(S)
+    end).
+
 private_not_listed_test() ->
     Dir = start_directory(["Sid: 1"]),
     Mount = [{'mount-name', "/live"}, {public, "0"}],
     ice_test_helpers:with_station([{directory, [{yp_url, Dir}]}, {'source-password', "pw"}, {mount, Mount}], fun() ->
         {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
-        timer:sleep(300),
-        ?assertEqual([], posts()),
+        %% not listed means no add for this mount; a remove from an
+        %% earlier test's teardown is not its listing
+        receive
+            {dir_post, #{<<"action">> := <<"add">>, <<"mount">> := <<"/live">>}} = P ->
+                error({listed, P})
+        after 800 -> ok
+        end,
         gen_tcp:close(S)
     end).
 

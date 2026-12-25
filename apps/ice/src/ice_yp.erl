@@ -100,7 +100,10 @@ directories() ->
 public(Mount) ->
     Source = ice_stats:get({source, Mount}, <<"ice-public">>),
     case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
-        {ok, #{public := "0"}} -> false;
+        %% Icecast's <no-yp> (cfgfile.c:730): a value of 0 sets the
+        %% sentinel that means never list, whatever <public> or the
+        %% source says; any other value clears it.
+        {ok, #{no_yp := "0"}} -> false;
         {ok, #{public := "1"}} -> true;
         _ ->
             case Source of
