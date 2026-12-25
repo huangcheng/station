@@ -23,6 +23,7 @@ api_test_() ->
      {timeout, 30, {"a file is deleted into the trash, listed, and restored", fun delete_trash_restore/0}},
      {timeout, 20, {"a zip member is refused with 409, an unknown ref is 404", fun delete_refusals/0}},
      {timeout, 20, {"the error log and the audit trail are served, newest first", fun logs_and_audit/0}},
+     {timeout, 20, {"a track with a title outside Latin-1 is served", fun unicode_titles/0}},
      {timeout, 20, {"a bridge that does not answer does not hold the request", fun silent_bridge_does_not_stall/0}},
      {timeout, 20, {"skip asks the bridge to move on, and 404 for an unknown playlist", fun skip_asks_the_bridge/0}}].
 
@@ -290,6 +291,23 @@ skip_asks_the_bridge() ->
         after
             Bridge ! stop, unregister(playout_instances)
         end
+    end).
+
+%% The library is not only English: a title or an artist in Chinese,
+%% or any script, is served as JSON. list_to_binary takes bytes 0-255 and
+%% raised on a codepoint list; the real library's titles found it.
+unicode_titles() ->
+    with_api(fun(Port) ->
+        Title = unicode:characters_to_list("至冬 Snezhnaya"),
+        Artist = unicode:characters_to_list("HOYO-MiX"),
+        Ref = unicode:characters_to_list("/lib/被雪覆盖的轨道交通对话框.flac"),
+        ok = ice_playlists_store:set_tracks([#track{ref = Ref, title = Title, artist = Artist, genre = "OST"}]),
+        {200, [T]} = req(Port, "GET", "/library/tracks", "", token()),
+        ?assertEqual(<<"至冬 Snezhnaya"/utf8>>, maps:get(<<"title">>, T)),
+        ?assertEqual(<<"HOYO-MiX"/utf8>>, maps:get(<<"artist">>, T)),
+        ?assertEqual(<<"/lib/被雪覆盖的轨道交通对话框.flac"/utf8>>, maps:get(<<"ref">>, T)),
+        {200, Artists} = req(Port, "GET", "/library/artists", "", token()),
+        ?assert(lists:member(<<"hoyo-mix">>, Artists))
     end).
 
 %% ---- helpers ----

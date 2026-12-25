@@ -151,7 +151,7 @@ audit(Action, Target) -> audit(Action, Target, null).
 %% an unaudited deletion is worse than a refused one.
 audit(Action, Target, Detail) ->
     Row = #{<<"at">> => erlang:system_time(second), <<"action">> => atom_to_binary(Action, utf8),
-            <<"target">> => list_to_binary(Target), <<"detail">> => detail(Detail)},
+            <<"target">> => unicode:characters_to_binary(Target), <<"detail">> => detail(Detail)},
     case filelib:ensure_dir(audit_file()) of
         ok -> file:write_file(audit_file(), [[json:encode(Row), $\n]], [append, sync]);
         Error -> Error

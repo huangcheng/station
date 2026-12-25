@@ -86,6 +86,14 @@ services:
     build:
       context: ..
       dockerfile: console/Dockerfile
+      # A host that cannot reach Docker Hub sets these in a compose
+      # override, to base images it already holds.
+      args:
+        NODE_IMAGE: ${CONSOLE_NODE_IMAGE:-node:22-alpine}
+        PYTHON_IMAGE: ${CONSOLE_PYTHON_IMAGE:-python:3.12-slim}
+        UV_IMAGE: ${CONSOLE_UV_IMAGE:-ghcr.io/astral-sh/uv:latest}
+        NPM_REGISTRY: ${CONSOLE_NPM_REGISTRY:-}
+        PIP_INDEX_URL: ${CONSOLE_PIP_INDEX_URL:-}
     image: station-console:local
     pull_policy: never
     container_name: station-console
@@ -93,6 +101,7 @@ services:
       STATION_URL: http://station:9100
       STATION_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
       SESSION_SECRET: ${STATION_SESSION_SECRET}
+      CONSOLE_USERNAME: ${CONSOLE_USERNAME:-admin}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       OTEL_SERVICE_NAME: station-console
     networks: [station-internal, caddy-net]

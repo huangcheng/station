@@ -236,10 +236,10 @@ library_roots(_) -> {405, err(method_not_allowed, <<"use GET or PUT">>)}.
 valid_root(R) when is_binary(R) -> filelib:is_dir(binary_to_list(R));
 valid_root(_) -> false.
 
-roots_json({ok, Roots}) -> #{<<"roots">> => [list_to_binary(R) || R <- Roots]}.
+roots_json({ok, Roots}) -> #{<<"roots">> => [bin(R) || R <- Roots]}.
 
 library(<<"problems">>, _) ->
-    {200, [#{<<"ref">> => list_to_binary(R), <<"reason">> => Reason, <<"at">> => At}
+    {200, [#{<<"ref">> => bin(R), <<"reason">> => Reason, <<"at">> => At}
            || #{ref := R, reason := Reason, at := At} <- ice_playlists_store:problems()]};
 library(<<"genres">>, _) -> {200, distinct(#track.genre)};
 library(<<"artists">>, _) -> {200, distinct(#track.artist)};
@@ -255,17 +255,17 @@ library(_, _) -> {404, err(<<"not_found">>, <<"no such library view">>)}.
 delete_track(Ref) ->
     case ice_maintenance:delete(Ref) of
         {ok, #{id := Id, path := Path}} ->
-            {200, #{<<"id">> => Id, <<"path">> => list_to_binary(Path)}};
+            {200, #{<<"id">> => Id, <<"path">> => bin(Path)}};
         {error, not_found} -> {404, err(not_found, <<"no such track">>)};
         {error, {zip_member, Archive}} ->
-            {409, err(zip_member, [<<"one member cannot leave its archive: ">>, list_to_binary(Archive)])};
+            {409, err(zip_member, [<<"one member cannot leave its archive: ">>, bin(Archive)])};
         {error, {storage, Reason}} ->
             {507, err(storage, iolist_to_binary(io_lib:format("~w", [Reason])))}
     end.
 
 trash_json() ->
     {ok, Rows} = ice_playlists_store:trash(),
-    [#{<<"id">> => Id, <<"ref">> => list_to_binary(Ref), <<"at">> => At}
+    [#{<<"id">> => Id, <<"ref">> => bin(Ref), <<"at">> => At}
      || #trashed_file{id = Id, ref = Ref, at = At} <- Rows].
 
 empty_trash() ->
@@ -334,9 +334,9 @@ present(#playlist{name = N, order = O}) ->
     Entries = ice_playlists_store:entries(N),
     Resolved = length(ice_playlists_store:resolve(N)),
     Mount = "/" ++ N,
-    #{<<"name">> => list_to_binary(N), <<"mount">> => list_to_binary(Mount),
+    #{<<"name">> => bin(N), <<"mount">> => bin(Mount),
       <<"order">> => atom_to_binary(O, utf8),
-      <<"entries">> => [#{<<"type">> => atom_to_binary(T, utf8), <<"value">> => list_to_binary(V)} || {T, V} <- Entries],
+      <<"entries">> => [#{<<"type">> => atom_to_binary(T, utf8), <<"value">> => bin(V)} || {T, V} <- Entries],
       <<"tracks">> => Resolved,
       <<"status">> => status(Resolved, mount_playing(Mount)),
       <<"listeners">> => listeners(Mount),
@@ -378,7 +378,7 @@ now_playing(Name) ->
             receive
                 {now, Ref, none} -> null;
                 {now, Ref, #{ref := R, title := T} = Now} ->
-                    #{<<"ref">> => list_to_binary(R), <<"title">> => text(T),
+                    #{<<"ref">> => bin(R), <<"title">> => text(T),
                       <<"artist">> => text(maps:get(artist, Now, undefined)),
                       <<"since_ms">> => maps:get(since_ms, Now, 0)}
             %% short: the answer is a local message round trip, and a
@@ -389,11 +389,17 @@ now_playing(Name) ->
     end.
 
 track_json(#track{ref = R, title = T, artist = A, album = B, genre = G, track_no = N}) ->
-    #{<<"ref">> => list_to_binary(R), <<"title">> => text(T), <<"artist">> => text(A),
+    #{<<"ref">> => bin(R), <<"title">> => text(T), <<"artist">> => text(A),
       <<"album">> => text(B), <<"genre">> => text(G), <<"track_no">> => N}.
 
 text(undefined) -> null;
-text(S) -> list_to_binary(S).
+text(S) -> bin(S).
+
+%% A string from the library or the operator as UTF-8. list_to_binary
+%% takes bytes 0-255 only, and raised on a title in Chinese, which is a
+%% list of codepoints; this takes either.
+bin(S) when is_binary(S) -> S;
+bin(S) -> unicode:characters_to_binary(S).
 
 distinct(Index) ->
     Values = [normal(element(Index, T)) || T <- ice_playlists_store:tracks(),
