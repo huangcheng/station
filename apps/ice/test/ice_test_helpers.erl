@@ -135,7 +135,7 @@ render(Overrides) ->
 %% Children of these blocks may be given at the top level; they are nested.
 -define(BLOCKS,
     [{"logging", ["loglevel", "logsize", "logarchive", "accesslog", "errorlog", "playlistlog"]},
-     {"authentication", ["source-password", "relay-password", "admin-user", "admin-password"]},
+     {"authentication", ["source-password", "relay-password", "relay-user", "admin-user", "admin-password"]},
      {"limits", ["clients", "sources", "queue-size", "client-timeout", "header-timeout",
                  "source-timeout", "burst-on-connect", "burst-size"]},
      {"paths", ["basedir", "logdir", "pidfile", "webroot", "adminroot", "allow-ip", "deny-ip",

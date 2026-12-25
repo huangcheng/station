@@ -185,6 +185,8 @@ fold_auth(#xmlElement{name = 'source-password', content = C}, S) ->
     auth(S, source_password, text(C));
 fold_auth(#xmlElement{name = 'relay-password', content = C}, S) ->
     auth(S, relay_password, text(C));
+fold_auth(#xmlElement{name = 'relay-user', content = C}, S) ->
+    auth(S, relay_user, text(C));
 fold_auth(#xmlElement{name = 'admin-user', content = C}, S) ->
     auth(S, admin_user, text(C));
 fold_auth(#xmlElement{name = 'admin-password', content = C}, S) ->

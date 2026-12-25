@@ -123,3 +123,27 @@ relay_credentials_test() ->
         after 3000 -> error(no_upstream_request)
         end
     end).
+
+%% Icecast's <relay-user> and <relay-password> are the credentials a
+%% relay uses when it names none of its own.
+relay_user_default_test() ->
+    Self = self(),
+    {ok, Listen} = gen_tcp:listen(0, [binary, {packet, raw}, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(Listen),
+    spawn(fun() ->
+        {ok, S} = gen_tcp:accept(Listen),
+        {ok, Req} = gen_tcp:recv(S, 0, 2000),
+        Self ! {req, Req},
+        gen_tcp:send(S, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n"),
+        receive stop -> ok after 5000 -> ok end
+    end),
+    Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/r"}, {'local-mount', "/l"}],
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"},
+                                   {relay, Relay}], fun() ->
+        receive
+            {req, Req} ->
+                ?assertNotEqual(nomatch, binary:match(Req,
+                    <<"Authorization: Basic ", (base64:encode("feeder:pw"))/binary>>))
+        after 3000 -> error(no_upstream_request)
+        end
+    end).

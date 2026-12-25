@@ -72,13 +72,22 @@ sup_start(_Node, Props) ->
         E -> E
     end.
 
+relay_default(Key) ->
+    Auth = ice_config:get(auth),
+    case maps:get(Key, Auth, undefined) of
+        undefined -> undefined;
+        V -> unicode:characters_to_list(V)
+    end.
+
 from_props(Props) ->
     R = #relay{server = maps:get(server, Props, "127.0.0.1"),
                port = maps:get(port, Props, 8000),
                mount = bin(maps:get(mount, Props, "/")),
                local_mount = bin(maps:get(local_mount, Props, maps:get(mount, Props, "/"))),
-               username = maps:get(username, Props, undefined),
-               password = maps:get(password, Props, undefined),
+               %% A relay that names no credentials uses the station's
+               %% <relay-user> and <relay-password>, as Icecast's do.
+               username = maps:get(username, Props, relay_default(relay_user)),
+               password = maps:get(password, Props, relay_default(relay_password)),
                shoutcast_metadata = flag(maps:get(relay_shoutcast_metadata, Props, "1")),
                on_demand = flag(maps:get(on_demand, Props, "0"))},
     R.
