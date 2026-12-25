@@ -11,7 +11,9 @@ instance_test_() ->
     [{timeout, 40, {"two instances, two mounts", fun two_instances_two_mounts/0}},
      {timeout, 40, {"delete stops only that mount", fun delete_stops_only_that_mount/0}},
      {timeout, 20, {"empty playlist does not mount", fun empty_playlist_does_not_mount/0}},
-     {timeout, 40, {"current track finishes on replace", fun current_track_finishes_on_replace/0}}].
+     {timeout, 40, {"current track finishes on replace", fun current_track_finishes_on_replace/0}},
+     {timeout, 60, {"with PLAYOUT_DIR set, the single mount and a playlist's mount are both on air",
+                    fun single_and_playlist_both_on_air/0}}].
 
 %% Two playlists over distinct tracks: two mounts, each streaming, and
 %% the two streams are not the same audio.
@@ -78,11 +80,31 @@ current_track_finishes_on_replace() ->
         gen_tcp:close(S)
     end).
 
+%% The production shape: PLAYOUT_DIR streams the single mount, and a
+%% playlist streams its own beside it. The bridge used to start only
+%% without PLAYOUT_DIR, so on a real host no playlist ever mounted.
+single_and_playlist_both_on_air() ->
+    with_playlists(fun(Port, Dir) ->
+        {A, _} = two_dirs(Dir),
+        ok = playout_instances:playlist_changed("beside", sorted, A),
+        await_mounts(Port, ["/beside"]),
+        ok = playout_test_helpers:await_mount(),
+        ?assert(is_pid(ice_mount:whereis_mount(<<"/playout">>))),
+        ?assert(is_pid(ice_mount:whereis_mount(<<"/beside">>))),
+        ?assertEqual(["beside"], playout_instances:which_children())
+    end, #{dir => "set"}).
+
 %% ---- helpers ----
 
 %% A station and playout in playlist mode: no PLAYOUT_DIR, so the
 %% single instance stays idle and only the instances run.
 with_playlists(Fun) ->
+    with_playlists(Fun, #{}).
+
+%% Extra is applied before playout boots: #{dir => "set"} gives the
+%% production shape, where PLAYOUT_DIR streams the single mount beside
+%% the playlists' mounts.
+with_playlists(Fun, Extra) ->
     Dir = playout_test_helpers:tmpdir("playlists"),
     %% A port chosen up front: the station boots on it and the instances
     %% connect to it. ice_test_helpers:port() only reports a running
@@ -93,8 +115,14 @@ with_playlists(Fun) ->
         %% Load first: the .app.src's defaults would override these otherwise.
         application:load(playout),
         Old = [{K, application:get_env(playout, K)} || K <- [dir, url, mount, password, admin_password, order, scan_ms]],
-        [application:set_env(playout, K, V) || {K, V} <- [{dir, undefined}, {url, "http://127.0.0.1:" ++ integer_to_list(Port)},
-                                                        {password, "pw"}, {admin_password, "pw"}, {order, sorted}, {scan_ms, 500}]],
+        Env0 = [{dir, undefined}, {url, "http://127.0.0.1:" ++ integer_to_list(Port)},
+                {password, "pw"}, {admin_password, "pw"}, {order, sorted}, {scan_ms, 500}],
+        %% the single mount, when the test asks for it, plays the same library
+        Env = case maps:get(dir, Extra, undefined) of
+                  "set" -> lists:keyreplace(dir, 1, Env0, {dir, Dir});
+                  _ -> Env0
+              end,
+        [application:set_env(playout, K, V) || {K, V} <- Env],
         try
             {ok, _} = application:ensure_all_started(playout),
             %% the config hook's message: the scanner scans this root

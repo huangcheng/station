@@ -30,8 +30,14 @@ playlist_children() ->
         #{id => playout_scanner, start => {playout_scanner, start_link, []}}
     ].
 
+%% The single mount and the playlists are not alternatives: a real host
+%% streams PLAYOUT_DIR on one mount and its playlists on others. So the
+%% bridge runs beside the single instance, and the scanner serves both.
 children() ->
     [
+        #{id => playout_instances_sup, start => {playout_instances_sup, start_link, []},
+          type => supervisor},
+        #{id => playout_instances, start => {playout_instances, start_link, []}},
         #{id => playout_queue, start => {playout_queue, start_link, []}},
         #{id => playout_encoder, start => {playout_encoder, start_link, []}},
         #{id => playout_source, start => {playout_source, start_link, []}},
