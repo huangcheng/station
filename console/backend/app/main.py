@@ -57,7 +57,7 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
     # the station outside the request's trace.
     app.state.tracer = tracer_provider if tracer_provider is not None else telemetry.configure(settings)
     app.state.station = Station(settings.station_url, settings.admin_password)
-    app.state.auth = Auth(app.state.station, settings.session_secret)
+    app.state.auth = Auth(app.state.station, settings.session_secret, settings.username)
     app.include_router(proxy_router)
 
     @app.get("/api/health")
@@ -67,16 +67,17 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
     @app.post("/api/login")
     async def login(request: Request, response: Response) -> Response:
         body = await request.json()
+        username = body.get("username", "")
         password = body.get("password", "")
         try:
-            ok = await app.state.auth.sign(password)
+            ok = await app.state.auth.sign(username, password)
         except Exception as e:  # noqa: BLE001
             reply = station_error(e)
             if isinstance(reply, JSONResponse):
                 return reply
             raise e
         if not ok:
-            return JSONResponse(status_code=401, content={"error": "bad_password"})
+            return JSONResponse(status_code=401, content={"error": "bad_credentials"})
         set_cookie(response, app.state.auth.issue(), secure=request.url.scheme == "https")
         response.status_code = 204
         return response

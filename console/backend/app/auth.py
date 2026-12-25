@@ -21,8 +21,9 @@ MAX_AGE = 8 * 60 * 60  # eight hours
 
 
 class Auth:
-    def __init__(self, station: Station, secret: str):
+    def __init__(self, station: Station, secret: str, username: str = "admin"):
         self._station = station
+        self._username = username
         self._serializer = URLSafeTimedSerializer(secret, salt=COOKIE)
         # Tokens signed out: a signed token is otherwise valid until it
         # expires, so signing out must refuse it here, not just clear
@@ -51,10 +52,15 @@ class Auth:
         except (BadSignature, SignatureExpired):
             return False
 
-    async def sign(self, password: str) -> bool:
-        """True when the password is the one configured and the station
-        accepts it. The comparison is in constant time."""
-        if not hmac.compare_digest(password, self._station._headers["Authorization"][len("Bearer "):]):
+    async def sign(self, username: str, password: str) -> bool:
+        """True when the name and the password are the ones configured and
+        the station accepts the password. Both halves are compared, in
+        constant time, whatever the other half was: the answer must not
+        say which one was wrong. The station is asked only once both
+        match, so a wrong name or password never reaches it."""
+        name_ok = hmac.compare_digest(username, self._username)
+        password_ok = hmac.compare_digest(password, self._station.password)
+        if not (name_ok and password_ok):
             return False
         r = await self._station.get("/playlists")
         return r.status_code == 200

@@ -22,6 +22,7 @@ def settings_for(station_url: str) -> Settings:
         "STATION_URL": station_url,
         "STATION_ADMIN_PASSWORD": PASSWORD,
         "SESSION_SECRET": "test-secret-test-secret-test-secret",
+        "CONSOLE_USERNAME": "cheng",
     })
 
 

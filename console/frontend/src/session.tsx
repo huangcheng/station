@@ -5,8 +5,9 @@ export type SessionState = "loading" | "anonymous" | "signed-in"
 
 type SessionValue = {
   state: SessionState
-  /** Prove the password to the console; true when it was accepted. */
-  login: (password: string) => Promise<boolean>
+  /** Prove the name and the password to the console; true when they
+   * were accepted. */
+  login: (username: string, password: string) => Promise<boolean>
   logout: () => Promise<void>
   /** The API calls, bound to the session: a lost session flips it. */
   get: <T>(path: string) => Promise<T>
@@ -44,9 +45,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(
     () => ({
       state,
-      async login(password) {
+      async login(username, password) {
         try {
-          await api.post("/api/login", { password })
+          await api.post("/api/login", { username, password })
           set("signed-in")
           return true
         } catch {

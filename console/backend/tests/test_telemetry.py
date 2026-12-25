@@ -53,7 +53,7 @@ def test_the_station_call_is_a_child_of_the_request_span(span_keeper):
     fake.start()
     try:
         with TestClient(create_app(settings_for(fake.url))) as c:
-            c.post("/api/login", json={"password": PASSWORD})
+            c.post("/api/login", json={"username": "cheng", "password": PASSWORD})
             c.get("/api/playlists")
     finally:
         fake.stop()
@@ -85,7 +85,7 @@ def test_under_a_real_async_server_the_station_call_is_a_child(span_keeper):
 
         async def go():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://c") as c:
-                await c.post("/api/login", json={"password": PASSWORD})
+                await c.post("/api/login", json={"username": "cheng", "password": PASSWORD})
                 r = await c.get("/api/playlists")
                 assert r.status_code == 200
 
@@ -124,7 +124,7 @@ def test_under_uvicorn_the_station_call_is_a_child(span_keeper):
             time.sleep(0.1)
     try:
         with httpx.Client(base_url=f"http://127.0.0.1:{port}") as c:
-            c.post("/api/login", json={"password": PASSWORD})
+            c.post("/api/login", json={"username": "cheng", "password": PASSWORD})
             assert c.get("/api/playlists").status_code == 200
     finally:
         server.should_exit = True

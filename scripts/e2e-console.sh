@@ -104,7 +104,7 @@ for _ in $(seq 1 40); do
 done
 [ "$code" = "401" ] || die "the station's API never answered on $API_PORT"
 (cd "$ROOT/console/backend" && STATION_URL="http://127.0.0.1:$API_PORT" STATION_ADMIN_PASSWORD="$PASS" \
-    SESSION_SECRET="$SESSION_SECRET" OTEL_EXPORTER_OTLP_ENDPOINT= \
+    SESSION_SECRET="$SESSION_SECRET" CONSOLE_USERNAME=cheng OTEL_EXPORTER_OTLP_ENDPOINT= \
     nohup uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$CONSOLE_PORT" \
     </dev/null >"$WORK/console.log" 2>&1 &)
 for _ in $(seq 1 40); do
@@ -121,14 +121,17 @@ rm -f "$WORK/jar"
 ok "401 on every route"
 
 say "2. a wrong password is refused, and never echoed"
-code=$(console POST /api/login '{"password":"not-it"}')
+code=$(console POST /api/login '{"username":"cheng","password":"not-it"}')
 [ "$code" = "401" ] || die "a wrong password answered $code"
 grep -q "not-it" "$WORK/body" && die "the wrong password was echoed back"
 grep -qi "not-it" "$WORK/console.log" && die "the wrong password reached the console's log"
-ok "refused with 401, the password nowhere in the answer or the log"
+code=$(console POST /api/login "{\"username\":\"someone-else\",\"password\":\"$PASS\"}")
+[ "$code" = "401" ] || die "a wrong username answered $code"
+[ "$(console GET /api/session)" = "401" ] || die "a wrong username still got a session"
+ok "refused with 401, the password nowhere in the answer or the log; a wrong name refused too"
 
 say "3. the right password signs in"
-code=$(console POST /api/login "{\"password\":\"$PASS\"}")
+code=$(console POST /api/login "{\"username\":\"cheng\",\"password\":\"$PASS\"}")
 [ "$code" = "204" ] || die "sign-in answered $code: $(body)"
 grep -q "HttpOnly" "$WORK/jar" || die "the session cookie is not HttpOnly"
 [ "$(console GET /api/session)" = "200" ] || die "the session was not accepted after sign-in"

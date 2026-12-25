@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router"
 import { Radio, Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -24,23 +24,30 @@ export const Route = createFileRoute("/login")({
 
 /** Sign-in, in janus's split composition: a deep-ink brand panel beside
  * a short working form. One field: the admin password. */
-function LoginPage() {
+export function LoginPage() {
   const { login, state } = useSession()
   const nav = useNavigate()
-  const { next } = useSearch({ from: "/login" })
+  // strict: false reads the current location, so an optional ?next= needs
+  // no matched route to be looked up by name
+  const { next } = useSearch({ strict: false }) as { next?: string }
+  const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [refused, setRefused] = useState(false)
   const [unreachable, setUnreachable] = useState(false)
   const { theme, toggle } = useTheme()
 
-  if (state === "signed-in" && !refused) void nav({ to: next ?? "/" })
+  // Already signed in and visiting /login: go on in. Its own effect, so
+  // it does not race the navigation a successful submit makes.
+  useEffect(() => {
+    if (state === "signed-in" && !refused) void nav({ to: next ?? "/" })
+  }, [state, refused, next, nav])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setRefused(false)
     setUnreachable(false)
     try {
-      const ok = await login(password)
+      const ok = await login(username, password)
       if (ok) void nav({ to: next ?? "/" })
       else setRefused(true)
     } catch {
@@ -90,19 +97,31 @@ function LoginPage() {
             <p className="text-sm text-muted-foreground">With the station&apos;s admin password.</p>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="password">Admin password</Label>
+            <Label htmlFor="username">Username</Label>
+            <Input
+              id="username"
+              name="username"
+              type="text"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoFocus
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="password">Password</Label>
             <Input
               id="password"
+              name="password"
               type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              autoFocus
             />
           </div>
           {refused && (
             <p role="alert" className="text-sm text-destructive">
-              The admin password is wrong.
+              The name or the password is wrong.
             </p>
           )}
           {unreachable && (
@@ -110,7 +129,7 @@ function LoginPage() {
               The station cannot be reached.
             </p>
           )}
-          <Button type="submit" className={cn("w-full")} disabled={!password}>
+          <Button type="submit" className={cn("w-full")} disabled={!username || !password}>
             Sign in
           </Button>
         </form>

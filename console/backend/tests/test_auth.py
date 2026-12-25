@@ -6,7 +6,7 @@ from tests.fake_station import PASSWORD
 
 
 def test_login_sets_a_signed_cookie_the_browser_cannot_read(client):
-    r = client.post("/api/login", json={"password": PASSWORD})
+    r = client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     assert r.status_code == 204
     cookie = r.headers["set-cookie"]
     assert "station_session=" in cookie
@@ -18,19 +18,19 @@ def test_login_sets_a_signed_cookie_the_browser_cannot_read(client):
 def test_a_wrong_password_is_refused_and_never_echoed(client):
     r = client.post("/api/login", json={"password": "not-it"})
     assert r.status_code == 401
-    assert r.json() == {"error": "bad_password"}
+    assert r.json() == {"error": "bad_credentials"}
     assert "not-it" not in r.text
     assert client.get("/api/session").status_code == 401
 
 
 def test_logout_ends_the_session(client):
-    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     assert client.post("/api/logout").status_code == 204
     assert client.get("/api/session").status_code == 401
 
 
 def test_an_unsigned_cookie_is_refused(client):
-    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     client.cookies.set("station_session", "forged")
     assert client.get("/api/session").status_code == 401
 
@@ -39,7 +39,7 @@ def test_a_station_that_cannot_be_reached_is_502(station):
     station.stop()  # nothing listens there now
     app = create_app(settings_for(station.url))
     with TestClient(app) as c:
-        r = c.post("/api/login", json={"password": PASSWORD})
+        r = c.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     assert r.status_code == 502
     assert r.json()["error"] == "station_unreachable"
     assert r.json()["message"]  # something a browser can show
@@ -65,7 +65,7 @@ def test_pruning_the_revoked_set_keeps_every_live_token_refused(client):
     set only shrinks of tokens the library itself treats as expired."""
     from app import auth as auth_mod
 
-    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     live = client.cookies.get("station_session")
     assert client.post("/api/logout").status_code == 204
     auth = client.app.state.auth
@@ -88,7 +88,7 @@ def test_pruning_the_revoked_set_keeps_every_live_token_refused(client):
 def test_a_tampered_token_is_refused_not_crashing(client):
     """A cookie with a valid signature over other content, or with a bad
     one, is refused; nothing is raised to the route."""
-    client.post("/api/login", json={"password": PASSWORD})
+    client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     good = client.cookies.get("station_session")
     auth = client.app.state.auth
     for bad in (good[:-2] + "aa", good + "x", "", "not-a-token"):
@@ -127,3 +127,25 @@ def test_a_token_past_its_life_leaves_the_revoked_set(station):
         assert auth.verify(fresh) is False
     finally:
         auth_mod.MAX_AGE = saved
+
+
+def test_sign_in_needs_the_username_as_well_as_the_password(client, station):
+    """A password manager fills a name and a password; the console checks
+    both. A wrong or missing name is refused before the station is asked
+    anything, and the answer never says which half was wrong."""
+    calls: list[str] = []
+    station.on_request(lambda headers, path: calls.append(path))
+    client.cookies.clear()
+    refused = {"error": "bad_credentials"}
+
+    wrong_name = client.post("/api/login", json={"username": "admin", "password": PASSWORD})
+    assert wrong_name.status_code == 401 and wrong_name.json() == refused
+    no_name = client.post("/api/login", json={"password": PASSWORD})
+    assert no_name.status_code == 401 and no_name.json() == refused
+    wrong_password = client.post("/api/login", json={"username": "cheng", "password": "nope"})
+    assert wrong_password.status_code == 401 and wrong_password.json() == refused
+    assert calls == [], "a refused sign-in reached the station"
+    assert client.get("/api/session").status_code == 401   # nothing was issued
+
+    right = client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
+    assert right.status_code == 204

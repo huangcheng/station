@@ -17,8 +17,14 @@ import httpx
 class Station:
     def __init__(self, base_url: str, password: str, http: httpx.AsyncClient | None = None):
         self.base_url = base_url.rstrip("/")
+        self._password = password
         self._headers = {"Authorization": f"Bearer {password}"}
         self._http = http
+
+    @property
+    def password(self) -> str:
+        """The configured password, for the service's own checks."""
+        return self._password
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
