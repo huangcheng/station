@@ -136,6 +136,47 @@ under it the call the console made to the station, with the station's
 path and status. Nothing is traced when `OTEL_EXPORTER_OTLP_ENDPOINT` is
 unset, and the console runs fully without it.
 
+### Routing when the console shares the station's hostname
+
+The console can live on the station's own hostname, with the Icecast
+status page moved to `/status`. The console owns a **fixed** set of
+paths, so those are routed to it by name, and everything else falls to
+the station: the stream, the admin API, and every playlist's mount,
+whose name is the operator's to choose.
+
+```
+station.example.com {
+	handle /api/*         { reverse_proxy console:8200 }
+	handle /assets/*      { reverse_proxy console:8200 }
+	handle /login         { reverse_proxy console:8200 }
+	handle /playlists     { reverse_proxy console:8200 }
+	handle /playlists/*   { reverse_proxy console:8200 }
+	handle /library       { reverse_proxy console:8200 }
+	handle /logs          { reverse_proxy console:8200 }
+	handle /maintenance   { reverse_proxy console:8200 }
+	handle /favicon.svg   { reverse_proxy console:8200 }
+	handle /icons.svg     { reverse_proxy console:8200 }
+	handle /              { reverse_proxy console:8200 }
+	handle /stream*       { reverse_proxy station:8000 }
+	handle /admin/*       { reverse_proxy station:8000 }
+	handle /status        {
+		rewrite * /status.xsl
+		reverse_proxy station:8000
+	}
+	handle                { reverse_proxy station:8000 }
+}
+```
+
+Do not route the station by name and give the console the remainder: a
+playlist's mount is not known in advance, and the console would answer
+for it. Keep the console's path list in step with its pages.
+
+A host that cannot reach Docker Hub, PyPI or npm builds the console with
+its own base images and mirrors: set `CONSOLE_NODE_IMAGE`,
+`CONSOLE_PYTHON_IMAGE`, `CONSOLE_UV_IMAGE`, `CONSOLE_NPM_REGISTRY` and
+`CONSOLE_PIP_INDEX_URL` in `.env`. Unset, the build uses the public
+registries.
+
 ## Check
 
 ```bash
