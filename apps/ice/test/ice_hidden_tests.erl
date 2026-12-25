@@ -78,3 +78,27 @@ collect(S, Acc, Dead) ->
                 _ -> Acc
             end
     end.
+
+%% The marker goes with its mount: a mount that goes down and comes back
+%% without <hidden> is visible again, not still hidden from before.
+hidden_does_not_outlive_the_mount_test() ->
+    Ms = [{mount, [{'mount-name', "/s"}, {hidden, "1"}]}],
+    with_station(Ms, fun() ->
+        {ok, _} = ice_test_helpers:source(<<"/s">>, #{}),
+        ice_test_helpers:await(fun() -> ice_stats:hidden(<<"/s">>) end, true, 100),
+        ?assertEqual([], ice_stats:sources()),
+        %% the mount goes down: the marker must go with it
+        gen_server:call(ice_stats, {source_down, <<"/s">>}),
+        ?assertNot(ice_stats:hidden(<<"/s">>))
+    end).
+
+%% A mount that is hidden on one attach and not on the next is visible
+%% the second time.
+unhidden_on_remount_test() ->
+    with_station([{mount, [{'mount-name', "/s"}]}], fun() ->
+        ice_stats:hide(<<"/s">>),
+        {ok, S} = ice_test_helpers:source(<<"/s">>, #{}),
+        ice_test_helpers:await(fun() -> ice_stats:all_sources() end, [<<"/s">>], 100),
+        ?assertEqual([<<"/s">>], ice_stats:sources()),
+        gen_tcp:close(S)
+    end).

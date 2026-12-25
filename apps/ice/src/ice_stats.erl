@@ -376,6 +376,9 @@ handle_call({apply_source, Mount, Counters, Props}, _From, State) ->
     {reply, ok, State};
 handle_call({source_down, Mount}, _From, State) ->
     ets:delete(?TABLE, Mount),
+    %% the hidden marker goes with the mount, so a remount without
+    %% <hidden> is visible
+    ets:delete(?TABLE, {hidden, Mount}),
     [ets:delete(?TABLE, {K, Mount}) || K <- [listeners, listener_peak, slow_listeners,
                                                      bytes_read, bytes_sent, stream_start]],
     {reply, ok, State};
