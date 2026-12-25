@@ -253,6 +253,16 @@ init([Mount, Source, Props0, Kind]) ->
     Props = apply_mount_overrides(Mount, Props0),
     #{burst_size := Burst} = ice_config:get(limits),
     ok = ice_stats:source_up(Mount, Props, Kind),
+    %% <hidden>: off the public pages, still streaming. Decided here, at
+    %% attach, so a remount reads its own setting.
+    Hidden = case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
+                 {ok, #{hidden := "1"}} -> true;
+                 _ -> false
+             end,
+    case Hidden of
+        true -> ice_stats:hide(Mount);
+        false -> ice_stats:unhide(Mount)
+    end,
     ice_hooks:mount_up(Mount, self(), Props, portable_settings(Mount)),
     Dump = open_dump(Mount),
     erlang:monitor(process, Source),

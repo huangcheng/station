@@ -14,6 +14,7 @@
 -export([start_link/0, stop/0, code_change/3]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
+-export([hide/1, unhide/1, all_sources/0, hidden/1]).
 -export([get_source/1, apply_source/3]).
 -export([icestats/0, sources/0, listenurl/1, source_tags/1, global_tags/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -106,8 +107,24 @@ source_ip(Mount, Ip) ->
     source_set(Mount, <<"source_ip">>, Ip).
 
 -spec sources() -> [binary()].
+%% Mounts on air, as the public sees them: a hidden mount is not here.
 sources() ->
+    [Mount || {source, Mount, _} <- ets:tab2list(?TABLE), not hidden(Mount)].
+
+%% Every mount on air, hidden or not: the admin API's view, as
+%% Icecast's /admin/listmounts lists a hidden mount.
+all_sources() ->
     [Mount || {source, Mount, _} <- ets:tab2list(?TABLE)].
+
+%% A hidden mount is absent from the status pages, the JSON stats and
+%% the playlist files, and still streams to a listener who knows the URL.
+hidden(Mount) -> ets:member(?TABLE, {hidden, Mount}).
+
+-spec hide(binary()) -> ok.
+hide(Mount) -> ets:insert(?TABLE, {hidden_marker, {hidden, Mount}}), ok.
+
+-spec unhide(binary()) -> ok.
+unhide(Mount) -> ets:delete(?TABLE, {hidden, Mount}), ok.
 
 %% A mount's props as the home node published them (cluster). A direct
 %% ETS read; undefined when the mount is not known here.
@@ -204,7 +221,7 @@ global_tags() ->
 -spec icestats() -> iodata().
 icestats() ->
     Start = server_start(),
-    Sources = lists:sort([{M, P} || {source, M, P} <- ets:tab2list(?TABLE)]),
+    Sources = lists:sort([{M, P} || {source, M, P} <- ets:tab2list(?TABLE), not hidden(M)]),
     [
         "<icestats>\n",
         elem(admin, text(ice_config:get(admin))),

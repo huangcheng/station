@@ -186,7 +186,7 @@ route(Socket, _P, _Q, _M) ->
     ice_http:respond(Socket, <<"400 Bad Request">>, [], <<"Unknown admin command.\n">>).
 
 streamlist(Socket) ->
-    Body = [[M, <<"\n">>] || M <- lists:sort(ice_stats:sources())],
+    Body = [[M, <<"\n">>] || M <- lists:sort(ice_stats:all_sources())],
     ice_http:respond(Socket, <<"200 OK">>, [{<<"Content-Type">>, <<"text/plain">>}], Body).
 
 update_metadata(Socket, Mount, Title, Artist, Charset) ->
@@ -282,7 +282,7 @@ listmounts() ->
               "<listeners>", integer_to_binary(ice_stats:get({listeners, M})), "</listeners>",
               "<Connected>", integer_to_binary(connected_secs(M)), "</Connected>",
               "<content-type>", escape(ice_stats:get({source, M}, <<"content-type">>)), "</content-type>",
-              "</source>"] || M <- lists:sort(ice_stats:sources())],
+              "</source>"] || M <- lists:sort(ice_stats:all_sources())],
     xml_response_body(<<"icestats">>, Items).
 
 fallback(M) ->
