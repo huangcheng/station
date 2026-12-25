@@ -87,6 +87,35 @@ curl -s -u admin:hackme http://127.0.0.1:8000/admin/stats    # raw XML
 curl -s -u admin:hackme "http://127.0.0.1:8000/admin/metadata?mount=/live&mode=updinfo&song=Title"
 ```
 
+## What the config honours
+
+The station reads the `icecast.xml` a standard Icecast 2.4.4 uses. Most
+of it behaves as documented. Two groups do not, and say so:
+
+- **Accepted, with no effect.** `<threadpool>` and a listen-socket's
+  `<so-sndbuf>` tune a C server's threads and socket buffers. Erlang/OTP
+  has no thread pool to size and manages its own buffers, so these are
+  read and kept, and nothing reads them.
+- **Accepted, with a notice at start.** `<security>`'s `<chroot>`,
+  `<changeowner>`, `<user>` and `<group>` drop root privileges and set
+  file ownership. The station runs unprivileged in its own root already,
+  so each one that is set logs one line saying it does not apply.
+
+A few of Icecast's names have a counterpart under another name, and
+both are accepted; the Icecast name works in every case:
+
+| Icecast | Also read as | Note |
+|---|---|---|
+| `<ssl>` on a listen-socket | `tls` | a `<ssl>` listener needs `<ssl-certificate>` |
+| `<ssl-certificate>`, `<ssl-allowed-ciphers>` | `tls-certificate`, `tls-allowed-ciphers` | ciphers are named in OTP's form, e.g. `TLS_AES_128_GCM_SHA256`, not OpenSSL's |
+| `<mime-types>` | | a mime.types file; unset, a built-in map answers |
+
+Two mount settings are worth knowing, since they change what listeners
+see. `<hidden>1</hidden>` keeps a mount off the public status pages while
+it still streams to anyone who knows the URL; the admin API still lists
+it. `<no-yp>0</no-yp>` keeps a mount off every directory whatever
+`<public>` says; any other value clears that.
+
 ## Reload
 
 Send the server `SIGHUP` to re-read `icecast.xml` and reopen the logs. A

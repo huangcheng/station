@@ -17,6 +17,8 @@
     <authentication>
         <source-password>hackme</source-password>
         <relay-password>hackme</relay-password>
+        <!-- The username a relay uses when it names none of its own. -->
+        <relay-user>relay</relay-user>
         <admin-user>admin</admin-user>
         <admin-password>hackme</admin-password>
     </authentication>
@@ -34,11 +36,41 @@
     <server-id>Icecast 2.4.1</server-id>
 
     <paths>
+        <!-- Content types for files served from webroot, as a mime.types
+             file. Unset, the station's own map answers. -->
+        <!-- <mime-types>/etc/mime.types</mime-types> -->
+        <!-- A <ssl> listen-socket needs a certificate. The ciphers are
+             named in OTP's form, not OpenSSL's. -->
+        <!-- <ssl-certificate>/etc/ssl/cert.pem</ssl-certificate> -->
+        <!-- <ssl-allowed-ciphers>TLS_AES_128_GCM_SHA256</ssl-allowed-ciphers> -->
         <basedir>./</basedir>
         <logdir>log</logdir>
         <webroot>priv/web</webroot>
         <adminroot>priv/admin</adminroot>
     </paths>
+    <!-- A mount's visibility. <hidden> keeps it off the public status
+         pages while it still streams to a listener who knows the URL.
+         <no-yp>0</no-yp> keeps it off every directory, whatever <public>
+         says; any other value clears that. -->
+    <!-- <mount>
+        <mount-name>/secret</mount-name>
+        <hidden>1</hidden>
+        <no-yp>0</no-yp>
+    </mount> -->
+
+    <!-- Read for a standard config; the station has no thread pool to
+         size, so this has no effect. -->
+    <!-- <threadpool>4</threadpool> -->
+
+    <!-- Read for a standard config; the station runs unprivileged in its
+         own root, so these do not apply, and each one set is noticed. -->
+    <!-- <security>
+        <chroot>0</chroot>
+        <changeowner>
+            <user>nobody</user>
+            <group>nogroup</group>
+        </changeowner>
+    </security> -->
 
     <logging>
         <accesslog>access.log</accesslog>
