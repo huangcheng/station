@@ -1,0 +1,75 @@
+/* The Icecast status page, at /status. The station ships no stylesheet
+   for it; this one keeps it readable and in keeping with the console:
+   dark ink, a chartreuse accent, Geist where the machine has it. */
+:root {
+  color-scheme: light dark;
+  --bg: #f3f5f7;
+  --card: #ffffff;
+  --ink: #090c13;
+  --muted: #5b6470;
+  --accent: #c4f042;
+  --border: #e2e6ea;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #090c13;
+    --card: #121826;
+    --ink: #f3f5f7;
+    --muted: #9aa5b1;
+    --border: #232b3a;
+  }
+}
+body {
+  margin: 0;
+  padding: 2rem 1rem 4rem;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Geist Variable", "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+h1#header {
+  max-width: 52rem;
+  margin: 0 auto 1.5rem;
+  font-size: clamp(2.25rem, 3.4vw, 3rem);
+  font-weight: 600;
+  letter-spacing: -0.057em;
+  line-height: 1.03;
+}
+h1#header::before {
+  content: "";
+  display: inline-block;
+  width: 1.25rem;
+  height: 2px;
+  margin-right: 0.75rem;
+  background: var(--accent);
+  vertical-align: 0.25em;
+}
+.roundbox {
+  max-width: 52rem;
+  margin: 0 auto 1.5rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.roundbox h2 {
+  margin: 0 0 0.75rem;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.roundbox h3 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 14px;
+  font-weight: 600;
+}
+.roundbox p, .roundbox table {
+  margin: 0.4rem 0;
+  color: var(--muted);
+}
+.roundbox table { border-collapse: collapse; width: 100%; }
+.roundbox td { padding: 0.15rem 0.5rem 0.15rem 0; vertical-align: top; }
+.roundbox a { color: var(--ink); text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.roundbox a:hover { text-decoration-thickness: 2px; }
+.streamicon { display: none; }
