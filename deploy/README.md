@@ -124,71 +124,33 @@ what is on air and for the station's playlists, library and files, and
 docker compose up -d            # builds the console image as well
 ```
 
-Jaeger's UI is reached on `jaeger.<hostname>`, routed to `jaeger:16686`.
-Its port is not published on the host. Jaeger has no sign-in of its own
-and shows every request the console made, so the proxy asks for a
-password in front of it:
+Jaeger's UI is under `/jaeger` on the station's own hostname, routed to
+`jaeger:16686` with the prefix removed. Jaeger's UI works under a
+sub-path: it sets its own base from the page's address, and its API is
+called relative to that base. Its port is not published on the host.
+Jaeger has no sign-in of its own and shows every request the console
+made, so the proxy asks for a password in front of it. Inside the
+station's site block:
 
 ```
-jaeger.example.com {
-	basic_auth {
-		jaeger <caddy hash-password of the password>
+	handle /jaeger {
+		basic_auth {
+			jaeger <caddy hash-password of the password>
+		}
+		redir /jaeger/ 302
 	}
-	reverse_proxy jaeger:16686
-}
+	handle /jaeger/* {
+		basic_auth {
+			jaeger <the same hash>
+		}
+		uri strip_prefix /jaeger
+		reverse_proxy jaeger:16686
+	}
 ```
 
 Make the hash with `docker exec caddy caddy hash-password --plaintext`,
-and keep the password out of the repository. The hostname needs a DNS
-A record before the proxy can get its certificate. Put both behind the same access control as the station's
-admin pages: the console holds the admin password, and Jaeger shows
-every request the console made.
-
-A request in the console is one trace in Jaeger: the request itself, and
-under it the call the console made to the station, with the station's
-path and status. Nothing is traced when `OTEL_EXPORTER_OTLP_ENDPOINT` is
-unset, and the console runs fully without it.
-
-### Routing when the console shares the station's hostname
-
-The console can live on the station's own hostname, with the Icecast
-status page moved to `/status`. The console owns a **fixed** set of
-paths, so those are routed to it by name, and everything else falls to
-the station: the stream, the admin API, and every playlist's mount,
-whose name is the operator's to choose.
-
-```
-station.example.com {
-	handle /api/*         { reverse_proxy console:8200 }
-	handle /assets/*      { reverse_proxy console:8200 }
-	handle /login         { reverse_proxy console:8200 }
-	handle /playlists     { reverse_proxy console:8200 }
-	handle /playlists/*   { reverse_proxy console:8200 }
-	handle /library       { reverse_proxy console:8200 }
-	handle /logs          { reverse_proxy console:8200 }
-	handle /maintenance   { reverse_proxy console:8200 }
-	handle /favicon.svg   { reverse_proxy console:8200 }
-	handle /icons.svg     { reverse_proxy console:8200 }
-	handle /              { reverse_proxy console:8200 }
-	handle /stream*       { reverse_proxy station:8000 }
-	handle /admin/*       { reverse_proxy station:8000 }
-	handle /status        {
-		rewrite * /status.xsl
-		reverse_proxy station:8000
-	}
-	handle                { reverse_proxy station:8000 }
-}
-```
-
-Do not route the station by name and give the console the remainder: a
-playlist's mount is not known in advance, and the console would answer
-for it. Keep the console's path list in step with its pages.
-
-A host that cannot reach Docker Hub, PyPI or npm builds the console with
-its own base images and mirrors: set `CONSOLE_NODE_IMAGE`,
-`CONSOLE_PYTHON_IMAGE`, `CONSOLE_UV_IMAGE`, `CONSOLE_NPM_REGISTRY` and
-`CONSOLE_PIP_INDEX_URL` in `.env`. Unset, the build uses the public
-registries.
+and keep the password out of the repository. These routes go before the
+catch-all that sends the station's mounts to the station.
 
 ## Check
 
