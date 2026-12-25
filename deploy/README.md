@@ -116,41 +116,74 @@ server {
 
 ## Console and tracing
 
-Two more services run beside the station: the **console**, a web UI for
-what is on air and for the station's playlists, library and files, and
-**Jaeger**, which shows the traces of what the console does.
+One more service runs beside the station: the **console**, a web UI for
+what is on air and for the station's playlists, library and files.
 
 ```bash
 docker compose up -d            # builds the console image as well
 ```
 
-Jaeger's UI is under `/jaeger` on the station's own hostname, routed to
-`jaeger:16686` with the prefix removed. Jaeger's UI works under a
-sub-path: it sets its own base from the page's address, and its API is
-called relative to that base. Its port is not published on the host.
-Jaeger has no sign-in of its own and shows every request the console
-made, so the proxy asks for a password in front of it. Inside the
-station's site block:
+The console can share the station's own hostname, with the Icecast
+status page at `/status`; the routing is below. Its port is not
+published on the host.
+
+### Tracing
+
+The console traces every request it handles and every call it makes to
+the station, in OpenTelemetry's standard format (OTLP). Nothing is
+collected until an endpoint is set; the console runs fully without one.
+
+To collect the traces, set `OTEL_EXPORTER_OTLP_ENDPOINT` in `.env` to
+any OTLP/HTTP endpoint, and restart the console. For Grafana Cloud, that
+is the endpoint its "OpenTelemetry" data source shows, with
+`OTEL_EXPORTER_OTLP_HEADERS` carrying its basic-auth header:
 
 ```
-	handle /jaeger {
-		basic_auth {
-			jaeger <caddy hash-password of the password>
-		}
-		redir /jaeger/ 302
-	}
-	handle /jaeger/* {
-		basic_auth {
-			jaeger <the same hash>
-		}
-		uri strip_prefix /jaeger
-		reverse_proxy jaeger:16686
-	}
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp-gateway-<region>.grafana.net/otlp
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64 of the token>
 ```
 
-Make the hash with `docker exec caddy caddy hash-password --plaintext`,
-and keep the password out of the repository. These routes go before the
-catch-all that sends the station's mounts to the station.
+Grafana reads traces from the store behind that endpoint; the console
+only sends. No other setting changes.
+
+### Routing when the console shares the station's hostname
+
+The console owns a **fixed** set of paths, so those are routed to it by
+name, and everything else falls to the station: the stream, the admin
+API, and every playlist's mount, whose name is the operator's to choose.
+
+```
+station.example.com {
+	handle /api/*         { reverse_proxy console:8200 }
+	handle /assets/*      { reverse_proxy console:8200 }
+	handle /login         { reverse_proxy console:8200 }
+	handle /playlists     { reverse_proxy console:8200 }
+	handle /playlists/*   { reverse_proxy console:8200 }
+	handle /library       { reverse_proxy console:8200 }
+	handle /logs          { reverse_proxy console:8200 }
+	handle /maintenance   { reverse_proxy console:8200 }
+	handle /favicon.svg   { reverse_proxy console:8200 }
+	handle /icons.svg     { reverse_proxy console:8200 }
+	handle /              { reverse_proxy console:8200 }
+	handle /stream*       { reverse_proxy station:8000 }
+	handle /admin/*       { reverse_proxy station:8000 }
+	handle /status        {
+		rewrite * /status.xsl
+		reverse_proxy station:8000
+	}
+	handle                { reverse_proxy station:8000 }
+}
+```
+
+Do not route the station by name and give the console the remainder: a
+playlist's mount is not known in advance, and the console would answer
+for it. Keep the console's path list in step with its pages.
+
+A host that cannot reach Docker Hub, PyPI or npm builds the console with
+its own base images and mirrors: set `CONSOLE_NODE_IMAGE`,
+`CONSOLE_PYTHON_IMAGE`, `CONSOLE_UV_IMAGE`, `CONSOLE_NPM_REGISTRY` and
+`CONSOLE_PIP_INDEX_URL` in `.env`. Unset, the build uses the public
+registries.
 
 ## Check
 

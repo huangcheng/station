@@ -102,7 +102,10 @@ services:
       STATION_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
       SESSION_SECRET: ${STATION_SESSION_SECRET}
       CONSOLE_USERNAME: ${CONSOLE_USERNAME:-admin}
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      # Where the console's traces go, as OTLP. Unset, the console runs
+      # fully and traces nothing. To collect them, set this to an
+      # OTLP/HTTP endpoint: Grafana Cloud's, a Tempo, or a collector.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: station-console
     networks: [station-internal, caddy-net]
     restart: unless-stopped
@@ -121,37 +124,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-  # The tracing stack. Jaeger receives the console's spans itself, over
-  # OTLP, and stores and shows them: a collector between the two split
-  # each trace into loose spans (see otel-collector.yaml). The collector
-  # stays for the signals that come later. Internal only; Jaeger's UI is
-  # reached through the reverse proxy on its own hostname.
-  otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
-    container_name: station-otel-collector
-    command: ["--config=/etc/otel-collector.yaml"]
-    volumes:
-      - ./otel-collector.yaml:/etc/otel-collector.yaml:ro
-    networks: [station-internal]
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    mem_limit: 128m
-
-  jaeger:
-    # v2: built on the OpenTelemetry Collector, so it ingests OTLP
-    # natively. v1's OTLP receiver dropped each span's parent, and every
-    # trace arrived as loose roots.
-    image: jaegertracing/jaeger:latest
-    container_name: station-jaeger
-    networks: [station-internal, caddy-net]
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    mem_limit: 512m
 
 networks:
   station-internal:
