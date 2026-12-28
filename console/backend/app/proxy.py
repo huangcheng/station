@@ -74,6 +74,17 @@ async def skip(request: Request, name: str):
                          station_path=f"/playlists/{name}/skip")
 
 
+@router.post("/playlists/preview")
+async def preview_playlist(request: Request):
+    """The compose page's preview: a draft's selectors, resolved, unsaved.
+
+    Before the /playlists/{name} routes, since "preview" is a verb.
+    """
+    return await forward(request, "POST", "/api/playlists/preview",
+                         json=(await request.json()),
+                         station_path="/playlists/preview")
+
+
 @router.post("/playlists")
 async def create_playlist(request: Request):
     return await forward(request, "POST", "/api/playlists", json=(await request.json()))
