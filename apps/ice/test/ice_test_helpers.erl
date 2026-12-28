@@ -41,11 +41,11 @@
 with_station(Overrides, Fun) ->
     process_flag(trap_exit, true),
     Root = tmp_root(),
-    ok = file:make_dir(Root),
+    ok = filelib:ensure_dir(filename:join(Root, "x")),
     LogDir = filename:join(Root, "log"),
     Web = filename:join(Root, "web"),
     Admin = filename:join(Root, "admin"),
-    lists:foreach(fun(D) -> ok = file:make_dir(D) end, [LogDir, Web, Admin]),
+    lists:foreach(fun(D) -> ok = filelib:ensure_dir(filename:join(D, "x")) end, [LogDir, Web, Admin]),
     [ok = file:write_file(filename:join(Web, N), C)
      || {T, Files} <- Overrides, tag(T) =:= "web_files", {N, C} <- Files],
     Path = filename:join(Root, "icecast.xml"),
@@ -111,8 +111,12 @@ tmpdir() ->
 %% starts (e.g. an allow/deny list).
 -spec tmpfile(string()) -> file:filename().
 tmpfile(Name) ->
+    %% Unique across VMs as well as within one: unique_integer/1 restarts its
+    %% sequence in each VM, so a dump file from the previous run was reopened
+    %% in append mode and the test read the old run's bytes.
     filename:join(os:getenv("TMPDIR", "/tmp"),
-                  "ice-" ++ Name ++ "-" ++ integer_to_list(erlang:system_time(nanosecond))).
+                  "ice-" ++ Name ++ "-" ++ os:getpid() ++ "-"
+                  ++ integer_to_list(erlang:unique_integer([positive, monotonic]))).
 
 -spec config_path() -> file:filename().
 config_path() ->
@@ -123,7 +127,7 @@ config_path() ->
     file:filename().
 write_config(Overrides) ->
     Root = tmp_root(),
-    ok = file:make_dir(Root),
+    ok = filelib:ensure_dir(filename:join(Root, "x")),
     Path = filename:join(Root, "icecast.xml"),
     ok = file:write_file(Path, render(Overrides, Root, Root, Root)),
     Path.
@@ -287,8 +291,8 @@ port(N) ->
 -spec self_signed_cert() -> file:filename().
 self_signed_cert() ->
     Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
-                        "ice-cert-" ++ integer_to_list(erlang:system_time(nanosecond))),
-    ok = file:make_dir(Dir),
+                        "ice-cert-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
+    ok = filelib:ensure_dir(filename:join(Dir, "x")),
     Path = filename:join(Dir, "cert.pem"),
     Cmd = lists:flatten(io_lib:format(
         "openssl req -x509 -newkey rsa:2048 -nodes -keyout ~s -out ~s -days 2 "
@@ -473,7 +477,10 @@ write_peer_config() ->
 -spec write_peer_config(string()) -> {file:filename(), file:filename()}.
 write_peer_config(Name) ->
     Root = tmp_root(),
-    ok = file:make_dir(Root),
+    %% ensure_dir, not make_dir: a temp dir from an earlier run is not a
+    %% reason to cancel the suite. A collision was the flake, and a unique
+    %% name alone does not cover a directory left by a previous VM.
+    ok = filelib:ensure_dir(filename:join(Root, "x")),
     Path = filename:join(Root, "icecast.xml"),
     Xml = render([{cluster, [{node, atom_to_list(?ORIGIN)}]},
                   {mount, [{'mount-name', "/live"}, {'fallback-mount', "/fb"}]}],
@@ -738,7 +745,10 @@ request_on(Port, Line, Headers) ->
 
 tmp_root() ->
     Root = os:getenv("TMPDIR", "/tmp"),
-    filename:join(Root, "ice-test-" ++ integer_to_list(erlang:system_time(nanosecond))).
+    %% Monotonic and unique, not wall-clock time: system_time/1 can repeat or
+    %% step backwards, and two configs in one run then shared a directory.
+    filename:join(Root, "ice-test-" ++ os:getpid() ++ "-"
+                  ++ integer_to_list(erlang:unique_integer([positive, monotonic]))).
 
 %% Runs on a node: send a mounts_request to the ice_cluster at Target,
 %% with this node's ice_cluster as the asker (so the guard sees a peer).

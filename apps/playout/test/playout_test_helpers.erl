@@ -11,7 +11,7 @@
 -spec tmpdir(string()) -> file:filename().
 tmpdir(Name) ->
     Root = filename:join(os:getenv("TMPDIR", "/tmp"),
-                         ?ROOT ++ "-" ++ integer_to_list(erlang:system_time(nanosecond))),
+                         ?ROOT ++ "-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     Dir = filename:join(Root, Name),
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
     Dir.

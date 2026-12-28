@@ -176,7 +176,7 @@ relay_credentials_resolve_test() ->
     %% is empty, never undefined. The harness always writes a relay
     %% password, so this config is written by hand.
     Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
-                        "station-relay-nopass-" ++ integer_to_list(erlang:unique_integer([positive]))),
+                        "station-relay-nopass-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
     Config = filename:join(Dir, "icecast.xml"),
     ok = file:write_file(Config,

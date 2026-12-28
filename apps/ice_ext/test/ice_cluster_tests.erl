@@ -33,7 +33,13 @@ cluster_test_() ->
                      fun replicated_settings_expire_after_grace/0}}]}.
 
 start() ->
-    {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}),
+    %% Start distribution only if it is not already up, and never stop it
+    %% here: net_kernel:stop/0 takes it down for every test in the VM, so
+    %% another test that was using distribution failed with nodistribution.
+    case net_kernel:longnames() of
+        ignored -> {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}), ok;
+        _ -> ok
+    end,
     {Config, Root} = ice_test_helpers:write_peer_config(),
     {ok, Peer, Node} = peer:start(#{name => ?PEER, host => "localhost",
                                    args => ["-env", "ICE_CONFIG", Config] ++
@@ -45,7 +51,6 @@ stop(#{peer := Peer, root := Root}) ->
     %% A test that disconnected the distribution can leave peer:stop unable
     %% to finish; it must not take the whole module's cleanup with it.
     try peer:stop(Peer) catch _:_ -> ok end,
-    net_kernel:stop(),
     file:del_dir_r(Root).
 
 %%% Task 2

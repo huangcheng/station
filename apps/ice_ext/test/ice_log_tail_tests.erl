@@ -55,7 +55,7 @@ missing_file_is_empty() ->
 %% ---- helpers ----
 
 with_log(Bytes, Fun) ->
-    Path = filename:join(os:getenv("TMPDIR", "/tmp"), "log-tail-" ++ integer_to_list(erlang:system_time(nanosecond))),
+    Path = filename:join(os:getenv("TMPDIR", "/tmp"), "log-tail-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = file:write_file(Path, Bytes),
     try Fun(Path)
     after file:delete(Path)

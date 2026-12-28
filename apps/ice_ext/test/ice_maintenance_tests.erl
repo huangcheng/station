@@ -122,7 +122,7 @@ with_store(Fun) ->
     %% unique across runs, not only within one: a counter resets with the
     %% beam, and a directory an earlier run left would be found again
     Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
-                        "playlists-maint-" ++ integer_to_list(erlang:system_time(nanosecond))),
+                        "playlists-maint-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = file:make_dir(Dir),
     try
         ok = ice_playlists_schema:migrate(Dir),

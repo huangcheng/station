@@ -146,7 +146,7 @@ tracks_without_a_mount_report_stopped() ->
 %% not a directory is refused without changing the ones in force.
 library_roots_round_trip() ->
     with_api(fun(Port) ->
-        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-roots-" ++ integer_to_list(erlang:unique_integer([positive]))),
+        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-roots-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
         ok = file:make_dir(Dir),
         try
             {200, R0} = req(Port, "GET", "/library/roots", "", token()),
@@ -182,7 +182,7 @@ problems_are_kept_and_cleared() ->
 %% with its id; GET /trash lists it; restore puts it back.
 delete_trash_restore() ->
     with_api(fun(Port) ->
-        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-del-" ++ integer_to_list(erlang:system_time(nanosecond))),
+        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-del-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
         ok = file:make_dir(Dir),
         try
             Src = filename:join(Dir, "a.flac"),
@@ -229,7 +229,7 @@ rm_rf(Path) ->
 %% file the same way, decoded. An absent file is an empty list.
 logs_and_audit() ->
     with_api(fun(Port) ->
-        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-log-" ++ integer_to_list(erlang:system_time(nanosecond))),
+        Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "console-log-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
         ok = file:make_dir(Dir),
         try
             %% a log where the station keeps it: <logdir>/<errorlog>
@@ -322,7 +322,7 @@ with_api(Fun, Extra) ->
     application:load(ice_ext),
     {ok, _} = ice_config:load(ice_test_helpers:write_config([])),
     Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-api-" ++
-                        integer_to_list(erlang:unique_integer([positive]))),
+                        integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = ice_playlists_schema:migrate(Dir),
     ok = ice_playlists_store:clear(),
     Config = maps:merge(#{port => 0, dir => Dir, roots => [], bind => {127, 0, 0, 1}}, Extra),

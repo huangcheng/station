@@ -26,7 +26,7 @@ comments_skipped() ->
     ?assertEqual(<<"text/plain">>, ice_mime:type(File, <<"/web/a.txt">>)).
 
 write(Body) ->
-    Path = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Path = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = file:write_file(Path, Body),
     Path.
 
@@ -34,7 +34,7 @@ write(Body) ->
 %% mime-types file; without one, the station's own map answers.
 web_uses_the_file_test() ->
     File = write(<<"audio/x-flac flac\n">>),
-    Web = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-web-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Web = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-web-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = filelib:ensure_dir(filename:join(Web, "x")),
     ok = file:write_file(filename:join(Web, "a.flac"), <<"x">>),
     ok = file:write_file(filename:join(Web, "b.css"), <<"x">>),
@@ -52,7 +52,7 @@ web_uses_the_file_test() ->
 %% than the built-in type: mapping an extension to octet-stream is a
 %% common way to force a download. The fallback is for a miss alone.
 explicit_octet_stream_wins_test() ->
-    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
     File = filename:join(Dir, "mime.types"),
     ok = file:write_file(File, <<"application/octet-stream mp3\n">>),
@@ -77,7 +77,7 @@ extensionless_file_test() ->
 
 %% Real mime.types files use tabs and CRLF, as Apache's does.
 tabs_and_crlf_test() ->
-    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "station-mime-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
     File = filename:join(Dir, "mime.types"),
     ok = file:write_file(File, <<"audio/mpeg\tmp3\r\naudio/ogg\r oga\r\n">>),

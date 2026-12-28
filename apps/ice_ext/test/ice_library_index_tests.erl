@@ -43,7 +43,7 @@ catalog_replaces_the_index() ->
 
 with_index(Fun) ->
     application:load(mnesia),
-    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-idx-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-idx-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))),
     {ok, _} = playout_scanner:start_link(),
     try
         ok = ice_playlists_schema:migrate(Dir),
