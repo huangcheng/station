@@ -30,7 +30,8 @@ COPY --from=builder /build/_build/prod/rel/station/ ./
 ENV HOME=/home/station \
     ERL_EPMD_ADDRESS=${STATION_EPMD_ADDRESS:-127.0.0.1} \
     ERL_CRASH_DUMP=/tmp/erl_crash.dump \
-    RELX_REPLACE_OS_VARS=1
+    RELX_REPLACE_OS_VARS=1 \
+    RELX_OUT_FILE_PATH=/home/station
 COPY --chmod=0755 deploy/entrypoint.sh /opt/station/entrypoint.sh
 USER station
 EXPOSE 8000
