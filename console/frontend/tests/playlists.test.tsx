@@ -53,11 +53,17 @@ describe("the playlists page", () => {
           ? new Response(JSON.stringify({ error: "exists", message: "a playlist of that name exists" }), { status: 409 })
           : new Response("[]", { status: 200 }),
       "/api/library/genres": () => new Response('["Soundtrack"]', { status: 200 }),
+      // the preview must resolve to something, or Save is rightly disabled
+      "/api/playlists/preview": () =>
+        new Response(JSON.stringify({ tracks: 3, sample: [] }), { status: 200 }),
     })
     renderPage(<PlaylistsPage />, [{ path: "/playlists/$name", component: PlaylistEditor }])
     const user = userEvent.setup()
     await user.click(await screen.findByRole("link", { name: /new playlist/i }))
     await user.type(screen.getByLabelText("Name"), "ost")
+    await user.click(screen.getByRole("button", { name: "Add a selector" }))
+    await user.click(await screen.findByRole("combobox", { name: "Genre value" }))
+    await user.click(await screen.findByRole("option", { name: "Soundtrack" }))
     await user.click(screen.getByRole("button", { name: "Create" }))
     await waitFor(() => expect(screen.getByText(/a playlist of that name exists/)).toBeTruthy())
   })

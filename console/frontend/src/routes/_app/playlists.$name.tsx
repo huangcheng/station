@@ -42,8 +42,11 @@ export function PlaylistEditor() {
   }, [isNew, name, get])
 
   // Only a resolved empty answer blocks Save: a preview that is still in
-  // flight, or that could not be resolved, is advisory, not a veto.
-  const nothingToPlay = !resolving && preview !== null && preview.tracks === 0 && draft !== null && draft.entries.length > 0
+  // flight, or that could not be resolved, is advisory, not a veto. No
+  // selectors at all is the same answer: the station resolves it to nothing.
+  const nothingToPlay =
+    draft !== null &&
+    (draft.entries.length === 0 || (!resolving && preview !== null && preview.tracks === 0))
 
   const save = async () => {
     if (!draft) return
