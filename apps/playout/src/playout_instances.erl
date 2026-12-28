@@ -130,14 +130,40 @@ handle_info({skip_track, From, Ref, Ref0}, S) when is_pid(From) ->
     [case playout_instance:sibling(Sup, playout_queue) of
          Q when is_pid(Q) ->
              case playout_queue:now(Q) of
-                 #{ref := Ref} -> playout_queue:skip(Q);
-                 _ -> ok
+                 #{ref := Playing} ->
+                     %% Compare the bytes of the ref, not the list's shape.
+                     %% The queue's ref comes from a filename, a list of
+                     %% bytes; the API's has been through a UTF-8 binary
+                     %% and back, and unicode:characters_to_binary/1 on a
+                     %% byte list re-encodes every byte. With a non-ASCII
+                     %% path the two lists never matched and a skip did
+                     %% nothing: the whole production library is such paths.
+                     case same_ref(Playing, Ref) of
+                         true -> playout_queue:skip(Q);
+                         false -> ok
+                     end;
+                 idle -> ok
              end;
          _ -> ok
      end || {_, Sup} <- maps:to_list(S#state.instances)],
     From ! {skip_track, Ref0, ok},
     {noreply, S};
 handle_info(_Info, S) -> {noreply, S}.
+
+%% A ref is a path. It can arrive as a list of bytes (a filename from the
+%% OS), a list of codepoints (unicode:characters_to_list/1 on a binary), or
+%% a binary. Comparing them as lists fails for a non-ASCII path, so both are
+%% reduced to the same bytes first.
+-spec same_ref(string() | binary(), string() | binary()) -> boolean().
+same_ref(A, B) -> ref_bytes(A) =:= ref_bytes(B).
+
+ref_bytes(B) when is_binary(B) -> B;
+ref_bytes([]) -> <<>>;
+ref_bytes(L) when is_list(L) ->
+    case lists:max(L) =< 255 of
+        true -> iolist_to_binary(L);
+        false -> unicode:characters_to_binary(L)
+    end.
 
 terminate(_Reason, _S) -> ok.
 

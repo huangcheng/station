@@ -13,7 +13,8 @@ instance_test_() ->
      {timeout, 20, {"empty playlist does not mount", fun empty_playlist_does_not_mount/0}},
      {timeout, 40, {"current track finishes on replace", fun current_track_finishes_on_replace/0}},
      {timeout, 60, {"with PLAYOUT_DIR set, the single mount and a playlist's mount are both on air",
-                    fun single_and_playlist_both_on_air/0}}].
+                    fun single_and_playlist_both_on_air/0}},
+     {timeout, 40, {"skip through the bridge changes the track", fun skip_through_the_bridge_changes_the_track/0}}].
 
 %% Two playlists over distinct tracks: two mounts, each streaming, and
 %% the two streams are not the same audio.
@@ -215,4 +216,64 @@ closed_or_drained(S) ->
         {error, closed} -> closed;
         {ok, _} -> closed_or_drained(S);
         {error, timeout} -> timeout
+    end.
+
+%% The skip the console sends, through the bridge, exactly as the
+%% station's API does: a plain message naming the ref that is playing.
+%% The track must change. In production it returned 204 and did not.
+skip_through_the_bridge_changes_the_track() ->
+    with_playlists(fun(_Port, Dir) ->
+        %% Production's library is Chinese-titled. The queue's ref is a list
+        %% of codepoints; the station's API reads it back as a UTF-8 binary
+        %% and makes a list of BYTES with binary_to_list/1. The two are not
+        %% =:=, so the bridge's guard never matched and the skip was a no-op.
+        %% Measured on the decoder itself: it must be told to stop.
+        A = [filename:join(Dir, "a-雪.flac"), filename:join(Dir, "b-霜.flac")],
+        ok = playout_test_helpers:make_flac(hd(A), "A", "One"),
+        ok = playout_test_helpers:make_flac(lists:last(A), "A", "Two"),
+        ok = playout_instances:playlist_changed("skipme", sorted, A),
+        Ref0 = await_ref("skipme"),
+        ?assert(lists:any(fun(C) -> C > 127 end, Ref0)),
+        Decoder = the_decoder("skipme"),
+        ?assert(is_pid(Decoder)),
+        Mon = erlang:monitor(process, Decoder),
+        Sent = binary_to_list(unicode:characters_to_binary(Ref0)),
+        ?assertNotEqual(Ref0, Sent),
+        Ref = make_ref(),
+        whereis(playout_instances) ! {skip_track, self(), Sent, Ref},
+        receive {skip_track, Ref, ok} -> ok after 2000 -> error(no_answer) end,
+        %% the playing decoder is stopped now, not when its track would end
+        receive
+            {'DOWN', Mon, process, Decoder, Reason} -> ?assertEqual(normal, Reason)
+        after 3000 -> error({skip_did_not_stop_the_decoder, Ref0})
+        end
+    end).
+
+the_decoder(Name) ->
+    case the_queue(Name) of
+        undefined -> undefined;
+        Q -> gen_server:call(Q, decoder)
+    end.
+
+the_queue(Name) ->
+    %% the state record's third field is instances: name => supervisor pid
+    Inst = element(3, sys:get_state(playout_instances)),
+    case maps:find(Name, Inst) of
+        {ok, Sup} -> playout_instance:sibling(Sup, playout_queue);
+        error -> undefined
+    end.
+
+now_ref(Name) ->
+    R = make_ref(),
+    whereis(playout_instances) ! {now, self(), Name, R},
+    receive
+        {now, R, none} -> none;
+        {now, R, #{ref := Ref}} -> Ref
+    after 1000 -> timeout
+    end.
+
+await_ref(Name) ->
+    case now_ref(Name) of
+        Ref when is_list(Ref) -> Ref;
+        _ -> timer:sleep(200), await_ref(Name)
     end.
