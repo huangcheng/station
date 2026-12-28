@@ -20,12 +20,12 @@ out=$(STATION_CLUSTER_COOKIE=abc123 run 'cat "$HOME/.erlang.cookie"; echo; stat 
 
 # 2. The umask of the node is not the cookie's: a file the release creates
 #    keeps the usual mode, or logs the host reads would become owner-only.
-#    The node runs under an explicit umask, or a hardened shell with 077 would
-#    make the expected mode 600, which is also what a leak produces.
-touch "$home/made-by-shell"
-baseline=$(stat -c %a "$home/made-by-shell" 2>/dev/null || stat -f %Lp "$home/made-by-shell")
-mode=$(STATION_CLUSTER_COOKIE=abc123 run 'umask 022; touch "$HOME/made-by-node"; stat -c %a "$HOME/made-by-node" 2>/dev/null || stat -f %Lp "$HOME/made-by-node"')
-[[ $mode == 644 ]] || fail "the node inherited the cookie's umask: a file it made under umask 022 is $mode, not 644"
+#    The harness pins the umask it hands to the entry point, around the call,
+#    never inside the node's own command: a umask set there would reset a
+#    leaked one before the check, and a leak would pass. Under 022 a file is
+#    644; a leaked 077 makes it 600.
+mode=$(umask 022; STATION_CLUSTER_COOKIE=abc123 run 'touch "$HOME/made-by-node"; stat -c %a "$HOME/made-by-node" 2>/dev/null || stat -f %Lp "$HOME/made-by-node"')
+[[ $mode == 644 ]] || fail "the node inherited the cookie's umask: under 022 a file it made is $mode, not 644"
 
 # 3. A restart over an existing read-only cookie succeeds, and replaces it.
 out=$(STATION_CLUSTER_COOKIE=new456 run 'cat "$HOME/.erlang.cookie"')
