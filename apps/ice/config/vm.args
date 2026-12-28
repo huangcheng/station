@@ -1,4 +1,3 @@
 -sname ${STATION_NODE_NAME:-station@localhost}
--kernel inet_dist_use_interface '"{${STATION_DIST_INTERFACE:-127,0,0,1}}"'
 +K true
 +A 16
