@@ -11,18 +11,22 @@
 set -eu
 
 if [ -n "${STATION_CLUSTER_COOKIE:-}" ]; then
-    # Written afresh each start: a cookie file is read-only once written, so an
-    # existing one is removed first, or a restart over a persistent $HOME
-    # would fail on it and the node would never start. The umask is scoped to
-    # this subshell: it is inherited across exec, and the release's own files
-    # (logs the host reads, the cache, the playlists) keep their usual mode.
-    rm -f "$HOME/.erlang.cookie"
+    # Written to a temp file and renamed into place: a rename over the old
+    # cookie is atomic and needs no permission on it, so a read-only cookie
+    # from a previous start is replaced, never removed, and the node is never
+    # left without one. mktemp gives the temp file a name of its own, so a
+    # temp left by an interrupted start, read-only once written, cannot block
+    # this one. The umask is scoped to this subshell: it is inherited across
+    # exec, and the release's own files (logs the host reads, the cache, the
+    # playlists) keep their usual mode.
     cookie=$STATION_CLUSTER_COOKIE
     (
         umask 077
-        printf '%s' "$cookie" > "$HOME/.erlang.cookie.tmp"
-        chmod 400 "$HOME/.erlang.cookie.tmp"
-        mv "$HOME/.erlang.cookie.tmp" "$HOME/.erlang.cookie"
+        tmp=$(mktemp "$HOME/.erlang.cookie.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        printf '%s' "$cookie" > "$tmp"
+        chmod 400 "$tmp"
+        mv "$tmp" "$HOME/.erlang.cookie"
     )
     # Nothing reads it again, and the Erlang VM and every port program it
     # spawns (ffmpeg among them) would otherwise inherit the secret.
