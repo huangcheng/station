@@ -195,8 +195,12 @@ playlist(_, _, _) -> {405, err(method_not_allowed, <<"use GET, PUT or DELETE">>)
 skip(Name) ->
     case ice_playlists_store:get(binary_to_list(Name)) of
         {ok, _} ->
+            %% The ref must reach the bridge as the queue holds it, not as
+            %% JSON's binary turned back into a list of bytes: the two are
+            %% different lists for a non-ASCII path, and a consumer that
+            %% compares them by identity would refuse the skip.
             Now = now_playing(binary_to_list(Name)),
-            Ref = case Now of #{<<"ref">> := R} -> binary_to_list(R); _ -> undefined end,
+            Ref = case Now of #{<<"ref">> := R} -> R; _ -> undefined end,
             case whereis(playout_instances) of
                 undefined -> ok;
                 Pid when Ref =/= undefined ->

@@ -282,16 +282,40 @@ silent_bridge_does_not_stall() ->
 skip_asks_the_bridge() ->
     with_api(fun(Port) ->
         {201, _} = req(Port, "POST", "/playlists", "{\"name\":\"s\",\"entries\":[]}", token()),
-        %% a stand-in for the bridge: it receives the skip request and answers
-        Bridge = spawn(fun() -> receive {skip_track, From, _Ref, R0} -> From ! {skip_track, R0, ok} after 5000 -> ok end end),
+        Self = self(),
+        %% A stand-in for the bridge. It answers {now, ...} with a playing
+        %% track, and reports the ref the skip named, so the test can assert
+        %% the ref is a real track ref and not undefined: a 204 proved only
+        %% that the route returned, which is how a skip that did nothing
+        %% passed every test.
+        Bridge = spawn(fun() -> bridge_loop(Self) end),
         register(playout_instances, Bridge),
         try
             {204, _} = req(Port, "POST", "/playlists/s/skip", "", token()),
+            {skip_ref, Ref} = (receive M = {skip_ref, _} -> M after 1000 -> {skip_ref, timeout} end),
+            %% The ref the API sends must be the track the bridge just
+            %% reported, in the same representation: a 204 proved only that
+            %% the route returned, which is how a skip that did nothing
+            %% passed every test. JSON's binary is the identity here, not
+            %% binary_to_list/1 of it, which would be a list of bytes.
+            ?assertEqual(unicode:characters_to_binary("/lib/雪.flac"), Ref),
             {404, _} = req(Port, "POST", "/playlists/nope/skip", "", token())
         after
             Bridge ! stop, unregister(playout_instances)
         end
     end).
+
+bridge_loop(Test) ->
+    receive
+        {now, From, _Name, R} ->
+            From ! {now, R, #{ref => "/lib/雪.flac", title => "雪"}},
+            bridge_loop(Test);
+        {skip_track, From, Ref, R0} ->
+            From ! {skip_track, R0, ok},
+            Test ! {skip_ref, Ref},
+            bridge_loop(Test);
+        stop -> ok
+    end.
 
 %% The library is not only English: a title or an artist in Chinese,
 %% or any script, is served as JSON. list_to_binary takes bytes 0-255 and
