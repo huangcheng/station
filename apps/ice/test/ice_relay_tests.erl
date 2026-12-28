@@ -206,3 +206,48 @@ relay_route_wire_test() ->
         {ok, Refused} = ice_test_helpers:request("GET /admin/streamlist.txt", [ice_test_helpers:basic("relay", "pw")]),
         ?assertNotEqual(nomatch, binary:match(Refused, <<" 401 ">>))
     end).
+
+%% With a <relay-password> and no <relay-user>, the relay sends the
+%% username "relay", which is what its peer's server expects by default.
+default_username_is_relay_test() ->
+    ice_test_helpers:with_station([], fun() ->
+        %% the base config has a relay password and no relay-user
+        ?assertEqual({"relay", "hackme"}, ice_relay:credentials(#{}))
+    end).
+
+%% A numeric-looking <username> or <password> arrives from the config as
+%% an integer. The header must still be built: an integer raised inside
+%% the relay, the EXIT was swallowed, and the relay never retried.
+numeric_credentials_do_not_wedge_test() ->
+    ?assertEqual({"12345", "67890"}, ice_relay:credentials(#{username => 12345, password => 67890})),
+    ?assertEqual({"u", "p"}, ice_relay:credentials(#{username => <<"u">>, password => <<"p">>})).
+
+%% A pull process that dies on a fault of its own must not wedge the
+%% relay: the relay logs it and retries, as it does when the upstream
+%% closes. Before, its EXIT fell through to the catch-all, pulling
+%% stayed set, and the relay never pulled again.
+puller_death_is_retried_test() ->
+    Self = self(),
+    {ok, Listen} = gen_tcp:listen(0, [binary, {packet, raw}, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(Listen),
+    %% an upstream that holds the connection open
+    spawn(fun() ->
+        {ok, S} = gen_tcp:accept(Listen),
+        gen_tcp:recv(S, 0, 2000),
+        Self ! accepted,
+        receive stop -> ok after 8000 -> ok end,
+        gen_tcp:close(S)
+    end),
+    Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/r"}, {'local-mount', "/l"}],
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"}, {relay, Relay}], fun() ->
+        receive accepted -> ok after 3000 -> error(upstream_not_reached) end,
+        [{_, Pid, _, _}] = supervisor:which_children(ice_relay_sup),
+        %% the record's fields by position: puller is 12, pulling is 13
+        Puller = element(12, sys:get_state(Pid)),
+        ?assert(is_pid(Puller)),
+        exit(Puller, kill),
+        %% pulling is reset, and a retry is scheduled
+        ice_test_helpers:await(fun() -> element(13, sys:get_state(Pid)) end, false, 200),
+        ?assertEqual(undefined, element(12, sys:get_state(Pid))),
+        Self ! stop
+    end).

@@ -28,6 +28,8 @@
     %% dynamic
     socket :: gen_tcp:socket() | undefined,
     mount_pid :: pid() | undefined,
+    %% the process that connects and reads, while it lives
+    puller :: pid() | undefined,
     pulling = false :: boolean()
 }).
 
@@ -79,6 +81,14 @@ relay_default(Key) ->
         V -> unicode:characters_to_list(V)
     end.
 
+%% A credential from the config, as a string. A numeric-looking
+%% <username> or <password> arrives as an integer, which would raise in
+%% the header.
+cred_string(I) when is_integer(I) -> integer_to_list(I);
+cred_string(B) when is_binary(B) -> binary_to_list(B);
+cred_string(S) when is_list(S) -> S;
+cred_string(undefined) -> "".
+
 %% The username and password a relay with these props would send, for
 %% a test: the record is this module's own.
 -spec credentials(map()) -> {string() | undefined, string() | undefined}.
@@ -93,15 +103,20 @@ from_props(Props) ->
                local_mount = bin(maps:get(local_mount, Props, maps:get(mount, Props, "/"))),
                %% A relay that names no credentials uses the station's
                %% <relay-user> and <relay-password>, as Icecast's do.
+               %% "relay" when the station names no user: the name its
+               %% peer's server expects by default, so the two sides agree
                username = case maps:find(username, Props) of
-                             {ok, U} -> U;
-                             error -> relay_default(relay_user)
+                             {ok, U} -> cred_string(U);
+                             error -> case relay_default(relay_user) of
+                                          undefined -> "relay";
+                                          U -> U
+                                      end
                          end,
                %% A password that is set nowhere is "": a relay with a
                %% username but no password still builds its header and is
                %%  refused by the upstream, which it reports and retries.
                password = case maps:find(password, Props) of
-                             {ok, P} -> P;
+                             {ok, P} -> cred_string(P);
                              error -> case relay_default(relay_password) of
                                          undefined -> "";
                                          P -> P
@@ -174,11 +189,21 @@ handle_info({relay_data, Data}, #relay{mount_pid = MP} = R) when is_pid(MP) ->
     {noreply, R};
 handle_info({relay_closed, Reason}, R) ->
     ice_log:info("relay: ~ts closed (~p); retrying in ~Bs", [R#relay.local_mount, Reason, ?RETRY_MS div 1000]),
-    {noreply, schedule(R#relay{socket = undefined, mount_pid = undefined, pulling = false})};
+    {noreply, schedule(R#relay{socket = undefined, mount_pid = undefined,
+                                      puller = undefined, pulling = false})};
 handle_info({'EXIT', MP, _}, #relay{mount_pid = MP} = R) ->
     %% The local mount died: tear down the pull and start over.
     _ = close_socket(R#relay.socket),
-    {noreply, schedule(R#relay{socket = undefined, mount_pid = undefined, pulling = false})};
+    {noreply, schedule(R#relay{socket = undefined, mount_pid = undefined,
+                                      puller = undefined, pulling = false})};
+handle_info({'EXIT', P, Reason}, #relay{puller = P} = R) ->
+    %% The pull process died without reporting, on a fault of its own.
+    %% Swallowing this left pulling set, and the relay never retried.
+    ice_log:error("relay: ~ts pull failed: ~p; retrying in ~Bs",
+                  [R#relay.local_mount, Reason, ?RETRY_MS div 1000]),
+    _ = close_socket(R#relay.socket),
+    {noreply, schedule(R#relay{socket = undefined, mount_pid = undefined,
+                               puller = undefined, pulling = false})};
 handle_info(retry, #relay{pulling = false} = R) ->
     case R#relay.on_demand of
         true -> {noreply, R};   %% on-demand relays only pull when a listener asks
@@ -242,8 +267,8 @@ connect(R) ->
                 Parent ! {relay_closed, Reason}
         end
     end,
-    spawn_link(Spawn),
-    R#relay{pulling = true}.
+    Pid = spawn_link(Spawn),
+    R#relay{pulling = true, puller = Pid}.
 
 %% Read until the end of the response head; returns the status line and
 %% whatever body bytes arrived with it.

@@ -152,6 +152,10 @@ get_source(Mount) ->
 %% mount's stats from elsewhere (the core itself never does).
 -spec apply_source(binary(), [{atom(), integer()}], #{binary() => binary()}) -> ok.
 apply_source(Mount, Counters, Props) ->
+    %% <hidden> is decided in the caller's process: it reads the mount's
+    %% settings through the hooks, and a handler that called back into
+    %% this server would deadlock it inside the callback.
+    mark_hidden(Mount),
     gen_server:call(?SERVER, {apply_source, Mount, Counters, Props}).
 
 
@@ -384,10 +388,6 @@ handle_call({source_up, Mount, Props, Kind}, _From, State) ->
 handle_call({apply_source, Mount, Counters, Props}, _From, State) ->
     New = not ets:member(?TABLE, Mount),
     ets:insert(?TABLE, source(Mount, Props)),
-    %% A mount replicated from a peer carries its settings, so <hidden>
-    %% follows it here: the same rule as a local attach, from the one
-    %% place both paths share.
-    mark_hidden(Mount),
     [ets:insert(?TABLE, counter_value(K, Mount, V)) || {K, V} <- Counters],
     %% A mount mirrored for the first time starts every per-mount counter
     %% at zero, as a local one does; later applies only touch what they name.
