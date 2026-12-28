@@ -114,3 +114,40 @@ manageauth_test() ->
         {ok, R3} = ice_test_helpers:request("GET /admin/manageauth?mount=/live&action=delete&username=alice", Admin),
         ?assertNotEqual(nomatch, binary:match(R3, <<"<return>1</return>">>))
     end).
+
+%% /admin/buildm3u, as Icecast's: an attachment with the mount's URL and
+%% the credentials to listen with. The reference is admin.c:745-780.
+buildm3u_test() ->
+    Ms = [{mount, [{'mount-name', "/secret"}, {hidden, "1"}]}],
+    ice_test_helpers:with_station([{'admin-password', "secret"} | Ms], fun() ->
+        Admin = [ice_test_helpers:basic("admin", "secret")],
+        {ok, R} = ice_test_helpers:request(
+                    "GET /admin/buildm3u?mount=/live&username=alice&password=pw", Admin),
+        ?assertNotEqual(nomatch, binary:match(R, <<"200 OK">>)),
+        ?assertNotEqual(nomatch, binary:match(R, <<"audio/x-mpegurl">>)),
+        ?assertNotEqual(nomatch, binary:match(R, <<"filename=listen.m3u">>)),
+        Port = integer_to_binary(ice_listener:port()),
+        Host = unicode:characters_to_binary(ice_config:get(hostname)),
+        Want = <<"http://alice:pw@", Host/binary, ":", Port/binary, "/live\r\n">>,
+        ?assertNotEqual(nomatch, binary:match(R, Want)),
+        %% a hidden mount's m3u builds: the admin API lists hidden mounts
+        {ok, H} = ice_test_helpers:request(
+                    "GET /admin/buildm3u?mount=/secret&username=alice&password=pw", Admin),
+        ?assertNotEqual(nomatch, binary:match(H, <<"200 OK">>)),
+        ?assertNotEqual(nomatch, binary:match(H, <<"/secret">>))
+    end).
+
+%% COMMAND_REQUIRE: a missing parameter is a 400, not a 500.
+buildm3u_requires_its_parameters_test() ->
+    ice_test_helpers:with_station([], fun() ->
+        Admin = [ice_test_helpers:basic("admin", "hackme")],
+        {ok, NoMount} = ice_test_helpers:request("GET /admin/buildm3u?username=u&password=p", Admin),
+        ?assertNotEqual(nomatch, binary:match(NoMount, <<"400">>)),
+        {ok, NoUser} = ice_test_helpers:request("GET /admin/buildm3u?mount=/x&password=p", Admin),
+        ?assertNotEqual(nomatch, binary:match(NoUser, <<"400">>)),
+        {ok, NoPass} = ice_test_helpers:request("GET /admin/buildm3u?mount=/x&username=u", Admin),
+        ?assertNotEqual(nomatch, binary:match(NoPass, <<"400">>)),
+        %% and it is not open to the world
+        {ok, Anon} = ice_test_helpers:request("GET /admin/buildm3u?mount=/x&username=u&password=p", []),
+        ?assertNotEqual(nomatch, binary:match(Anon, <<"401">>))
+    end).

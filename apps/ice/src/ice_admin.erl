@@ -45,6 +45,7 @@ authorise(<<"/admin/", _/binary>> = P, Mount, Headers) when Mount =/= <<>>,
              P =:= <<"/admin/killclient">>; P =:= <<"/admin/killsource">>;
              P =:= <<"/admin/fallbacks">>; P =:= <<"/admin/metadata">>;
              P =:= <<"/admin/updatemetadata">>; P =:= <<"/admin/manageauth">>;
+             P =:= <<"/admin/buildm3u">>;
              P =:= <<"/admin/stats">> ->
     check_admin(Headers, {mount, Mount});
 authorise(<<"/admin/", _/binary>>, _Mount, Headers) ->
@@ -140,6 +141,7 @@ route(Socket, <<"/admin/listclients">>, _Q, Mount) ->
     xml_response(Socket, <<"200 OK">>, listclients(Mount));
 route(Socket, <<"/admin/streamlist">>, _Q, _M) -> streamlist(Socket);
 route(Socket, <<"/admin/streamlist.txt">>, _Q, _M) -> streamlist(Socket);
+route(Socket, <<"/admin/buildm3u">>, Q, Mount) -> buildm3u(Socket, Q, Mount);
 
 route(Socket, <<"/admin/metadata">>, Q, Mount) ->
     Upd = proplists:get_value(<<"mode">>, Q, <<"updinfo">>),
@@ -187,6 +189,29 @@ route(Socket, <<"/admin/manageauth">>, Q, Mount) ->
     manageauth(Socket, Mount, Q);
 route(Socket, _P, _Q, _M) ->
     ice_http:respond(Socket, <<"400 Bad Request">>, [], <<"Unknown admin command.\n">>).
+
+%% /admin/buildm3u, as Icecast's admin.c:745-780: an attachment with the
+%% mount's URL and the credentials to listen with. COMMAND_REQUIRE on a
+%% missing parameter is a 400.
+-spec buildm3u(gen_tcp:socket(), [{binary(), binary()}], binary()) -> ok.
+buildm3u(Socket, Q, Mount) ->
+    User = proplists:get_value(<<"username">>, Q),
+    Pass = proplists:get_value(<<"password">>, Q),
+    case {Mount, User, Pass} of
+        {<<>>, _, _} -> bad_request(Socket, <<"mount is required">>);
+        {_, undefined, _} -> bad_request(Socket, <<"username is required">>);
+        {_, _, undefined} -> bad_request(Socket, <<"password is required">>);
+        _ ->
+            Host = unicode:characters_to_binary(ice_config:get(hostname)),
+            Port = integer_to_binary(ice_listener:port()),
+            Body = ["http://", User, ":", Pass, "@", Host, ":", Port, Mount, "\r\n"],
+            ice_http:respond(Socket, <<"200 OK">>,
+                             [{<<"Content-Type">>, <<"audio/x-mpegurl">>},
+                              {<<"Content-Disposition">>, <<"attachment; filename=listen.m3u">>}], Body)
+    end.
+
+bad_request(Socket, Why) ->
+    ice_http:respond(Socket, <<"400 Bad Request">>, [], [Why, <<"\n">>]).
 
 streamlist(Socket) ->
     %% A relay master polls this to choose what to mirror: a hidden
