@@ -169,8 +169,10 @@ within(Web, Full) ->
 mime(Path) ->
     case ice_config:get(paths) of
         #{mime_types := File} when File =/= "" ->
+            %% the file's answer stands, octet-stream included: mapping
+            %% an extension to it is a common way to force a download
             case ice_mime:type(File, Path) of
-                <<"application/octet-stream">> -> builtin_mime(Path);
+                undefined -> builtin_mime(Path);
                 Type -> Type
             end;
         _ -> builtin_mime(Path)

@@ -13,14 +13,18 @@
 %% The content type for Path's extension, from the file at File.
 %% application/octet-stream when the file cannot be read or the
 %% extension is not listed.
--spec type(file:filename(), binary() | string()) -> binary().
+-spec type(file:filename(), binary() | string()) -> binary() | undefined.
 type(File, Path) ->
     %% the file lists extensions without their dot
-    <<$., Ext/binary>> = unicode:characters_to_binary(
-                         string:lowercase(filename:extension(to_list(Path)))),
-    case lookup(Ext, load(File)) of
-        undefined -> <<"application/octet-stream">>;
-        Type -> unicode:characters_to_binary(Type)
+    case unicode:characters_to_binary(
+           string:lowercase(filename:extension(to_list(Path)))) of
+        <<$., Ext/binary>> ->
+            case lookup(Ext, load(File)) of
+                undefined -> undefined;
+                Type -> unicode:characters_to_binary(Type)
+            end;
+        %% no extension: nothing to look up
+        <<>> -> undefined
     end.
 
 to_list(P) when is_binary(P) -> unicode:characters_to_list(P);
@@ -49,9 +53,9 @@ tokens(Line) ->
     end.
 
 split_ws(Bin) ->
-    [T || T <- binary:split(Bin, <<" ">>, [global, trim_all]), T =/= <<>>].
-
-take_type([Type | Exts]) -> {Type, Exts}.
+    %% any whitespace: real mime.types files use tabs, and CRLF leaves a
+    %% \r on the last extension of a line
+    [T || T <- re:split(Bin, <<"\\s+">>, [{return, binary}, trim]), T =/= <<>>].
 
 lookup(_Ext, []) -> undefined;
 lookup(Ext, [{Ext, Type} | _]) -> Type;
