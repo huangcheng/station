@@ -10,7 +10,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/1, start_specific/2, start_master/0, relays/0, wake/1, code_change/3]).
+-export([start_link/1, start_specific/2, start_master/0, relays/0, wake/1, code_change/3, credentials/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -define(RETRY_MS, 5000).
@@ -79,6 +79,13 @@ relay_default(Key) ->
         V -> unicode:characters_to_list(V)
     end.
 
+%% The username and password a relay with these props would send, for
+%% a test: the record is this module's own.
+-spec credentials(map()) -> {string() | undefined, string() | undefined}.
+credentials(Props) ->
+    R = from_props(Props),
+    {R#relay.username, R#relay.password}.
+
 from_props(Props) ->
     R = #relay{server = maps:get(server, Props, "127.0.0.1"),
                port = maps:get(port, Props, 8000),
@@ -86,8 +93,20 @@ from_props(Props) ->
                local_mount = bin(maps:get(local_mount, Props, maps:get(mount, Props, "/"))),
                %% A relay that names no credentials uses the station's
                %% <relay-user> and <relay-password>, as Icecast's do.
-               username = maps:get(username, Props, relay_default(relay_user)),
-               password = maps:get(password, Props, relay_default(relay_password)),
+               username = case maps:find(username, Props) of
+                             {ok, U} -> U;
+                             error -> relay_default(relay_user)
+                         end,
+               %% A password that is set nowhere is "": a relay with a
+               %% username but no password still builds its header and is
+               %%  refused by the upstream, which it reports and retries.
+               password = case maps:find(password, Props) of
+                             {ok, P} -> P;
+                             error -> case relay_default(relay_password) of
+                                         undefined -> "";
+                                         P -> P
+                                     end
+                         end,
                shoutcast_metadata = flag(maps:get(relay_shoutcast_metadata, Props, "1")),
                on_demand = flag(maps:get(on_demand, Props, "0"))},
     R.

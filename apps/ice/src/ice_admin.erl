@@ -9,7 +9,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_admin).
 
--export([handle/5, check_admin/2, check_source/3]).
+-export([handle/5, check_admin/2, check_source/3, check_relay/1]).
 
 %% Handle a GET/POST under /admin/. Path includes the query.
 -spec handle(ice_http:socket(), binary(), [{binary(), binary()}], binary(), binary()) -> ok.
@@ -80,8 +80,11 @@ streamlist_auth(Headers) ->
     end.
 
 check_relay(Headers) ->
+    %% The username is the station's <relay-user>, "relay" by default, as
+    %% the relay client sends it.
+    User = unicode:characters_to_binary(maps:get(relay_user, ice_config:get(auth), "relay")),
     case ice_http:basic_auth(Headers) of
-        {<<"relay">>, Pass} ->
+        {U, Pass} when U =:= User ->
             Expected = unicode:characters_to_binary(maps:get(relay_password, ice_config:get(auth), "")),
             case Pass =:= Expected of
                 true -> ok;

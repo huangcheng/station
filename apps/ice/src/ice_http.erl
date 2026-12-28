@@ -158,12 +158,20 @@ headers_to_map(Headers) ->
     maps:from_list(Headers).
 
 -spec header(#{binary() => binary()} | headers(), binary()) -> binary() | undefined.
-header(Map, Name) when is_map(Map) -> maps:get(string:lowercase(Name), Map, undefined);
+header(Map, Name) when is_map(Map) -> maps:get(lower(Name), Map, undefined);
 header(Headers, Name) when is_list(Headers) ->
-    case lists:keyfind(string:lowercase(Name), 1, Headers) of
+    %% Parsed headers carry string keys; a binary name would never match
+    %% them, so the name takes the keys' own form.
+    Key = case Headers of
+              [{K, _} | _] when is_binary(K) -> lower(Name);
+              _ -> unicode:characters_to_list(lower(Name))
+          end,
+    case lists:keyfind(Key, 1, Headers) of
         {_, V} -> V;
         false -> undefined
     end.
+
+lower(Name) -> string:lowercase(Name).
 
 %% {User, Pass} from an Authorization: Basic header, or undefined.
 -spec basic_auth(headers()) -> {binary(), binary()} | undefined.

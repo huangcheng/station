@@ -114,7 +114,8 @@ relay_credentials_test() ->
         receive stop -> ok after 5000 -> ok end
     end),
     Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/r"}, {username, "u"}, {password, "p"}],
-    ice_test_helpers:with_station([{relay, Relay}], fun() ->
+    %% the station's defaults differ from the relay's own: the own ones win
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"}, {relay, Relay}], fun() ->
         receive
             {req, Req} ->
                 ?assertNotEqual(nomatch, binary:match(Req, <<"GET /r HTTP/1.0">>)),
@@ -146,4 +147,62 @@ relay_user_default_test() ->
                     <<"Authorization: Basic ", (base64:encode("feeder:pw"))/binary>>))
         after 3000 -> error(no_upstream_request)
         end
+    end).
+
+%% A station's own server accepts its configured <relay-user> on the
+%% relay's routes, so a relay pointing at a peer running this code
+%% authenticates when <relay-user> is not the default.
+server_accepts_configured_relay_user_test() ->
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"}], fun() ->
+        %% parsed headers carry lowercase keys, as the request parser makes them
+        H = [{"authorization", <<"Basic ", (base64:encode("feeder:pw"))/binary>>}],
+        ?assertEqual(ok, ice_admin:check_relay(H)),
+        ?assertMatch({error, _}, ice_admin:check_relay([{"authorization", <<"Basic ", (base64:encode("relay:pw"))/binary>>}]))
+    end).
+
+%% A relay's username and password come from its own settings, else from
+%% the station's <relay-user> and <relay-password>. With both of its own,
+%% the config is never read. With a username and no password anywhere,
+%% the password is "": a header built with an undefined password raised
+%% inside the relay, the EXIT was swallowed, and the relay never retried.
+relay_credentials_resolve_test() ->
+    %% both its own: no config needed
+    ?assertEqual({"own", "secret"}, ice_relay:credentials(#{username => "own", password => "secret"})),
+    ice_test_helpers:with_station([{'relay-user', "feeder"}], fun() ->
+        %% neither its own: the station's
+        ?assertEqual({"feeder", "hackme"}, ice_relay:credentials(#{}))
+    end),
+    %% a station with a relay-user and no relay-password: the password
+    %% is empty, never undefined. The harness always writes a relay
+    %% password, so this config is written by hand.
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"),
+                        "station-relay-nopass-" ++ integer_to_list(erlang:unique_integer([positive]))),
+    ok = filelib:ensure_dir(filename:join(Dir, "x")),
+    Config = filename:join(Dir, "icecast.xml"),
+    ok = file:write_file(Config,
+        "<icecast><hostname>x</hostname><authentication><relay-user>feeder</relay-user>"
+        "<source-password>pw</source-password><admin-user>admin</admin-user>"
+        "<admin-password>pw</admin-password></authentication>"
+        "<listen-socket><port>0</port></listen-socket></icecast>"),
+    {ok, _} = ice_config:load(Config),
+    ?assertEqual({"feeder", ""}, ice_relay:credentials(#{username => "feeder"})),
+    ?assertEqual({"feeder", ""}, ice_relay:credentials(#{})).
+
+%% A relay's own credentials win over the station's defaults.
+own_credentials_win_test() ->
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"}], fun() ->
+        ?assertEqual({"own", "secret"}, ice_relay:credentials(#{username => "own", password => "secret"})),
+        ?assertEqual({"feeder", "pw"}, ice_relay:credentials(#{server => "127.0.0.1"}))
+    end).
+
+%% Through the wire: the relay's routes take the station's configured
+%% <relay-user>, so a relay pointing at a peer running this code
+%% authenticates when it is not the default "relay".
+relay_route_wire_test() ->
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"}], fun() ->
+        {ok, List} = ice_test_helpers:request("GET /admin/streamlist.txt", [ice_test_helpers:basic("feeder", "pw")]),
+        ?assertMatch(<<"HTTP/1.", _/binary>>, List),
+        ?assertNotEqual(nomatch, binary:match(List, <<" 200 ">>)),
+        {ok, Refused} = ice_test_helpers:request("GET /admin/streamlist.txt", [ice_test_helpers:basic("relay", "pw")]),
+        ?assertNotEqual(nomatch, binary:match(Refused, <<" 401 ">>))
     end).
