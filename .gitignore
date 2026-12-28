@@ -14,3 +14,4 @@ log*/
 priv/web/*.mp3
 priv/web/*.ogg
 .git/ocr-gate/
+.worktrees/
