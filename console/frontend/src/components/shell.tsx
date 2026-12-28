@@ -99,12 +99,12 @@ const NAV: { group: NavGroup; name: string; path: string }[] = [
 function BrandMark() {
   return (
     <div className="flex items-center gap-3">
-      <span className="grid size-11 place-items-center rounded-[14px] bg-sidebar-primary text-sidebar-primary-foreground ring-1 ring-sidebar-border shadow-sm">
-        <Radio className="size-5" aria-hidden />
+      <span className="grid size-9 place-items-center rounded-[10px] bg-sidebar-primary text-sidebar-primary-foreground ring-1 ring-sidebar-border shadow-sm">
+        <Radio className="size-4.5" aria-hidden />
       </span>
-      <div className="flex flex-col gap-1">
-        <span className="text-[21px] leading-none font-semibold tracking-[-0.045em]">Station</span>
-        <span className="font-mono text-[9px] tracking-[0.12em] text-sidebar-foreground/55 uppercase">console</span>
+      <div className="flex flex-col gap-0.5">
+        <span className="text-[18px] leading-none font-semibold tracking-tight">Station</span>
+        <span className="text-[11px] leading-none tracking-wide text-sidebar-foreground/55">console</span>
       </div>
     </div>
   )
@@ -122,13 +122,13 @@ function AppSidebar() {
 
   return (
     <Sidebar className="border-sidebar-border">
-      <SidebarHeader className="border-b border-sidebar-border px-5 py-6">
+      <SidebarHeader className="border-b border-sidebar-border px-5 py-5">
         <BrandMark />
       </SidebarHeader>
       <SidebarContent className="gap-2 py-4">
         {groups.map((group) => (
           <SidebarGroup key={group} className="px-3 py-1">
-            <SidebarGroupLabel className="h-7 px-2 font-mono text-[9px] font-medium tracking-[0.13em] text-sidebar-foreground/55 uppercase">
+            <SidebarGroupLabel className="h-6 px-2 text-[11px] font-medium tracking-wide text-sidebar-foreground/55 uppercase">
               {group}
             </SidebarGroupLabel>
             <SidebarGroupContent>
@@ -186,7 +186,7 @@ export function Layout({
         <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 bg-background/95 px-4 py-2.5 backdrop-blur-md md:px-8">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="hidden data-[orientation=vertical]:h-4 sm:block" />
-          <div className="flex min-w-0 flex-1 items-center gap-2 font-mono text-[10px] text-muted-foreground">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
             <span>Station</span>
             <span aria-hidden className="text-border">
               /
@@ -205,22 +205,13 @@ export function Layout({
         <div
           id="main-content"
           tabIndex={-1}
-          className="mx-auto flex w-full max-w-[90rem] min-w-0 scroll-mt-24 flex-none flex-col gap-7 p-4 pb-12 md:p-8 md:pb-16"
+          className="mx-auto flex w-full max-w-[1100px] min-w-0 scroll-mt-24 flex-none flex-col gap-6 p-4 pb-12 md:px-8 md:py-7 md:pb-16"
         >
-          <section className="flex flex-col gap-3 pt-1 pb-2" aria-labelledby="page-title">
-            <div className="flex items-center gap-2.5 font-mono text-[9px] font-medium tracking-[0.13em] text-muted-foreground uppercase">
-              <span className="h-0.5 w-5 bg-foreground" aria-hidden />
-              Control plane
-            </div>
-            <div>
-              <h1
-                id="page-title"
-                className="max-w-[20ch] text-[clamp(2.25rem,3.4vw,3rem)] leading-[1.03] font-semibold tracking-[-0.057em] text-balance"
-              >
-                {title}
-              </h1>
-              {description && <p className="mt-3 max-w-[62ch] text-sm leading-6 text-muted-foreground">{description}</p>}
-            </div>
+          <section className="flex flex-col gap-1.5" aria-labelledby="page-title">
+            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">
+              {title}
+            </h1>
+            {description && <p className="max-w-[70ch] text-[13px] leading-6 text-muted-foreground">{description}</p>}
           </section>
           {children}
         </div>

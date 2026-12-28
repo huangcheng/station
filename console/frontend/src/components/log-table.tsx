@@ -9,8 +9,14 @@ const TONE: Record<string, "default" | "secondary" | "destructive" | "outline"> 
   DEBUG: "outline",
 }
 
+const TEXT_TONE: Record<string, string> = {
+  ERROR: "text-destructive",
+  WARN: "text-warning",
+}
+
 /** The station's log, newest first, in mono. The level is a word, and a
- * colour: never the colour alone. */
+ * colour: never the colour alone. The message carries the tone too, so a
+ * fault is findable while scrolling rather than only at its badge. */
 export function LogTable({ lines }: { lines: LogLine[] }) {
   return (
     <Table flush>
@@ -24,11 +30,13 @@ export function LogTable({ lines }: { lines: LogLine[] }) {
       <TableBody>
         {lines.map((l, i) => (
           <TableRow key={i}>
-            <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">{l.at}</TableCell>
+            <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+              {l.at.replace(/^\[|\]$/g, "")}
+            </TableCell>
             <TableCell>
               <Badge variant={TONE[l.level] ?? "secondary"}>{l.level || "—"}</Badge>
             </TableCell>
-            <TableCell className="font-mono text-xs break-all">
+            <TableCell className={`font-mono text-xs break-all ${TEXT_TONE[l.level] ?? ""}`}>
               {l.text.replace(/^\[[^\]]*\]\s*\S+\s*/, "")}
             </TableCell>
           </TableRow>

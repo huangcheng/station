@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router"
 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { CheckCircle2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -79,11 +80,16 @@ export function MaintenancePage() {
       {problems === null && !error && <Loading />}
 
       <Card>
-        <CardHeader>
-          <CardTitle>Could not play</CardTitle>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-[15px]">Could not play</CardTitle>
         </CardHeader>
         <CardContent>
-          {problems && problems.length === 0 && <p className="text-sm text-muted-foreground">Every file the station tried has played.</p>}
+          {problems && problems.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              <CheckCircle2 className="mr-1.5 inline size-3.5 align-[-2px] text-success" aria-hidden />
+              Every file the station tried has played.
+            </p>
+          )}
           {problems && problems.length > 0 && (
             <Table flush>
               <TableHeader>
@@ -108,8 +114,8 @@ export function MaintenancePage() {
       </Card>
 
       <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <CardTitle>Trash</CardTitle>
+        <CardHeader className="flex-row items-center justify-between pb-2">
+          <CardTitle className="text-[15px]">Trash</CardTitle>
           {trash && trash.length > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
@@ -158,8 +164,8 @@ export function MaintenancePage() {
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Recent changes</CardTitle>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-[15px]">Recent changes</CardTitle>
         </CardHeader>
         <CardContent>
           {audit && audit.length === 0 && <p className="text-sm text-muted-foreground">The station has changed nothing yet.</p>}

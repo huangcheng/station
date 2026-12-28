@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Plus } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
+import { StateBadge } from "@/components/state-badge"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
@@ -72,7 +72,7 @@ export function PlaylistsPage() {
                 <TableCell className="text-muted-foreground">{p.order}</TableCell>
                 <TableCell className="text-right tabular-nums">{p.tracks}</TableCell>
                 <TableCell>
-                  <Badge variant={p.status === "playing" ? "default" : "secondary"}>{p.status}</Badge>
+                  <StateBadge status={p.status} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{p.listeners}</TableCell>
               </TableRow>

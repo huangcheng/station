@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { createFileRoute } from "@tanstack/react-router"
 
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
-import { StatusTable } from "@/components/status-table"
+import { NowPlayingCard } from "@/components/now-playing-card"
 import { useSession } from "@/session"
 import type { Playlist } from "@/lib/types"
 import { ApiError } from "@/api"
@@ -63,18 +63,22 @@ export function StatusPage() {
       )}
       {playlists && playlists.length > 0 && (
         <>
-          <div className="flex flex-wrap gap-6 font-mono text-xs text-muted-foreground">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
             <span>
-              <strong className="text-foreground tabular-nums">{onAir}</strong> on air
+              <strong className="font-medium text-foreground tabular-nums">{onAir}</strong> on air
             </span>
             <span>
-              <strong className="text-foreground tabular-nums">{listeners}</strong> listening
+              <strong className="font-medium text-foreground tabular-nums">{listeners}</strong> listening
             </span>
             <span>
-              <strong className="text-foreground tabular-nums">{playlists.length}</strong> playlists
+              <strong className="font-medium text-foreground tabular-nums">{playlists.length}</strong> playlists
             </span>
           </div>
-          <StatusTable playlists={playlists} onSkip={onSkip} skipping={skipping} />
+          <div className="grid gap-4 min-[900px]:grid-cols-2">
+            {playlists.map((p) => (
+              <NowPlayingCard key={p.name} playlist={p} onSkip={onSkip} skipping={skipping} />
+            ))}
+          </div>
         </>
       )}
     </Layout>
