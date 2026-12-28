@@ -87,6 +87,18 @@ mounted() { [[ $(query 'is_pid(ice_mount_registry:whereis(<<"/stream">>)).') == 
 for _ in $(seq 1 40); do mounted && break; sleep 0.25; done
 mounted || { echo "Source never mounted."; cat "$tmp/stream.log" >&2; exit 1; }
 
+# A source's ice-title is the station name, not the song. A StreamTitle
+# frame exists only once the song is set, so set it now, through the real
+# admin route a client would use.
+meta_count() { local c; c=$(cat "$tmp/count.meta" 2>/dev/null) || c=; printf '%s' "${c:-0}"; }
+"${run[@]}" erl -noshell -eval '
+  {ok, S} = gen_tcp:connect({127, 0, 0, 1}, '"$port"', [binary, {active, false}]),
+  Req = "GET /admin/metadata?mount=/stream&mode=updinfo&song=before-upgrade HTTP/1.1\r\nAuthorization: Basic " ++ base64:encode_to_string("admin:hackme") ++ "\r\n\r\n",
+  ok = gen_tcp:send(S, Req),
+  {ok, _} = gen_tcp:recv(S, 0, 3000), halt().' >/dev/null 2>&1
+for _ in $(seq 1 20); do [[ $(meta_count) -gt 0 ]] && break; sleep 0.5; done
+[[ $(meta_count) -gt 0 ]] || { echo "No StreamTitle frames before the upgrade, so there is nothing to compare against."; cat "$tmp/stream.log" >&2; exit 1; }
+
 count() { local c; c=$(cat "$tmp/count" 2>/dev/null) || c=; printf '%s' "${c:-0}"; }
 sleep 1
 before=$(count)
@@ -101,6 +113,27 @@ sleep 1
 after=$(count)
 [[ $after -gt $before ]] || { echo "Listener got no audio across the upgrade ($before -> $after)."; cat "$tmp/stream.log" >&2; exit 1; }
 kill -0 "$stream_pid" 2>/dev/null || { echo "Stream client died."; cat "$tmp/stream.log" >&2; exit 1; }
+
+# ICY metadata is a second code path than the audio. A listener that asked
+# for it must still be seeing StreamTitle frames after the relup.
+meta_count() { local c; c=$(cat "$tmp/count.meta" 2>/dev/null) || c=; printf '%s' "${c:-0}"; }
+meta_before=$(meta_count)
+"${run[@]}" erl -noshell -eval '
+  {ok, S} = gen_tcp:connect({127, 0, 0, 1}, '"$port"', [binary, {active, false}]),
+  Req = "GET /admin/metadata?mount=/stream&mode=updinfo&song=after-upgrade HTTP/1.1\r\nAuthorization: Basic " ++ base64:encode_to_string("admin:hackme") ++ "\r\n\r\n",
+  ok = gen_tcp:send(S, Req),
+  {ok, _} = gen_tcp:recv(S, 0, 3000), halt().' >/dev/null 2>&1
+for _ in $(seq 1 20); do [[ $(meta_count) -gt $meta_before ]] && break; sleep 0.5; done
+meta_after=$(meta_count)
+[[ $meta_after -gt $meta_before ]] || { echo "No new StreamTitle frame after the upgrade ($meta_before -> $meta_after)."; cat "$tmp/stream.log" >&2; exit 1; }
+
+# The stats table holds {hidden_marker, ...} rows beside {source, ...} rows,
+# and both must still read correctly: a patch that broke the table would
+# lose every mount or every hidden flag without failing the audio.
+[[ $(query 'is_list(ice_stats:all_sources()).') == true ]] || { echo "Stats unreadable after the upgrade."; exit 1; }
+[[ $(query 'ice_stats:hidden(<<"/stream">>).') == false ]] || { echo "An unhidden mount reads as hidden after the upgrade."; exit 1; }
+[[ $(query 'begin ok = ice_stats:hide(<<"/stream">>), H = ice_stats:hidden(<<"/stream">>), ok = ice_stats:unhide(<<"/stream">>), H end.') == true ]]     || { echo "The hidden marker cannot be written or read after the upgrade."; exit 1; }
+echo "audio: $before -> $after bytes; metadata frames after the upgrade: $meta_after; stats table reads both row shapes"
 
 # The patch tool refuses what a relup cannot do safely. Each refusal must
 # leave no package behind, so a retry after fixing the cause still works.

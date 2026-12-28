@@ -22,9 +22,13 @@ start(Port, Mount, CountFile) ->
     after 6000 -> io:format("source never accepted~n"), halt(1)
     end,
     Listener = spawn_link(fun() -> listener(Port, Mount, CountFile) end),
+    %% A second listener that asks for ICY metadata: an upgrade must not
+    %% break the framing, which is a different code path than the audio.
+    MetaListener = spawn_link(fun() -> meta_listener(Port, Mount, CountFile ++ ".meta") end),
     receive
         {'EXIT', Source, SourceReason} -> io:format("source exited: ~p~n", [SourceReason]), halt(1);
-        {'EXIT', Listener, ListenerReason} -> io:format("listener exited: ~p~n", [ListenerReason]), halt(1)
+        {'EXIT', Listener, ListenerReason} -> io:format("listener exited: ~p~n", [ListenerReason]), halt(1);
+        {'EXIT', MetaListener, MetaReason} -> io:format("meta listener exited: ~p~n", [MetaReason]), halt(1)
     end.
 
 source(Port, Mount, Parent) ->
@@ -33,6 +37,7 @@ source(Port, Mount, Parent) ->
     ok = gen_tcp:send(S, ["SOURCE ", Mount, " ICE/1.0\r\n",
                           "Authorization: Basic ", B64, "\r\n",
                           "ice-name: upgrade-test\r\n",
+                          "ice-title: baseline title\r\n",
                           "content-type: audio/mpeg\r\n\r\n"]),
     {ok, <<"HTTP/1.0 200 OK", _/binary>>} = gen_tcp:recv(S, 0, 5000),
     Parent ! mounted,
@@ -97,6 +102,58 @@ listen(S, Total, Due, CountFile) ->
             io:format("listener closed by server~n"),
             halt(1)
     end.
+
+%% A listener with icy-metadata: 1. It counts the metadata frames it has
+%% seen, so the shell can assert the framing survives a code upgrade.
+meta_listener(Port, Mount, File) ->
+    {ok, S} = gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {packet, raw}, {active, false}]),
+    ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\nicy-metadata: 1\r\n\r\n"]),
+    {ok, First} = gen_tcp:recv(S, 0, 5000),
+    {Head, Body} = head_end(S, First),
+    <<"HTTP/1.0 200 OK", _/binary>> = Head,
+    Interval = case re:run(Head, <<"icy-metaint:\\s*([0-9]+)">>, [{capture, [1], binary}]) of
+                   {match, [N]} -> binary_to_integer(N);
+                   _ -> io:format("no icy-metaint in the response head: ~s~n", [Head]), halt(1)
+               end,
+    meta_loop(S, Body, Interval, 0, now_ms() + ?REPORT_EVERY, File).
+
+meta_loop(S, Buf, Interval, Frames, Due, File) ->
+    case now_ms() >= Due of
+        true -> report(File, Frames), meta_loop(S, Buf, Interval, Frames, now_ms() + ?REPORT_EVERY, File);
+        false -> ok
+    end,
+    case gen_tcp:recv(S, 0, ?RECV_TIMEOUT) of
+        {ok, Data} ->
+            {Rest, Seen} = meta_frames(<<Buf/binary, Data/binary>>, Interval),
+            meta_loop(S, Rest, Interval, Frames + Seen, Due, File);
+        {error, timeout} -> meta_loop(S, Buf, Interval, Frames, Due, File);
+        {error, closed} -> io:format("meta listener closed by server~n"), halt(1)
+    end.
+
+%% The ICY framing: Interval audio bytes, a length byte whose value times
+%% sixteen is the metadata block, then the next frame. A frame whose block
+%% names StreamTitle is a metadata update. Anything left over is kept for
+%% the next read.
+meta_frames(Buf, Interval) -> meta_frames(Buf, Interval, 0).
+
+meta_frames(Buf, Interval, Seen) when byte_size(Buf) >= Interval + 1 ->
+    case Buf of
+        <<_:Interval/binary, 0, Rest/binary>> -> meta_frames(Rest, Interval, Seen);
+        <<_:Interval/binary, Len, Block/binary>> when Len > 0 ->
+            Bytes = Len * 16,
+            case byte_size(Block) >= Bytes of
+                true ->
+                    <<Meta:Bytes/binary, Rest/binary>> = Block,
+                    More = case binary:match(Meta, <<"StreamTitle">>) of
+                               nomatch -> 0;
+                               _ -> 1
+                           end,
+                    meta_frames(Rest, Interval, Seen + More);
+                false -> {Buf, Seen}
+            end;
+        _ -> {Buf, Seen}
+    end;
+meta_frames(Buf, _Interval, Seen) -> {Buf, Seen}.
 
 %% Write-then-rename so a reader never sees a truncated or empty file.
 report(CountFile, Total) ->
