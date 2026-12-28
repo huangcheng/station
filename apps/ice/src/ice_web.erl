@@ -123,10 +123,14 @@ strip_suffix(Path, Ext, Kind) ->
     end.
 
 %% <alias source="/live" dest="/alias"/>: a request for dest serves source.
+%% <alias source="/playlist/live" dest="/live"/>: a request for source
+%% serves dest. The reference is connection.c: strcmp(uri, alias->source)
+%% rewrites the URI to alias->destination, so the match is on the source and
+%% the answer is the destination, not the other way round.
 alias(Path) ->
     Aliases = ice_config:get(aliases),
-    case [S || {S, D} <- Aliases, unicode:characters_to_binary(D) =:= Path] of
-        [Source | _] -> unicode:characters_to_binary(Source);
+    case [D || {S, D} <- Aliases, unicode:characters_to_binary(S) =:= Path] of
+        [Dest | _] -> unicode:characters_to_binary(Dest);
         [] -> Path
     end.
 

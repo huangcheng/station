@@ -112,3 +112,21 @@ body_of(Response) ->
 decode(Json) ->
     %% The JSON decoder in OTP expects a binary; strip whitespace.
     try json:decode(Json) catch _:_ -> json:decode(string:trim(Json)) end.
+
+%% <alias source="/playlist/live" dest="/live"/>: a listener on the alias
+%% hears the real mount, and its playlist points at the real mount too.
+alias_serves_the_mount_test() ->
+    ice_test_helpers:with_station([{paths, [{alias, [{source, "/playlist/live"}, {dest, "/live"}]}]},
+                                   {'source-password', "pw"}], fun() ->
+        {ok, S} = ice_test_helpers:source(<<"/live">>, #{}),
+        ok = gen_tcp:send(S, <<"AUDIO">>),
+        ice_test_helpers:await(fun() -> ice_stats:get({bytes_read, <<"/live">>}) end, 5, 100),
+        {ok, L} = ice_test_helpers:listen(<<"/playlist/live">>),
+        %% the burst arrives with the head; read once and it carries the audio
+        {ok, Data} = gen_tcp:recv(L, 0, 2000),
+        ?assertNotEqual(nomatch, binary:match(Data, <<"AUDIO">>)),
+        gen_tcp:close(L),
+        {ok, M3u} = ice_test_helpers:get_body("/playlist/live.m3u"),
+        ?assertNotEqual(nomatch, binary:match(M3u, <<"/live">>)),
+        gen_tcp:close(S)
+    end).
