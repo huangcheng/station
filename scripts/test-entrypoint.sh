@@ -20,10 +20,12 @@ out=$(STATION_CLUSTER_COOKIE=abc123 run 'cat "$HOME/.erlang.cookie"; echo; stat 
 
 # 2. The umask of the node is not the cookie's: a file the release creates
 #    keeps the usual mode, or logs the host reads would become owner-only.
+#    The node runs under an explicit umask, or a hardened shell with 077 would
+#    make the expected mode 600, which is also what a leak produces.
 touch "$home/made-by-shell"
 baseline=$(stat -c %a "$home/made-by-shell" 2>/dev/null || stat -f %Lp "$home/made-by-shell")
-mode=$(STATION_CLUSTER_COOKIE=abc123 run 'touch "$HOME/made-by-node"; stat -c %a "$HOME/made-by-node" 2>/dev/null || stat -f %Lp "$HOME/made-by-node"')
-[[ $mode == "$baseline" ]] || fail "the node inherited the cookie's umask: a file it made is $mode, a plain shell makes $baseline"
+mode=$(STATION_CLUSTER_COOKIE=abc123 run 'umask 022; touch "$HOME/made-by-node"; stat -c %a "$HOME/made-by-node" 2>/dev/null || stat -f %Lp "$HOME/made-by-node"')
+[[ $mode == 644 ]] || fail "the node inherited the cookie's umask: a file it made under umask 022 is $mode, not 644"
 
 # 3. A restart over an existing read-only cookie succeeds, and replaces it.
 out=$(STATION_CLUSTER_COOKIE=new456 run 'cat "$HOME/.erlang.cookie"')
@@ -37,7 +39,7 @@ stale="$home/.erlang.cookie.tmp"
 printf 'stale' > "$stale" && chmod 400 "$stale"
 out=$(STATION_CLUSTER_COOKIE=third run 'cat "$HOME/.erlang.cookie"')
 [[ $out == third ]] || fail "a stale read-only temp blocked the start: $out"
-[[ -e "$stale" ]] || fail "a temp this start did not create was removed"
+[[ $(cat "$stale") == stale ]] || fail "a temp this start did not create was altered or removed"
 chmod 700 "$home" && rm -f "$stale"
 
 # 5. The secret is not inherited by the VM or by any port program it spawns.
