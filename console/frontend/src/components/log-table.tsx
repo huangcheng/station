@@ -36,7 +36,7 @@ export function LogTable({ lines }: { lines: LogLine[] }) {
             <TableCell>
               <Badge variant={TONE[l.level] ?? "secondary"}>{l.level || "—"}</Badge>
             </TableCell>
-            <TableCell className={`font-mono text-xs break-all ${TEXT_TONE[l.level] ?? ""}`}>
+            <TableCell className={`font-mono text-[13px] break-all ${TEXT_TONE[l.level] ?? ""}`}>
               {l.text.replace(/^\[[^\]]*\]\s*\S+\s*/, "")}
             </TableCell>
           </TableRow>
