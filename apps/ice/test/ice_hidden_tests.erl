@@ -8,7 +8,8 @@
 hidden_test_() ->
     [{timeout, 20, {"a hidden mount is absent from the public pages", fun hidden_absent/0}},
      {timeout, 20, {"a hidden mount still streams, and the admin API lists it", fun hidden_streams/0}},
-     {timeout, 20, {"hidden is off unless asked for", fun not_hidden_by_default/0}}].
+     {timeout, 20, {"hidden is off unless asked for", fun not_hidden_by_default/0}},
+     {timeout, 20, {"a hidden mount that remounts without <hidden> is visible", fun unhidden_on_remount_test/0}}].
 
 hidden_absent() ->
     Ms = [{mount, [{'mount-name', "/secret"}, {hidden, "1"}]}],

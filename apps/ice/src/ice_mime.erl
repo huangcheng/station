@@ -10,9 +10,9 @@
 
 -export([type/2]).
 
-%% The content type for Path's extension, from the file at File.
-%% application/octet-stream when the file cannot be read or the
-%% extension is not listed.
+%% The content type for Path's extension, from the file at File:
+%% undefined when the file cannot be read, the path has no extension,
+%% or the extension is not listed, and the caller falls back.
 -spec type(file:filename(), binary() | string()) -> binary() | undefined.
 type(File, Path) ->
     %% the file lists extensions without their dot

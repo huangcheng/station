@@ -149,4 +149,14 @@ inapplicable_notices_count_what_is_set_test() ->
 %% that is empty or not a number must not refuse the whole config.
 inert_settings_parse_leniently_test() ->
     Path = ice_test_helpers:write_config([{threadpool, ""}, {listen_socket, [{port, 0}, {'so-sndbuf', "big"}]}]),
-    ?assertMatch({ok, _}, ice_config:load(Path)).
+    ?assertMatch({ok, _}, ice_config:load(Path)),
+    %% the default is kept, not the raw text
+    ?assertEqual(4, ice_config:get(threadpool_size)),
+    [Socket] = ice_config:get(listen_sockets),
+    ?assertNot(maps:is_key(so_sndbuf, Socket)),
+    %% a number is still read as one
+    ?assertMatch({ok, _}, ice_config:load(ice_test_helpers:write_config(
+                             [{threadpool, "8"}, {listen_socket, [{port, 0}, {'so-sndbuf', "4096"}]}]))),
+    ?assertEqual(8, ice_config:get(threadpool_size)),
+    [Socket2] = ice_config:get(listen_sockets),
+    ?assertEqual(4096, maps:get(so_sndbuf, Socket2)).

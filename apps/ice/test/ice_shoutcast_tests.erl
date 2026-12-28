@@ -89,7 +89,7 @@ ssl_without_certificate_test() ->
 
 %% An empty <ssl-certificate/> is refused with the same reason as a
 %% missing one: an empty path would reach ssl:listen and fail there,
-%% opaquely. So is an empty <ssl-allowed-ciphers/>.
+%% opaquely.
 ssl_with_empty_certificate_test() ->
     Config = ice_test_helpers:write_config(
                [{paths, [{'ssl-certificate', ""}]},
@@ -99,4 +99,19 @@ ssl_with_empty_certificate_test() ->
     ?assertMatch({error, {{tls_no_certificate, _}, _}}, R),
     ?assertNotMatch({error, {{certfile, _}, _}}, R),
     ?assertNotMatch({error, {{options, _}, _}}, R),
+    {ok, _} = ice_config:load(ice_test_helpers:write_config([])).
+
+%% An empty <ssl-allowed-ciphers/> is no list: {ciphers, []} would be
+%% refused by ssl:listen as an option error. With a certificate, the
+%% listener starts, on the default list.
+ssl_with_empty_ciphers_test() ->
+    Cert = ice_test_helpers:self_signed_cert(),
+    Config = ice_test_helpers:write_config(
+               [{paths, [{'ssl-certificate', Cert}, {'ssl-allowed-ciphers', ""}]},
+                {listen_socket, [{port, 0}, {'bind-address', "127.0.0.1"}, {ssl, "1"}]}]),
+    {ok, _} = ice_config:load(Config),
+    R = (catch gen_server:start_link(ice_listener, #{tls => "1", bind_address => "127.0.0.1"}, [])),
+    ?assertMatch({ok, _}, R),
+    {ok, Pid} = R,
+    gen_server:stop(Pid),
     {ok, _} = ice_config:load(ice_test_helpers:write_config([])).
