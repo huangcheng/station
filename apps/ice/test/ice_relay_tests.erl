@@ -251,3 +251,35 @@ puller_death_is_retried_test() ->
         ?assertEqual(undefined, element(12, sys:get_state(Pid))),
         Self ! stop
     end).
+
+%% A relay that connects stays up: its state is the record, not a
+%% reply tuple. connected/3 returned {noreply, State}, which the caller
+%% wrapped again, so every successful relay crashed on its next message
+%% and was restarted by the supervisor.
+connected_relay_stays_up_test() ->
+    Self = self(),
+    {ok, Listen} = gen_tcp:listen(0, [binary, {packet, raw}, {active, false}, {reuseaddr, true}]),
+    {ok, Port} = inet:port(Listen),
+    spawn(fun() ->
+        {ok, S} = gen_tcp:accept(Listen),
+        gen_tcp:recv(S, 0, 2000),
+        gen_tcp:send(S, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n"),
+        Self ! accepted,
+        receive stop -> ok after 8000 -> ok end,
+        gen_tcp:close(S)
+    end),
+    Relay = [{server, "127.0.0.1"}, {port, Port}, {mount, "/r"}, {'local-mount', "/l"}],
+    ice_test_helpers:with_station([{'relay-user', "feeder"}, {'relay-password', "pw"}, {relay, Relay}], fun() ->
+        receive accepted -> ok after 3000 -> error(upstream_not_reached) end,
+        [{_, Pid, _, _}] = supervisor:which_children(ice_relay_sup),
+        ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/l">>) =/= undefined end, true, 200),
+        %% the state is the record itself: 12 fields, the first of which is the tag
+        State = sys:get_state(Pid),
+        ?assertEqual(13, tuple_size(State)),
+        ?assertEqual(relay, element(1, State)),
+        %% long enough for a restart to have happened, if it were going to
+        timer:sleep(1500),
+        ?assertEqual(Pid, element(2, hd(supervisor:which_children(ice_relay_sup)))),
+        ?assertEqual(0, proplists:get_value(restarts, supervisor:count_children(ice_relay_sup), 0)),
+        Self ! stop
+    end).

@@ -304,6 +304,7 @@ pump(Sock, Parent) ->
 %% forward the first bytes (if any came with the head).
 %% The local mount carries the upstream's icy-* headers as its stats, plus
 %% source_ip = the upstream and user_agent = Relay, as the docs describe.
+-spec connected(gen_tcp:socket(), [{binary(), binary()}], #relay{}) -> #relay{}.
 connected(Sock, Headers, #relay{local_mount = LM} = R) ->
     %% A listener response carries icy-* headers; the source stats are the
     %% same names with the ice- prefix, as a relayed source would have sent.
@@ -316,13 +317,16 @@ connected(Sock, Headers, #relay{local_mount = LM} = R) ->
         <<"user_agent">> => <<"Relay">>,
         <<"content-type">> => ContentType,
         <<"ice-name">> => maps:get(<<"ice-name">>, Upstream, LM)}),
+    %% Returns the record, as connect/1 and schedule/1 do: the caller
+    %% makes the reply. Returning a reply tuple here wrapped it twice,
+    %% and the relay crashed on its next message.
     case ice_mount:attach(LM, self(), Props, relay) of
         {ok, MP} ->
-            {noreply, R#relay{socket = Sock, mount_pid = MP}};
+            R#relay{socket = Sock, mount_pid = MP};
         {error, mount_in_use} ->
             ice_log:warning("relay: local mount ~ts already in use", [LM]),
             _ = gen_tcp:close(Sock),
-            {noreply, schedule(R#relay{pulling = false})}
+            schedule(R#relay{pulling = false})
     end.
 
 %%% Identity: no record state changed in this release.
