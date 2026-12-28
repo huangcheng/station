@@ -348,10 +348,20 @@ with_api(Fun, Extra) ->
 %% An address of this host other than loopback, if there is one.
 non_loopback_address() ->
     {ok, Ifs} = inet:getif(),
-    case [Addr || {Addr, _Broad, _Mask} <- Ifs, not lists:member(Addr, [{127, 0, 0, 1}, {0, 0, 0, 0}])] of
+    %% The first address listed may be one a proxy or VPN tool adds
+    %% (198.18.0.0/15, the benchmarking range): it binds and connects,
+    %% but the traffic is swallowed and the response never arrives. Take
+    %% the first address that is real: not loopback, not that range.
+    Candidates = [Addr || {Addr, _Broad, _Mask} <- Ifs,
+                            not lists:member(Addr, [{127, 0, 0, 1}, {0, 0, 0, 0}]),
+                            not proxy_range(Addr)],
+    case Candidates of
         [Addr | _] -> Addr;
         [] -> undefined
     end.
+
+proxy_range({198, B, _, _}) when B >= 18, B =< 19 -> true;
+proxy_range(_) -> false.
 
 wait_stopped(0) -> timeout;
 wait_stopped(N) ->
