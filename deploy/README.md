@@ -220,15 +220,20 @@ standalone Icecast would, whichever node the source connected to. Nothing
 changes on the wire: no new endpoint, header or stats tag, and a node
 with no `<cluster>` behaves exactly as before.
 
-Three settings make a node addressable. They are read from the
+Four settings make a node addressable. They are read from the
 environment at boot, and unset they are the single-node defaults, so an
 existing installation is unaffected:
 
 | Setting | Default | A second node |
 |---|---|---|
 | `STATION_NODE_NAME` | `station@localhost` | its own name, e.g. `station-b@station-b` |
-| `STATION_DIST_LINE` | the loopback pin | empty, to listen on every interface; or a full `-kernel inet_dist_use_interface …` line naming one. A wildcard (`0.0.0.0`) is not accepted by `inet_tcp`. |
-| `STATION_EPMD_ADDRESS` | `127.0.0.1` | the same interface, as a dotted address |
+| `STATION_EPMD_ADDRESS` | `127.0.0.1` | the address its peers reach epmd on, e.g. `0.0.0.0` |
+| `ERL_AFLAGS` | unset | `-kernel inet_dist_use_interface '{<ip>}'` to pin one interface, or unset to listen on every interface. It takes a term, so it goes here and not in `vm.args`, whose environment substitution cannot carry a tuple's braces. A wildcard (`0.0.0.0`) is refused by `inet_tcp`. |
+| `STATION_CLUSTER_COOKIE` | unset | the cookie every node shares. Unset, the release generates one, as a single node always has. |
+
+The node name's host part must resolve where the node runs. In Compose,
+a network alias with that name is enough: `station-b@station-b` with the
+service aliased as `station-b` on the network the nodes share.
 
 Then name one peer in the new node's `icecast.xml`: that is the whole
 bootstrap. `pg` finds the rest, and the nodes exchange their mounts in
