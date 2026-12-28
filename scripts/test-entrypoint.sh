@@ -20,20 +20,25 @@ out=$(STATION_CLUSTER_COOKIE=abc123 run 'cat "$HOME/.erlang.cookie"; echo; stat 
 
 # 2. The umask of the node is not the cookie's: a file the release creates
 #    keeps the usual mode, or logs the host reads would become owner-only.
+touch "$home/made-by-shell"
+baseline=$(stat -c %a "$home/made-by-shell" 2>/dev/null || stat -f %Lp "$home/made-by-shell")
 mode=$(STATION_CLUSTER_COOKIE=abc123 run 'touch "$HOME/made-by-node"; stat -c %a "$HOME/made-by-node" 2>/dev/null || stat -f %Lp "$HOME/made-by-node"')
-[[ $mode == 644 ]] || fail "the node inherited the cookie's umask: a file it made is $mode"
+[[ $mode == "$baseline" ]] || fail "the node inherited the cookie's umask: a file it made is $mode, a plain shell makes $baseline"
 
 # 3. A restart over an existing read-only cookie succeeds, and replaces it.
 out=$(STATION_CLUSTER_COOKIE=new456 run 'cat "$HOME/.erlang.cookie"')
 [[ $out == new456 ]] || fail "a restart over an existing cookie did not replace it: $out"
 
 # 4. A temp file left by an interrupted start is read-only, and must not
-#    block the next one: the temp has a name of its own.
-stale="$home/.erlang.cookie.stale"
+#    block the next one. It is named as the earlier entry point named its
+#    temp, which is what makes this case fail on that one: the temp now has a
+#    name of its own, and a start removes only what it created.
+stale="$home/.erlang.cookie.tmp"
 printf 'stale' > "$stale" && chmod 400 "$stale"
 out=$(STATION_CLUSTER_COOKIE=third run 'cat "$HOME/.erlang.cookie"')
 [[ $out == third ]] || fail "a stale read-only temp blocked the start: $out"
-rm -f "$stale" 2>/dev/null || chmod 600 "$stale" && rm -f "$stale"
+[[ -e "$stale" ]] || fail "a temp this start did not create was removed"
+chmod 700 "$home" && rm -f "$stale"
 
 # 5. The secret is not inherited by the VM or by any port program it spawns.
 out=$(STATION_CLUSTER_COOKIE=abc123 run 'echo "${STATION_CLUSTER_COOKIE:-unset}"')
@@ -41,7 +46,7 @@ out=$(STATION_CLUSTER_COOKIE=abc123 run 'echo "${STATION_CLUSTER_COOKIE:-unset}"
 
 # 6. Unset: nothing is written, and the release generates a cookie as before.
 mkdir -p "$tmp/home-unset"
-out=$(HOME="$tmp/home-unset" "$entry" sh -c 'ls -A "$HOME" | grep -c erlang.cookie || true')
+out=$(env -u STATION_CLUSTER_COOKIE HOME="$tmp/home-unset" "$entry" sh -c 'ls -A "$HOME" | grep -c erlang.cookie || true')
 [[ $out == 0 ]] || fail "a cookie was written with none configured"
 
 echo "entrypoint: all green"
