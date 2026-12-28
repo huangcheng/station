@@ -88,19 +88,27 @@ hidden_does_not_outlive_the_mount_test() ->
         ice_test_helpers:await(fun() -> ice_stats:hidden(<<"/s">>) end, true, 100),
         ?assertEqual([], ice_stats:sources()),
         %% the mount goes down: the marker must go with it
-        gen_server:call(ice_stats, {source_down, <<"/s">>}),
+        ok = ice_stats:source_down(<<"/s">>),
         ?assertNot(ice_stats:hidden(<<"/s">>))
     end).
 
-%% A mount that is hidden on one attach and not on the next is visible
-%% the second time.
+%% A hidden mount that goes down and comes back without <hidden> is
+%% visible the second time: the setting is read at each attach, from the
+%% mount's own settings, and the marker of the first attach is gone.
 unhidden_on_remount_test() ->
-    with_station([{mount, [{'mount-name', "/s"}]}], fun() ->
-        ice_stats:hide(<<"/s">>),
-        {ok, S} = ice_test_helpers:source(<<"/s">>, #{}),
+    with_station([{mount, [{'mount-name', "/s"}, {hidden, "1"}]}], fun() ->
+        {ok, S1} = ice_test_helpers:source(<<"/s">>, #{}),
         ice_test_helpers:await(fun() -> ice_stats:all_sources() end, [<<"/s">>], 100),
-        ?assertEqual([<<"/s">>], ice_stats:sources()),
-        gen_tcp:close(S)
+        ?assert(ice_stats:hidden(<<"/s">>)),
+        ?assertEqual([], ice_stats:sources()),
+        %% the operator takes <hidden> off, and the source reconnects
+        {ok, _} = ice_config:load(ice_test_helpers:write_config([{mount, [{'mount-name', "/s"}]}])),
+        gen_tcp:close(S1),
+        ice_test_helpers:await(fun() -> ice_stats:all_sources() end, [], 2000),
+        {ok, S2} = ice_test_helpers:source(<<"/s">>, #{}),
+        ice_test_helpers:await(fun() -> ice_stats:sources() end, [<<"/s">>], 100),
+        ?assertNot(ice_stats:hidden(<<"/s">>)),
+        gen_tcp:close(S2)
     end).
 
 %% A hidden mount is not offered to relay slaves: /admin/streamlist is

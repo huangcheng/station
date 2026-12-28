@@ -155,7 +155,7 @@ fold_root(#xmlElement{name = authentication, content = C}, S) ->
 fold_root(#xmlElement{name = limits, content = C}, S) ->
     S#ice_config{limits = integers(kv(C))};
 fold_root(#xmlElement{name = threadpool, content = C}, S) ->
-    S#ice_config{threadpool_size = to_int(text(C))};
+    S#ice_config{threadpool_size = to_int(text(C), 4)};
 fold_root(#xmlElement{name = directory, content = C}, S) ->
     S#ice_config{directories = S#ice_config.directories ++ [integers(kv(C))]};
 fold_root(#xmlElement{name = 'listen-socket', content = C}, S) ->
@@ -207,18 +207,20 @@ auth(S, Key, Value) ->
 listen_socket(M) ->
     %% Icecast's element is <ssl>; tls is the name the listener reads.
     %% Both are accepted, and an explicit tls wins.
-    M1 = case maps:is_key(tls, M) of
-             true -> M;
-             false -> case maps:take(ssl, M) of
-                          {Ssl, Rest} -> Rest#{tls => Ssl};
-                          error -> M
-                      end
+    %% Both names stay: a hook reading listen_sockets may look for ssl.
+    M1 = case {maps:is_key(tls, M), maps:find(ssl, M)} of
+             {false, {ok, Ssl}} -> M#{tls => Ssl};
+             _ -> M
          end,
     M2 = M1#{port => to_int(maps:get(port, M1, "8000"))},
     %% <so-sndbuf> is a socket's setting, kept as an integer and read by
     %% nothing: OTP manages its own buffers.
     case maps:take(so_sndbuf, M2) of
-        {Buf, Without} -> Without#{so_sndbuf => to_int(Buf)};
+        {Buf, Without} ->
+            case to_int(Buf, undefined) of
+                undefined -> Without;
+                N -> Without#{so_sndbuf => N}
+            end;
         error -> M2
     end.
 
@@ -253,11 +255,14 @@ fold_mount(#xmlElement{name = Name, content = C}, M) ->
 %% tls_allowed_ciphers. Both names are accepted, and an explicit tls-*
 %% wins.
 icecast_ssl_names(Paths) ->
-    Renamed = maps:fold(fun(ssl_certificate, V, Acc) -> Acc#{tls_certificate => V};
-                           (ssl_allowed_ciphers, V, Acc) -> Acc#{tls_allowed_ciphers => V};
-                           (K, V, Acc) -> Acc#{K => V}
-                        end, #{}, Paths),
-    maps:merge(Paths, Renamed).
+    %% The check, not the map's iteration order, decides that tls wins.
+    lists:foldl(fun({Tls, Ssl}, Acc) ->
+                        case {maps:is_key(Tls, Acc), maps:find(Ssl, Acc)} of
+                            {false, {ok, V}} -> Acc#{Tls => V};
+                            _ -> Acc
+                        end
+                end, Paths,
+                [{tls_certificate, ssl_certificate}, {tls_allowed_ciphers, ssl_allowed_ciphers}]).
 
 security(C) ->
     Change = [kv(E#xmlElement.content) || #xmlElement{name = 'changeowner', content = _} = E <- elements(C)],
@@ -275,20 +280,19 @@ security(C) ->
 %% would drop privileges or change the root cannot apply. Each one that
 %% is set says so once, at load, rather than being ignored in silence.
 inapplicable(Sec) ->
-    case maps:get(chroot, Sec, "0") of
-        "0" -> ok;
-        _ -> warn("config: <chroot> does not apply: the station runs unprivileged in its own root", [])
+    Chroot = maps:get(chroot, Sec, "0"),
+    case Chroot =:= "0" orelse Chroot =:= "" of
+        true -> ok;
+        false -> warn("config: <chroot> does not apply: the station runs unprivileged in its own root", [])
     end,
-    case maps:get(changeowner, Sec, #{}) of
-        #{user := U} when U =/= "" ->
-            warn("config: <changeowner><user> does not apply: the station runs unprivileged in its own root", []);
-        _ -> ok
-    end,
-    case maps:get(changeowner, Sec, #{}) of
-        #{group := G} when G =/= "" ->
-            warn("config: <changeowner><group> does not apply: the station runs unprivileged in its own root", []);
-        _ -> ok
-    end.
+    Owner = maps:get(changeowner, Sec, #{}),
+    [begin
+         case maps:find(K, Owner) of
+             {ok, V} when V =/= "" ->
+                 warn("config: <changeowner><~s> does not apply: the station runs unprivileged in its own root", [K]);
+             _ -> ok
+         end
+     end || {K, _} <- [{user, user}, {group, group}]].
 
 %% <header name= value= status=/>: attributes per the docs; <name>, <value>
 %% and <status> children are accepted too.

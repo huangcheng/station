@@ -129,6 +129,9 @@ mark_hidden(Mount) ->
         _ -> unhide(Mount)
     end.
 
+-spec all_sources() -> [binary()].
+-spec hidden(binary()) -> boolean().
+-spec mark_hidden(binary()) -> ok.
 -spec hide(binary()) -> ok.
 hide(Mount) -> ets:insert(?TABLE, {hidden_marker, {hidden, Mount}}), ok.
 
@@ -228,6 +231,7 @@ global_tags() ->
       <<"server_start_iso8601">> => server_start()}.
 
 -spec icestats() -> iodata().
+-spec icestats(public | hidden) -> iodata().
 %% The stats tree, for the admin API and the status page. Hidden makes it
 %% include hidden mounts, which the admin API lists; the public page
 %% asks for the default and does not see them.

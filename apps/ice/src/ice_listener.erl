@@ -6,6 +6,8 @@
 %%%-------------------------------------------------------------------
 -module(ice_listener).
 
+-define(NO_CERT, "a <ssl> listen-socket needs a certificate: <ssl-certificate> under <paths>").
+
 -behaviour(gen_server).
 
 -export([start_link/1, port/0, ports/0, code_change/3]).
@@ -106,12 +108,19 @@ tls_opts(_Props) ->
     Paths = ice_config:get(paths),
     Cert = maps:get(tls_certificate, Paths, undefined),
     %% A <ssl> listener with no certificate is refused, and says why,
-    %% rather than passing an undefined file to ssl:listen.
+    %% rather than passing an empty path to ssl:listen, which fails on
+    %% {certfile, []} without a word about the element.
     case Cert of
-        undefined -> error({tls_no_certificate, "a <ssl> listen-socket needs a certificate: <ssl-certificate> under <paths>"});
+        undefined -> error({tls_no_certificate, ?NO_CERT});
+        "" -> error({tls_no_certificate, ?NO_CERT});
         _ -> ok
     end,
-    Ciphers = maps:get(tls_allowed_ciphers, Paths, undefined),
+    %% An empty <ssl-allowed-ciphers/> is no list: {ciphers, []} would be
+    %% refused by ssl:listen as an option error.
+    Ciphers = case maps:get(tls_allowed_ciphers, Paths, undefined) of
+                  "" -> undefined;
+                  C -> C
+              end,
     Base = [binary, {packet, raw}, {active, false}, {reuseaddr, true}, {backlog, 1024},
             {certfile, unicode:characters_to_list(Cert)}],
     case Ciphers of
