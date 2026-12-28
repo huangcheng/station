@@ -115,3 +115,26 @@ docs/superpowers/plans/  implementation plans, one file per plan
 - Tests own their sockets and temp dirs; `with_station/2` cleans up.
 - Distribution tests boot **two nodes** in one VM via `peer:start/1` or
   named-process registries; never a real remote host.
+
+### A test must fail if the behaviour stops
+
+Two production bugs shipped behind passing tests, and both were the same
+mistake: the assertion held whether or not the thing worked. Before writing
+an assertion, ask what it would show if the behaviour were deleted.
+
+- **A process**: assert it is still the same pid, with no restarts. A relay
+  test asserted that its mount had attached, which was true in the moment
+  before the relay crashed on every successful connection.
+- **A state change**: assert the cause, not an effect that can happen on its
+  own. A skip test watched the track change, which a three-second track does
+  by itself; the one that catches the bug watches the decoder being told to
+  stop.
+- **A stub**: assert what it was *asked*, not only what it returned. A skip
+  route test's stand-in answered ok and the test read the 204, so a route
+  that sent a wrong ref, or no ref, passed every time.
+- **A guard**: assert the negative case as well. The guard that protects
+  against acting on a stale ref must be shown to let the right one through.
+- **Temp names**: unique across VMs, not only within one. `unique_integer/1`
+  restarts its sequence each VM, and a leftover file opened in append mode
+  makes a later run read the old run's bytes.
+
