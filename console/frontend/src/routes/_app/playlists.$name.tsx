@@ -5,9 +5,9 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
 import { SelectorPicker } from "@/components/selector-picker"
+import { PreviewPanel, usePreview } from "@/components/playlist-preview"
 import { useSession } from "@/session"
 import { ApiError } from "@/api"
 import { validate, type Draft } from "@/lib/playlists"
@@ -28,6 +28,7 @@ export function PlaylistEditor() {
   const [error, setError] = useState<string | null>(null)
   const [rules, setRules] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const { preview, busy: resolving } = usePreview(draft)
 
   useEffect(() => {
     if (isNew) return setDraft({ ...empty, entries: [] })
@@ -39,6 +40,10 @@ export function PlaylistEditor() {
       (e) => setError(e instanceof ApiError ? e.message : "The station cannot be reached."),
     )
   }, [isNew, name, get])
+
+  // Only a resolved empty answer blocks Save: a preview that is still in
+  // flight, or that could not be resolved, is advisory, not a veto.
+  const nothingToPlay = !resolving && preview !== null && preview.tracks === 0 && draft !== null && draft.entries.length > 0
 
   const save = async () => {
     if (!draft) return
@@ -101,7 +106,7 @@ export function PlaylistEditor() {
       {!draft && !error && <Loading />}
       {draft && (
         <form
-          className="flex max-w-3xl flex-col gap-6"
+          className="grid flex-1 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start"
           onSubmit={(e) => {
             e.preventDefault()
             void save()
@@ -122,22 +127,36 @@ export function PlaylistEditor() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="order">Order</Label>
-            <Select value={draft.order} onValueChange={(o) => setDraft({ ...draft, order: o as Draft["order"] })}>
-              <SelectTrigger id="order" className="w-64">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="sorted">sorted: albums in order</SelectItem>
-                <SelectItem value="shuffle">shuffle: whole albums shuffled</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm leading-none font-medium">Order</legend>
+            <div className="flex flex-col gap-2">
+              {([
+                { value: "sorted", label: "Albums in order" },
+                { value: "shuffle", label: "Whole albums shuffled" },
+              ] as const).map((o) => (
+                <label
+                  key={o.value}
+                  className={`flex cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2 text-sm ${
+                    draft.order === o.value ? "border-primary bg-primary/10" : "border-border bg-card"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="order"
+                    value={o.value}
+                    checked={draft.order === o.value}
+                    onChange={() => setDraft({ ...draft, order: o.value })}
+                    className="accent-[var(--primary)]"
+                  />
+                  {o.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
-          <div className="flex flex-col gap-3">
+          <fieldset className="flex flex-col gap-3 lg:col-start-1">
             <div className="flex items-center justify-between">
-              <Label>Selectors</Label>
+              <legend className="text-sm leading-none font-medium">Selectors</legend>
               <Button type="button" variant="outline" size="sm" onClick={() => setDraft({ ...draft, entries: [...draft.entries, { type: "genre", value: "" }] })}>
                 Add a selector
               </Button>
@@ -146,7 +165,15 @@ export function PlaylistEditor() {
               <p className="text-sm text-muted-foreground">No selectors: the playlist has nothing to play.</p>
             )}
             {draft.entries.map((s, i) => (
-              <SelectorPicker
+              <div key={i} className="flex items-start gap-3">
+                <span
+                  aria-hidden
+                  className="mt-3.5 grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium tabular-nums text-muted-foreground"
+                >
+                  {i + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <SelectorPicker
                 key={i}
                 selector={s}
                 onChange={(next) => setDraft({ ...draft, entries: draft.entries.map((e, j) => (j === i ? next : e)) })}
@@ -158,24 +185,32 @@ export function PlaylistEditor() {
                   ;[next[i], next[j]] = [next[j], next[i]]
                   setDraft({ ...draft, entries: next })
                 }}
-                canMoveUp={i > 0}
-                canMoveDown={i < draft.entries.length - 1}
-              />
+                  canMoveUp={i > 0}
+                  canMoveDown={i < draft.entries.length - 1}
+                />
+                </div>
+              </div>
             ))}
+          </fieldset>
+
+          <div className="lg:col-start-2 lg:row-start-1 lg:row-span-4">
+            <PreviewPanel preview={preview} busy={resolving} />
           </div>
 
           {rules.length > 0 && (
-            <ul role="alert" className="flex flex-col gap-1 text-sm text-destructive">
+            <ul role="alert" className="flex flex-col gap-1 text-sm text-destructive lg:col-start-1">
               {rules.map((r) => (
                 <li key={r}>{r}</li>
               ))}
             </ul>
           )}
 
-          <div className="flex gap-3">
-            <Button type="submit" disabled={busy}>
+          <div className="flex items-center gap-3 lg:col-start-1">
+            <Button type="submit" disabled={busy || nothingToPlay}>
               {isNew ? "Create" : "Save"}
             </Button>
+            {nothingToPlay && <span className="text-xs text-warning">Nothing to play</span>}
+            {resolving && preview === null && <span className="text-xs text-muted-foreground">Resolving…</span>}
             <Button type="button" variant="ghost" onClick={() => nav({ to: "/playlists" })}>
               Cancel
             </Button>

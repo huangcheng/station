@@ -439,3 +439,36 @@ read_response(S) ->
         _ -> json:decode(Body)
     end,
     {binary_to_integer(Code), Json}.
+
+%% The compose page's preview: the selectors a draft names, resolved to a
+%% count and a sample, without saving anything.
+preview_resolves_a_draft_without_saving_test() ->
+    with_api(fun(Port) ->
+        Dir = "/srv/music/album",
+        %% the library is seeded straight into the store: no scanner runs in
+        %% this harness
+        ok = ice_playlists_store:set_tracks(
+               [#track{ref = Dir ++ "/one.flac", title = "One", artist = "A"},
+                #track{ref = Dir ++ "/two.flac", title = "Two", artist = "A"}]),
+        Body = "{\"order\":\"sorted\",\"entries\":[{\"type\":\"folder\",\"value\":\"" ++ Dir ++ "\"}]}",
+        {200, P} = req(Port, "POST", "/playlists/preview", Body, token()),
+        ?assertEqual(2, maps:get(<<"tracks">>, P)),
+        Sample = maps:get(<<"sample">>, P),
+        ?assertEqual(2, length(Sample)),
+        [?assert(maps:is_key(<<"title">>, T)) || T <- Sample],
+        %% nothing was saved: no playlist of any name was created by a preview
+        ?assertEqual({404, not_found}, case ice_playlists_store:get("preview") of {ok, _} -> {200, created}; {error, not_found} -> {404, not_found} end)
+    end).
+
+preview_empty_selectors_test() ->
+    with_api(fun(Port) ->
+        {200, P} = req(Port, "POST", "/playlists/preview", "{\"order\":\"sorted\",\"entries\":[]}", token()),
+        ?assertEqual(0, maps:get(<<"tracks">>, P)),
+        ?assertEqual([], maps:get(<<"sample">>, P))
+    end).
+
+preview_malformed_selector_test() ->
+    with_api(fun(Port) ->
+        {Code, _} = req(Port, "POST", "/playlists/preview", "{\"order\":\"sorted\",\"entries\":[{\"type\":\"nonsense\",\"value\":\"x\"}]}", token()),
+        ?assertEqual(400, Code)
+    end).

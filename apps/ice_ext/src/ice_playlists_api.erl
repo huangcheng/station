@@ -130,6 +130,9 @@ authorised(#{headers := Headers}) ->
     end.
 
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
+%% "preview" is a verb, not a playlist's name: it must match before the
+%% playlists/Name clause, or a preview is a 405.
+dispatch(#{method := <<"POST">>, body := Body}, {[<<"playlists">>, <<"preview">>], _}) -> preview(Body);
 dispatch(#{method := M, body := Body}, {[<<"playlists">>, Name], _}) -> playlist(M, Name, Body);
 dispatch(#{method := <<"POST">>}, {[<<"playlists">>, Name, <<"skip">>], _}) -> skip(Name);
 dispatch(_Req, {[<<"playlists">>, _Name, <<"skip">>], _}) -> {405, err(method_not_allowed, <<"use POST">>)};
@@ -187,6 +190,23 @@ playlist(<<"DELETE">>, Name, _) ->
         {error, not_found} -> {404, err(not_found, <<"no such playlist">>)}
     end;
 playlist(_, _, _) -> {405, err(method_not_allowed, <<"use GET, PUT or DELETE">>)}.
+
+%% The compose page's preview: a draft's selectors, resolved to a count
+%% and a sample. Nothing is saved, and the bridge is never asked.
+-spec preview(binary()) -> {integer(), map() | list()}.
+preview(Body) ->
+    case decode(Body) of
+        {ok, J} ->
+            Entries = entries(J),
+            case ice_playlists_store:valid(Entries) of
+                ok ->
+                    Tracks = ice_playlists_resolve:tracks(Entries, order(J)),
+                    {200, #{<<"tracks">> => length(Tracks),
+                            <<"sample">> => [track_json(T) || T <- lists:sublist(Tracks, 5)]}};
+                {error, {invalid_entry, E}} -> {400, err(invalid_entry, describe_entry(E))}
+            end;
+        {error, bad_json} -> {400, err(bad_json, <<"body is not JSON">>)}
+    end.
 
 %% Skip the playlist's current track: the console's action. The track
 %% is read from the bridge by the now-playing message, then the bridge is

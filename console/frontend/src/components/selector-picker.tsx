@@ -75,7 +75,11 @@ export function SelectorPicker({
             <SelectValue placeholder={`Choose a ${kind.label.toLowerCase()}`} />
           </SelectTrigger>
           <SelectContent>
-            {list.length === 0 && <div className="px-3 py-2 text-sm text-muted-foreground">Nothing in the library yet.</div>}
+            {list.length === 0 && (
+              <div className="px-3 py-2 text-sm text-muted-foreground">
+                No {kind.label.toLowerCase()}s in this library. Pick a folder instead.
+              </div>
+            )}
             {list.map((v) => (
               <SelectItem key={v} value={v}>
                 {v}
@@ -113,14 +117,28 @@ export function SelectorPicker({
         />
       )}
       {kind.needs === "search" && selector.value !== "" && (
-        <span className="font-mono text-xs">{selector.value.split("/").pop()}</span>
+        <span className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="truncate">{selector.value.split("/").pop()}</span>
+          <button
+            type="button"
+            className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            onClick={() => onChange({ ...selector, value: "" })}
+          >
+            change
+          </button>
+        </span>
       )}
       {kind.needs === "search" && hits.length > 0 && (
-        <ul className="flex w-full flex-col gap-1" aria-label="Matches">
+        <ul className="flex w-full flex-col divide-y divide-border rounded-md border border-border" aria-label="Matches">
           {hits.map((h) => (
             <li key={h.ref}>
-              <button type="button" className="text-left text-sm underline-offset-2 hover:underline" onClick={() => onChange({ ...selector, value: h.ref })}>
-                {h.title ?? h.ref.split("/").pop()} {h.artist && <span className="text-muted-foreground">· {h.artist}</span>}
+              <button
+                type="button"
+                className="flex w-full flex-col px-3 py-2 text-left text-sm hover:bg-accent"
+                onClick={() => onChange({ ...selector, value: h.ref })}
+              >
+                <span className="truncate">{h.title ?? h.ref.split("/").pop()}</span>
+                {h.artist && <span className="truncate text-xs text-muted-foreground">{h.artist}</span>}
               </button>
             </li>
           ))}

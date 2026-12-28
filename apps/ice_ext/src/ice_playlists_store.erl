@@ -17,6 +17,7 @@
 -export([start_link/0, subscribe/1, clear/0]).
 -export([list/0, get/1, entries/1, create/3, replace/3, delete/1]).
 -export([set_tracks/1, tracks/0, find/1, resolve/1, roots/0, set_roots/1, problems/0, trash/0]).
+-export([valid/1]).
 
 -behaviour(gen_server).
 
@@ -242,6 +243,7 @@ write_entries(Name, Order, Entries) ->
      || {I, {T, V}} <- lists:zip(lists:seq(1, length(Entries)), Entries)],
     ok.
 
+-spec valid([{atom(), string()}]) -> ok | {error, {invalid_entry, term()}}.
 valid(Entries) ->
     case [{T, V} || {T, V} <- Entries, not (lists:member(T, ?TYPES) andalso is_string(V) andalso V =/= "")] of
         [] -> ok;
