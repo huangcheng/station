@@ -187,6 +187,17 @@ registries.
 
 ## Check
 
+The deployment has its own checks, apart from the Erlang suite, because
+they run the release and the container rather than the library:
+
+```bash
+scripts/test-deploy.sh
+```
+
+It runs `test-entrypoint.sh` (the fleet cookie, the node's umask, a restart
+over an existing cookie) and `test-upgrade.sh` (a live relup with a source,
+a listener and ICY metadata).
+
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://radio.example.com/status.xsl
 curl -sS https://radio.example.com/status-json.xsl | jq '.icestats.source | {mount, listeners, server_name, title}'
@@ -216,7 +227,7 @@ existing installation is unaffected:
 | Setting | Default | A second node |
 |---|---|---|
 | `STATION_NODE_NAME` | `station@localhost` | its own name, e.g. `station-b@station-b` |
-| `STATION_DIST_INTERFACE` | `127,0,0,1` | the interface its peers reach, e.g. `0,0,0,0` |
+| `STATION_DIST_LINE` | the loopback pin | empty, to listen on every interface; or a full `-kernel inet_dist_use_interface …` line naming one. A wildcard (`0.0.0.0`) is not accepted by `inet_tcp`. |
 | `STATION_EPMD_ADDRESS` | `127.0.0.1` | the same interface, as a dotted address |
 
 Then name one peer in the new node's `icecast.xml`: that is the whole
