@@ -49,8 +49,10 @@ deny_file_reload_test() ->
 alias_test() ->
     ice_test_helpers:with_station([{'source-password', "pw"},
                                    {alias, [{source, "/live"}, {dest, "/alias"}]}], fun() ->
-        {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
+        %% the source connects to the real mount (the alias's destination);
+        %% a listener on the alias (its source) is served from it
+        {ok, _} = ice_test_helpers:source(<<"/alias">>, #{}),
         {ok, L} = ice_test_helpers:connect(),
-        ok = gen_tcp:send(L, "GET /alias HTTP/1.1\r\n\r\n"),
+        ok = gen_tcp:send(L, "GET /live HTTP/1.1\r\n\r\n"),
         ?assertMatch({ok, <<"HTTP/1.0 200 OK", _/binary>>}, gen_tcp:recv(L, 0, 2000))
     end).

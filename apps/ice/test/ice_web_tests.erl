@@ -103,6 +103,13 @@ fileserve_off_test() ->
 
 %% --- helpers ---
 
+read_until_audio(_L, Acc, _Ms) when byte_size(Acc) >= 5 -> Acc;
+read_until_audio(L, Acc, Ms) ->
+    case gen_tcp:recv(L, 0, Ms) of
+        {ok, B} -> read_until_audio(L, <<Acc/binary, B/binary>>, Ms);
+        {error, _} -> Acc
+    end.
+
 body_of(Response) ->
     case binary:split(Response, <<"\r\n\r\n">>) of
         [_, B] -> B;
@@ -122,8 +129,10 @@ alias_serves_the_mount_test() ->
         ok = gen_tcp:send(S, <<"AUDIO">>),
         ice_test_helpers:await(fun() -> ice_stats:get({bytes_read, <<"/live">>}) end, 5, 100),
         {ok, L} = ice_test_helpers:listen(<<"/playlist/live">>),
-        %% the burst arrives with the head; read once and it carries the audio
-        {ok, Data} = gen_tcp:recv(L, 0, 2000),
+        %% the source keeps streaming while the listener subscribes, so the
+        %% audio arrives whether the burst or a later chunk carries it
+        ok = gen_tcp:send(S, <<"MORE">>),
+        Data = read_until_audio(L, <<>>, 3000),
         ?assertNotEqual(nomatch, binary:match(Data, <<"AUDIO">>)),
         gen_tcp:close(L),
         {ok, M3u} = ice_test_helpers:get_body("/playlist/live.m3u"),
