@@ -200,6 +200,44 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://api.radio.example.com/playlist
 curl -sS -H "Authorization: Bearer $STATION_ADMIN_PASSWORD" https://api.radio.example.com/playlists
 ```
 
+## A second node
+
+The release is one node by default: `station@localhost`, distribution on
+the loopback interface, and no peers. A second station joins it as a
+peer of an Erlang cluster, and every node then answers any mount as a
+standalone Icecast would, whichever node the source connected to. Nothing
+changes on the wire: no new endpoint, header or stats tag, and a node
+with no `<cluster>` behaves exactly as before.
+
+Three settings make a node addressable. They are read from the
+environment at boot, and unset they are the single-node defaults, so an
+existing installation is unaffected:
+
+| Setting | Default | A second node |
+|---|---|---|
+| `STATION_NODE_NAME` | `station@localhost` | its own name, e.g. `station-b@station-b` |
+| `STATION_DIST_INTERFACE` | `127,0,0,1` | the interface its peers reach, e.g. `0,0,0,0` |
+| `STATION_EPMD_ADDRESS` | `127.0.0.1` | the same interface, as a dotted address |
+
+Then name one peer in the new node's `icecast.xml`: that is the whole
+bootstrap. `pg` finds the rest, and the nodes exchange their mounts in
+both directions, so a late joiner is never left out of date.
+
+```xml
+<cluster>
+    <node>station@station</node>
+</cluster>
+```
+
+Two rules hold for a fleet:
+
+- **A node's name must not change while its playlists directory is in
+  use.** Mnesia records the node name in the schema. Set the name when a
+  node is first deployed, and keep it.
+- **Each node reads its own `icecast.xml`.** A `<mount>` block applies on
+  the node the source connects to, and a playlist lives on the node that
+  created it. Create a playlist on the node that should own its mount.
+
 ## Upgrade
 
 The container runs one version per image, so a new version is a rebuild and

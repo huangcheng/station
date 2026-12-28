@@ -28,8 +28,9 @@ WORKDIR /opt/station
 COPY --from=builder /build/_build/prod/rel/station/ ./
 
 ENV HOME=/home/station \
-    ERL_EPMD_ADDRESS=127.0.0.1 \
-    ERL_CRASH_DUMP=/tmp/erl_crash.dump
+    ERL_EPMD_ADDRESS=${STATION_EPMD_ADDRESS:-127.0.0.1} \
+    ERL_CRASH_DUMP=/tmp/erl_crash.dump \
+    RELX_REPLACE_OS_VARS=1
 USER station
 EXPOSE 8000
 CMD ["/opt/station/bin/station", "foreground"]
