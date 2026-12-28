@@ -130,7 +130,7 @@ admin_creds() ->
 %% ------------------------------------------------------------------
 
 route(Socket, <<"/admin/stats">>, _Q, _M) ->
-    xml_response(Socket, <<"200 OK">>, ice_stats:icestats());
+    xml_response(Socket, <<"200 OK">>, ice_stats:icestats(hidden));
 route(Socket, <<"/admin/listmounts">>, _Q, _M) ->
     xml_response(Socket, <<"200 OK">>, listmounts());
 route(Socket, <<"/admin/listclients">>, _Q, Mount) ->
@@ -186,7 +186,9 @@ route(Socket, _P, _Q, _M) ->
     ice_http:respond(Socket, <<"400 Bad Request">>, [], <<"Unknown admin command.\n">>).
 
 streamlist(Socket) ->
-    Body = [[M, <<"\n">>] || M <- lists:sort(ice_stats:all_sources())],
+    %% A relay master polls this to choose what to mirror: a hidden
+    %% mount must not be mirrored, or it would be public on every peer.
+    Body = [[M, <<"\n">>] || M <- lists:sort(ice_stats:sources())],
     ice_http:respond(Socket, <<"200 OK">>, [{<<"Content-Type">>, <<"text/plain">>}], Body).
 
 update_metadata(Socket, Mount, Title, Artist, Charset) ->

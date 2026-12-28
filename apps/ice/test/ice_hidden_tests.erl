@@ -102,3 +102,30 @@ unhidden_on_remount_test() ->
         ?assertEqual([<<"/s">>], ice_stats:sources()),
         gen_tcp:close(S)
     end).
+
+%% A hidden mount is not offered to relay slaves: /admin/streamlist is
+%% what a relay master polls, and a hidden mount mirrored to a peer would
+%% be public there.
+streamlist_omits_hidden_test() ->
+    Ms = [{mount, [{'mount-name', "/secret"}, {hidden, "1"}]}],
+    with_station(Ms, fun() ->
+        {ok, S} = ice_test_helpers:source(<<"/secret">>, #{}),
+        ice_test_helpers:await(fun() -> ice_stats:all_sources() end, [<<"/secret">>], 100),
+        {ok, List} = ice_test_helpers:request("GET /admin/streamlist.txt",
+                                             [ice_test_helpers:basic("admin", "hackme")]),
+        ?assertEqual(nomatch, binary:match(List, <<"/secret">>)),
+        gen_tcp:close(S)
+    end).
+
+%% A mount replicated from a peer carries its settings, so it is hidden
+%% on this node too. Without this, a hidden mount would be public on
+%% every node but the one the source attached to.
+replicated_hidden_mount_is_hidden_here_test() ->
+    Ms = [{mount, [{'mount-name', "/mirror"}, {hidden, "1"}]}],
+    with_station(Ms, fun() ->
+        %% the cluster's path: a source applied from a peer's stats
+        ok = ice_stats:apply_source(<<"/mirror">>, [], #{}),
+        ice_test_helpers:await(fun() -> ice_stats:all_sources() end, [<<"/mirror">>], 100),
+        ?assert(ice_stats:hidden(<<"/mirror">>)),
+        ?assertEqual([], ice_stats:sources())
+    end).

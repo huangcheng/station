@@ -104,6 +104,7 @@ public(Mount) ->
         %% sentinel that means never list, whatever <public> or the
         %% source says; any other value clears it.
         {ok, #{no_yp := "0"}} -> false;
+        {ok, #{public := "0"}} -> false;
         {ok, #{public := "1"}} -> true;
         _ ->
             case Source of

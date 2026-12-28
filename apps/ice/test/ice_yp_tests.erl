@@ -202,3 +202,18 @@ unreachable_directory_test() ->
         ?assertNotEqual(undefined, ice_mount:whereis_mount(<<"/live">>)),
         gen_tcp:close(S)
     end).
+
+%% <public>0</public> still forces a mount off the directory, even when
+%% the source says it is public: <no-yp> is an additional rule, not a
+%% replacement for <public>.
+public_zero_beats_the_source_test() ->
+    Dir = start_directory(["Sid: 1"]),
+    Mount = [{'mount-name', "/shy"}, {public, "0"}],
+    ice_test_helpers:with_station([{directory, [{yp_url, Dir}]}, {'source-password', "pw"}, {mount, Mount}], fun() ->
+        {ok, S} = ice_test_helpers:source(<<"/shy">>, #{<<"public">> => <<"1">>}),
+        receive
+            {dir_post, #{<<"action">> := <<"add">>, <<"mount">> := <<"/shy">>}} = P -> error({listed, P})
+        after 800 -> ok
+        end,
+        gen_tcp:close(S)
+    end).

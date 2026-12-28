@@ -14,7 +14,8 @@
 -export([start_link/0, stop/0, code_change/3]).
 -export([bump/1, bump/2, set/2, get/1, get/2]).
 -export([source_up/2, source_up/3, source_down/1, source_set/3, source_ip/2]).
--export([hide/1, unhide/1, all_sources/0, hidden/1]).
+-export([hide/1, unhide/1, all_sources/0, hidden/1, mark_hidden/1]).
+-export([icestats/1]).
 -export([get_source/1, apply_source/3]).
 -export([icestats/0, sources/0, listenurl/1, source_tags/1, global_tags/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
@@ -120,6 +121,14 @@ all_sources() ->
 %% the playlist files, and still streams to a listener who knows the URL.
 hidden(Mount) -> ets:member(?TABLE, {hidden, Mount}).
 
+%% <hidden> from the mount's settings, for a source attached here or
+%% replicated from a peer.
+mark_hidden(Mount) ->
+    case ice_hooks:mount_settings(Mount, ice_config:mount(Mount)) of
+        {ok, #{hidden := "1"}} -> hide(Mount);
+        _ -> unhide(Mount)
+    end.
+
 -spec hide(binary()) -> ok.
 hide(Mount) -> ets:insert(?TABLE, {hidden_marker, {hidden, Mount}}), ok.
 
@@ -219,9 +228,15 @@ global_tags() ->
       <<"server_start_iso8601">> => server_start()}.
 
 -spec icestats() -> iodata().
-icestats() ->
+%% The stats tree, for the admin API and the status page. Hidden makes it
+%% include hidden mounts, which the admin API lists; the public page
+%% asks for the default and does not see them.
+icestats() -> icestats(public).
+
+icestats(Hidden) ->
     Start = server_start(),
-    Sources = lists:sort([{M, P} || {source, M, P} <- ets:tab2list(?TABLE), not hidden(M)]),
+    Sources = lists:sort([{M, P} || {source, M, P} <- ets:tab2list(?TABLE),
+                                     Hidden =:= hidden orelse not hidden(M)]),
     [
         "<icestats>\n",
         elem(admin, text(ice_config:get(admin))),
@@ -365,6 +380,10 @@ handle_call({source_up, Mount, Props, Kind}, _From, State) ->
 handle_call({apply_source, Mount, Counters, Props}, _From, State) ->
     New = not ets:member(?TABLE, Mount),
     ets:insert(?TABLE, source(Mount, Props)),
+    %% A mount replicated from a peer carries its settings, so <hidden>
+    %% follows it here: the same rule as a local attach, from the one
+    %% place both paths share.
+    mark_hidden(Mount),
     [ets:insert(?TABLE, counter_value(K, Mount, V)) || {K, V} <- Counters],
     %% A mount mirrored for the first time starts every per-mount counter
     %% at zero, as a local one does; later applies only touch what they name.
