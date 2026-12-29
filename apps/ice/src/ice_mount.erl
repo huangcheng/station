@@ -141,7 +141,10 @@ push(Mount, Bytes) when is_binary(Bytes) ->
         Pid -> gen_server:cast(Pid, {audio, Bytes}), ok
     end.
 
--spec set_title(binary(), binary()) -> ok.
+%% ok when the title was handed to the mount, {error, no_mount} when there is
+%% no such mount. The Shoutcast metadata route answers 400 on the latter, as
+%% admin.c does: a title for a mount that is not on air is not a success.
+-spec set_title(binary(), binary()) -> ok | {error, no_mount}.
 set_title(Mount, Title) ->
     case whereis_mount(Mount) of
         undefined -> {error, no_mount};

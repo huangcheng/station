@@ -475,8 +475,18 @@ ensure_distribution() ->
         ignored ->
             case whereis(?DIST_LOCK) of
                 undefined ->
-                    Owner = spawn(fun() -> receive stop_distribution_lock -> ok end end),
-                    %% the loser of this register waits for the winner
+                    Parent = self(),
+                    %% The owner monitors the caller that spawned it: if that
+                    %% caller dies before it can release the lock, the owner
+                    %% exits too and the name is freed, rather than every
+                    %% later caller waiting out the budget and failing.
+                    Owner = spawn(fun() ->
+                                          Ref = monitor(process, Parent),
+                                          receive
+                                              stop_distribution_lock -> ok;
+                                              {'DOWN', Ref, process, Parent, _} -> ok
+                                          end
+                                  end),
                     case catch register(?DIST_LOCK, Owner) of
                         true ->
                             Res = (catch net_kernel:start('station_test@localhost', #{name_domain => shortnames})),
@@ -486,6 +496,9 @@ ensure_distribution() ->
                                 Other -> error({distribution_failed, Other})
                             end;
                         _ ->
+                            %% the loser's owner is not the lock holder: let it
+                            %% go rather than park a process in a receive
+                            exit(Owner, kill),
                             wait_for_distribution(200)
                     end;
                 _ ->
