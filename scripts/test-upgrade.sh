@@ -135,6 +135,22 @@ meta_after=$(meta_count)
 [[ $(query 'begin ok = ice_stats:hide(<<"/stream">>), H = ice_stats:hidden(<<"/stream">>), ok = ice_stats:unhide(<<"/stream">>), H end.') == true ]]     || { echo "The hidden marker cannot be written or read after the upgrade."; exit 1; }
 echo "audio: $before -> $after bytes; metadata frames after the upgrade: $meta_after; stats table reads both row shapes"
 
+# Exercise the actual downgrade instructions, then promote the same package
+# again before continuing. Count bytes after rollback to exclude buffered reads.
+"${run[@]}" "$bin" downgrade 0.1.0
+[[ $(query 'station_probe:revision().') == baseline ]] || { echo "Baseline code was not restored."; exit 1; }
+[[ $(query 'lists:keymember("0.1.0", 2, release_handler:which_releases(permanent)).') == true ]]
+[[ $(query 'whereis(ice_sup).') == "$sup" ]]
+mounted
+rollback_start=$(count)
+sleep 1
+rollback_end=$(count)
+[[ $rollback_end -gt $rollback_start ]] || { echo "Audio stopped after rollback."; exit 1; }
+echo "Rollback restored 0.1.0 with audio ($rollback_start -> $rollback_end bytes)"
+"${run[@]}" "$bin" install 0.1.1
+[[ $(query 'station_probe:revision().') == patched ]]
+[[ $(query 'lists:keymember("0.1.1", 2, release_handler:which_releases(permanent)).') == true ]]
+
 # The patch tool refuses what a relup cannot do safely. Each refusal must
 # leave no package behind, so a retry after fixing the cause still works.
 refuses() { # <name> <expect-substring>

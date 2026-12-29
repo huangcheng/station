@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useStationQuery } from "@/hooks/use-station-query"
+import { useEffect, useMemo, useState } from "react"
 import { createFileRoute } from "@tanstack/react-router"
 import { FolderPlus, Trash2, X } from "lucide-react"
 
@@ -39,7 +40,9 @@ export function LibraryPage() {
       setError(e instanceof ApiError ? e.message : "The station cannot be reached.")
     }
   }
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    void load()
+  }, [])
 
   const setRootsOn = async (next: string[]) => {
     setPending(true)
@@ -70,7 +73,20 @@ export function LibraryPage() {
     }
   }
 
+  const [duplicates, setDuplicates] = useState(false)
+  const candidates = useMemo(() => {
+    const groups = new Map<string, string[]>()
+    for (const t of tracks ?? []) {
+      if (!t.title?.trim() || !t.artist?.trim()) continue
+      const key = JSON.stringify([t.title.trim(), t.artist.trim()]).normalize("NFC").toLowerCase()
+      const refs = groups.get(key) ?? []
+      refs.push(t.ref)
+      groups.set(key, refs)
+    }
+    return new Set([...groups.values()].filter((refs) => refs.length > 1).flat())
+  }, [tracks])
   const shown = (tracks ?? []).filter((t) => {
+    if (duplicates && !candidates.has(t.ref)) return false
     if (!q.trim()) return true
     const h = `${t.title ?? ""} ${t.artist ?? ""} ${t.album ?? ""} ${base(t.ref)}`.toLowerCase()
     return h.includes(q.trim().toLowerCase())
@@ -84,19 +100,30 @@ export function LibraryPage() {
     >
       {error && <ErrorFlash message={error} />}
 
+      <AudioImport />
       <Card>
         <CardHeader>
           <CardTitle>Folders</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {roots === null && !error && <Loading />}
-          {roots && roots.length === 0 && <p className="text-sm text-muted-foreground">No folders mounted.</p>}
+          {roots && roots.length === 0 && (
+            <p className="text-sm text-muted-foreground">No folders mounted.</p>
+          )}
           {roots && roots.length > 0 && (
             <ul className="flex flex-col gap-2">
               {roots.map((r) => (
                 <li key={r} className="flex items-center gap-2">
-                  <code className="min-w-0 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{r}</code>
-                  <Button variant="ghost" size="sm" aria-label={`Unmount ${r}`} disabled={pending} onClick={() => void setRootsOn(roots.filter((x) => x !== r))}>
+                  <code className="min-w-0 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                    {r}
+                  </code>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Unmount ${r}`}
+                    disabled={pending}
+                    onClick={() => void setRootsOn(roots.filter((x) => x !== r))}
+                  >
                     <X className="size-4" aria-hidden /> Unmount
                   </Button>
                 </li>
@@ -107,26 +134,72 @@ export function LibraryPage() {
             className="flex items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (roots && newRoot.trim() && !roots.includes(newRoot.trim())) void setRootsOn([...roots, newRoot.trim()])
+              if (roots && newRoot.trim() && !roots.includes(newRoot.trim()))
+                void setRootsOn([...roots, newRoot.trim()])
             }}
           >
-            <Input className="max-w-md font-mono text-xs" aria-label="Folder to mount" placeholder="/srv/music/album" value={newRoot} onChange={(e) => setNewRoot(e.target.value)} />
-            <Button type="submit" variant="outline" disabled={pending || !roots || !newRoot.trim() || roots.includes(newRoot.trim())}>
+            <Input
+              className="max-w-md font-mono text-xs"
+              aria-label="Folder to mount"
+              placeholder="/srv/music/album"
+              value={newRoot}
+              onChange={(e) => setNewRoot(e.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={pending || !roots || !newRoot.trim() || roots.includes(newRoot.trim())}
+            >
               <FolderPlus className="size-4" aria-hidden /> Mount
             </Button>
           </form>
-          {rootError && <p role="alert" className="text-sm text-destructive">{rootError}</p>}
+          {rootError && (
+            <p role="alert" className="text-sm text-destructive">
+              {rootError}
+            </p>
+          )}
         </CardContent>
       </Card>
 
-      <div className="flex items-center gap-3">
-        <Input className="max-w-sm" aria-label="Search tracks" placeholder="Search by title, artist, album" value={q} onChange={(e) => setQ(e.target.value)} />
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{tracks && `${shown.length} of ${tracks.length} tracks`}</span>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant={duplicates ? "default" : "outline"}
+          aria-pressed={duplicates}
+          onClick={() => setDuplicates(!duplicates)}
+        >
+          Matching title &amp; artist ({candidates.size})
+        </Button>
+        <Input
+          className="max-w-sm"
+          aria-label="Search tracks"
+          placeholder="Search by title, artist, album"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          {tracks && `${shown.length} of ${tracks.length} tracks`}
+        </span>
       </div>
 
       {!error && tracks === null && <Loading />}
-      {tracks && tracks.length === 0 && <p className="text-sm text-muted-foreground">The library is empty: mount a folder above.</p>}
-      {tracks && tracks.length > 0 && !shown.length && <div role="status" className="rounded-xl border bg-card p-6 text-sm">No matching tracks. <Button variant="outline" size="sm" onClick={() => setQ("")}>Clear search</Button></div>}
+      {tracks && tracks.length === 0 && (
+        <p className="text-sm text-muted-foreground">The library is empty: mount a folder above.</p>
+      )}
+      {tracks && tracks.length > 0 && !shown.length && (
+        <div role="status" className="rounded-xl border bg-card p-6 text-sm">
+          No matching tracks.{" "}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setQ("")
+              setDuplicates(false)
+            }}
+          >
+            Clear search
+          </Button>
+        </div>
+      )}
       {shown.length > 0 && (
         <Table flush className="records tracks">
           <TableHeader>
@@ -141,7 +214,9 @@ export function LibraryPage() {
           <TableBody>
             {shown.map((t) => (
               <TableRow key={t.ref}>
-                <TableCell className="font-medium" title={t.ref}>{t.title ?? base(t.ref)}</TableCell>
+                <TableCell className="font-medium" title={t.ref}>
+                  {t.title ?? base(t.ref)}
+                </TableCell>
                 <TableCell data-label="Artist">{t.artist ?? "—"}</TableCell>
                 <TableCell data-label="Album">{t.album ?? "—"}</TableCell>
                 <TableCell data-label="Genre">{t.genre ?? "—"}</TableCell>
@@ -158,5 +233,61 @@ export function LibraryPage() {
         </Table>
       )}
     </Layout>
+  )
+}
+
+function AudioImport() {
+  const { data, error, refresh } = useStationQuery<{ enabled: boolean; available: number; limit: number }>(
+    "/api/imports",
+  )
+  const [status, setStatus] = useState("")
+  const [pending, setPending] = useState(false)
+  if (error) return <ErrorFlash message={error} />
+  if (!data?.enabled) return null
+  async function upload(file: File) {
+    if (!data || file.size > data.limit) {
+      setStatus("Select a WAV file up to 128 MiB.")
+      return
+    }
+    setPending(true)
+    try {
+      const result = await fetch("/api/imports", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: file,
+      })
+      setStatus(
+        result.ok
+          ? "Imported. The next library scan will pick up the file."
+          : (await result.json()).detail || "Upload failed",
+      )
+      await refresh()
+    } catch {
+      setStatus("Upload interrupted. Check the library before retrying.")
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Import audio</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p>PCM WAV · 128 MiB maximum · {(data.available / 1073741824).toFixed(1)} GiB free</p>
+        <Input
+          aria-label="Import WAV"
+          type="file"
+          accept=".wav"
+          disabled={pending}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) void upload(file)
+            e.target.value = ""
+          }}
+        />
+        <p role="status">{pending ? "Uploading…" : status}</p>
+      </CardContent>
+    </Card>
   )
 }

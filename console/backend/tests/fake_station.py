@@ -101,6 +101,8 @@ class _Handler(BaseHTTPRequestHandler):
             _Handler.on_request(self.headers, self.path)
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        if self.path == "/network":
+            return self._reply(200, {"node": "test", "peers": [], "mounts": [], "memory_bytes": 128})
         if self.path == "/playlists":
             return self._reply(200, _Handler.playlists)
         if self.path.startswith("/playlists/"):

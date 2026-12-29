@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { renderPage } from "./render"
-import { StatusPage } from "../src/routes/_app/index"
+import { StatusPage } from "../src/routes/_app/console"
 
 function setup() {
   let title = "First track"
@@ -43,7 +43,7 @@ function setup() {
     },
   )
   vi.stubGlobal("fetch", api)
-  renderPage(<StatusPage />)
+  renderPage(<StatusPage />, [], "/console")
   return { api, audio, user: userEvent.setup() }
 }
 

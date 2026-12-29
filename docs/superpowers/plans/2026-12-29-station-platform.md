@@ -1,0 +1,117 @@
+# Station platform implementation checklist
+
+Checked items describe code in this branch. Open items require implementation
+or release evidence. Keep the [release goals](../../../ROADMAP.md) and their
+existing numbers stable. Preserve the standalone Icecast core throughout.
+
+## 1. Public radio · v0.3
+
+- [x] Serve a signed-out player at `/` and direct links at `/listen/<channel>`.
+  Poll public metadata, persist favorites and volume locally, show recent
+  titles in the current tab and retry audio errors with a bounded delay.
+- [x] Add media session actions and an opt-in guide with sampled recent titles.
+  Exercise Chromium retry, view switching, guide, playback and disconnect.
+- [ ] Exercise physical mobile devices, background audio, slow connections,
+  disappearing mounts and OS media controls. Replace sampled titles with
+  broadcast events and review published metadata for private information.
+
+## 2. Broadcast automation · v0.6
+
+- [x] Add timezone-aware daily playlist selection, preview and explicit apply.
+  Replace pending selections at a track boundary. Avoid adjacent identical
+  albums across shuffle passes when alternatives exist.
+- [x] Add weekday replacements, JSON editing, preview before automatic writes
+  and restart reconciliation. Verify clock rollover and repeated hours in tests.
+- [x] Exercise the management API with generated audio and decode the changed
+  selection on the original connection. Render offline programs with
+  loudness normalization, station ID segments and crossfades.
+- [ ] Verify listener output at midnight, after restart and during a failed
+  scan. Add artist cooldown, in-stream transitions and live DJ takeover.
+
+## 3. Distributed broadcasting · v0.4
+
+- [x] Report configured and connected peers plus observed mount owners.
+- [x] Decode the fallback tone after mount loss. Stop and restart a source node,
+  check stale mount cleanup and decode fresh audio after rejoin.
+- [ ] Exercise source loss, partition and abrupt node death separately.
+  Record audio gaps, metadata, listener counts and stale owners on each node.
+- [ ] Define standby source ownership and failback before enabling automatic
+  promotion. Demonstrate that only one source wins after a split. Evaluate
+  regional routing with measured latency and an unavailable region.
+  Forwarding audio currently provides no durable replica of a lost source.
+
+## 4. Observability · v0.5
+
+- [x] Show local Erlang memory, listener totals, mount peaks and up to 60
+  in-tab observations on Network. Keep missing counts distinct from zero.
+- [x] Persist up to 24 hours of network observations and summarize known counts.
+  Detect silence and stalled playback separately on an active local monitor.
+- [ ] Expose per-node traffic, disconnects and
+  fallback events. Compare totals against known test listeners across nodes.
+- [ ] Monitor audio continuously without an open browser. Trigger and clear a
+  notification once per simulated incident and verify retention limits.
+
+## 5. Media library · v0.6
+
+- [x] Flag matching artist and title pairs for manual review in the library.
+- [x] Stage and validate PCM WAV uploads, fingerprint imported samples,
+  report free space and reject truncated and duplicate files.
+- [ ] Compare existing files across formats. Exercise metadata edits, artwork,
+  bulk removal, crash cleanup and restoration with generated media.
+- [ ] Validate storage capacity reporting and remote storage outages without
+  dropping an active stream or losing local catalog entries.
+
+## 6. Operator access · v0.2 and v0.7
+
+- [x] Add an optional Network-only observer and enforce access in FastAPI.
+- [x] Add named operator and DJ accounts, assigned-mount skip controls,
+  optional TOTP, persistent revocation and bounded mutation records.
+  Test DJ and observer denials, restart, account removal and audit contents.
+- [ ] Complete endpoint-by-endpoint permission and retention testing and
+  provide enrollment and recovery flows. Verify direct station audit coverage.
+
+## 7. Delivery · v0.1, v0.9 and v1.0
+
+- [x] Define CI checks and separate station and console artifacts per revision.
+- [x] Generate and check CI manifests. Rehearse SQLite backup and restore in
+  tests. Exercise live upgrade, downgrade and reinstall on disposable releases.
+- [ ] Run hosted CI from a clean checkout and verify downloaded checksums. Install the
+  same artifacts in staging, check the shared-host routes and restore a backup.
+  Rehearse upgrade and rollback while measuring listener interruption.
+- [ ] Publish the compatibility matrix, load results and endurance report
+  specified in the roadmap. Keep release promotion manual until verified.
+
+## 8. Studio · v0.3 and v0.8
+
+- [x] Load the optional studio on demand with local lighting and audio meters.
+  Share playback with the simple player and preserve reduced-motion controls.
+- [x] Adapt hardware rendering scale using 90-frame timing windows. Exercise
+  reduced motion and WebGL fallback with generated audio in Chromium.
+- [ ] Measure frame time and memory on physical mobile and desktop hardware.
+  Exercise denied geolocation and the complete keyboard control set.
+
+## Local verification · 2026-12-29
+
+These observations used local OTP 29 and generated audio. The OTP 27 CI job
+still needs a hosted run. No production station or real library was involved.
+
+| Reproduction | Observation |
+| --- | --- |
+| `scripts/e2e-cluster.sh` | One connection changed from 440 to 880 Hz. Twelve simultaneous listeners ran for four seconds. The slowest first KiB took 4 ms. After restart one remote mount returned with 440 Hz audio. |
+| `scripts/e2e-playlists.sh` | Scheduled a different genre and decoded 880 Hz on the existing connection. Trash and restore passed. |
+| `scripts/e2e-console.sh` | Sign-in, playlist creation, skip, outage response and logout passed against a local release. |
+| `scripts/test-upgrade.sh` | The test probe reverted to baseline. Received bytes increased from 5,891,072 to 6,710,272 in the second after rollback. Reinstall, the next patch and restart succeeded. |
+| `python3 scripts/test-render-program.py` | Three six-second generated tones produced 16 seconds after two overlaps. Measured segment levels differed by less than 2 dB. |
+| `node scripts/check-radio.cjs` | Requires a frontend build and local Playwright Chromium. Supply the module path as an argument if installed separately. Uses a simulated directory and generated MP3. |
+
+The short concurrency run tests basic delivery only. The byte counts establish
+continued reception, without measuring a maximum interruption interval.
+
+## Verification
+
+Run `rebar3 eunit`, `rebar3 xref`, `rebar3 as core release`,
+`rebar3 as prod release`, `python3 scripts/test-schedule.py`,
+`scripts/test-console.sh` and `scripts/e2e-cluster.sh`.
+See [deployment instructions](../../../deploy/README.md#public-listening-and-observer-access)
+before changing routes or enabling a schedule. A successful mount fallback
+test covers only that failure mode.

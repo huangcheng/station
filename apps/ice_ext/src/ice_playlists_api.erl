@@ -129,6 +129,7 @@ authorised(#{headers := Headers}) ->
         _ -> false
     end.
 
+dispatch(#{method := <<"GET">>}, {[<<"network">>], _}) -> {200, ice_network_status:snapshot()};
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
 %% "preview" is a verb, not a playlist's name: it must match before the
 %% playlists/Name clause, or a preview is a 405.

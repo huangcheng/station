@@ -25,12 +25,13 @@ export const Route = createFileRoute("/login")({
 /** Sign-in, in janus's split composition: a deep-ink brand panel beside
  * a short working form. One field: the admin password. */
 export function LoginPage() {
-  const { login, state } = useSession()
+  const { login, state, observer } = useSession()
   const nav = useNavigate()
   // strict: false reads the current location, so an optional ?next= needs
   // no matched route to be looked up by name
   const { next } = useSearch({ strict: false }) as { next?: string }
   const [username, setUsername] = useState("")
+  const [code, setCode] = useState("")
   const [password, setPassword] = useState("")
   const [refused, setRefused] = useState(false)
   const [unreachable, setUnreachable] = useState(false)
@@ -39,17 +40,24 @@ export function LoginPage() {
   // Already signed in and visiting /login: go on in. Its own effect, so
   // it does not race the navigation a successful submit makes.
   useEffect(() => {
-    if (state === "signed-in" && !refused) void nav({ to: next ?? "/" })
-  }, [state, refused, next, nav])
+    if (state !== "signed-in" || refused) return
+    const [path, hash] = (next ?? "/console").split("#")
+    const target =
+      /^\/(console(\/(network|programming|dj))?|library|logs|maintenance|playlists(\/[a-z0-9-]+)?)$/.test(
+        path,
+      )
+        ? path
+        : "/console"
+    void nav({ to: observer ? "/console/network" : target, hash: hash === "status" ? hash : undefined })
+  }, [state, refused, next, nav, observer])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setRefused(false)
     setUnreachable(false)
     try {
-      const ok = await login(username, password)
-      if (ok) void nav({ to: next ?? "/" })
-      else setRefused(true)
+      const ok = await login(username, password, code)
+      if (!ok) setRefused(true)
     } catch {
       setUnreachable(true)
     }
@@ -64,7 +72,9 @@ export function LoginPage() {
           </span>
           <div className="flex flex-col gap-1">
             <span className="text-[21px] leading-none font-semibold tracking-[-0.045em]">Station</span>
-            <span className="font-mono text-xs tracking-[0.12em] text-sidebar-foreground/55 uppercase">console</span>
+            <span className="font-mono text-xs tracking-[0.12em] text-sidebar-foreground/55 uppercase">
+              console
+            </span>
           </div>
         </div>
         <div>
@@ -87,7 +97,10 @@ export function LoginPage() {
             {theme === "light" ? <Moon className="size-4" /> : <Sun className="size-4" />}
           </Button>
         </div>
-        <form onSubmit={submit} className="mx-auto flex w-full max-w-sm flex-col gap-5 rounded-2xl border bg-card p-6 shadow-sm">
+        <form
+          onSubmit={submit}
+          className="mx-auto flex w-full max-w-sm flex-col gap-5 rounded-2xl border bg-card p-6 shadow-sm"
+        >
           <div className="flex flex-col gap-1.5">
             <h2 className="text-2xl font-semibold tracking-[-0.04em]">Sign in</h2>
             <p className="text-sm text-muted-foreground">Use your station operator credentials.</p>
@@ -115,9 +128,20 @@ export function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="code">Authenticator code (if enabled)</Label>
+            <Input
+              id="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          </div>
           {refused && (
             <p role="alert" className="text-sm text-destructive">
-              The name or the password is wrong.
+              Check your name, password and authenticator code.
             </p>
           )}
           {unreachable && (

@@ -4,10 +4,12 @@ import { api, SessionLost } from "./api"
 export type SessionState = "loading" | "anonymous" | "signed-in"
 
 type SessionValue = {
+  observer: boolean
+  dj: boolean
   state: SessionState
   /** Prove the name and the password to the console; true when they
    * were accepted. */
-  login: (username: string, password: string) => Promise<boolean>
+  login: (username: string, password: string, code?: string) => Promise<boolean>
   logout: () => Promise<void>
   /** The API calls, bound to the session: a lost session flips it. */
   get: <T>(path: string) => Promise<T>
@@ -19,20 +21,32 @@ type SessionValue = {
 const Ctx = createContext<SessionValue | null>(null)
 
 export function SessionProvider({ children }: { children: ReactNode }) {
+  const [dj, setDJ] = useState(false)
+  const [observer, setObserver] = useState(false)
   const [state, setState] = useState<SessionState>("loading")
   const set = useCallback((s: SessionState) => setState(s), [])
 
-  useEffect(() => {
-    api
-      .get<{ authenticated: boolean }>("/api/session")
-      .then(() => set("signed-in"))
-      .catch(() => set("anonymous"))
-  }, [set])
+  const identify = useCallback(
+    () =>
+      api.get<{ authenticated: boolean; role?: string }>("/api/session").then(({ role }) => {
+        setDJ(role === "dj")
+        setObserver(role === "observer")
+        set("signed-in")
+      }),
+    [set],
+  )
 
-  const lose = useCallback((e: unknown) => {
-    if (e instanceof SessionLost) set("anonymous")
-    throw e
-  }, [set])
+  useEffect(() => {
+    identify().catch(() => set("anonymous"))
+  }, [identify])
+
+  const lose = useCallback(
+    (e: unknown) => {
+      if (e instanceof SessionLost) set("anonymous")
+      throw e
+    },
+    [set],
+  )
 
   const bound = useMemo(() => {
     const wrap =
@@ -45,10 +59,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionValue>(
     () => ({
       state,
-      async login(username, password) {
+      observer,
+      dj,
+      async login(username, password, code) {
         try {
-          await api.post("/api/login", { username, password })
-          set("signed-in")
+          await api.post("/api/login", { username, password, code: code || undefined })
+          await identify()
           return true
         } catch {
           return false
@@ -60,7 +76,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       ...bound,
     }),
-    [state, bound],
+    [state, bound, observer, dj, identify],
   )
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

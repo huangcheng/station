@@ -49,6 +49,7 @@ def test_the_station_call_is_a_child_of_the_request_span(span_keeper):
     from tests.fake_station import FakeStation, PASSWORD
     from fastapi.testclient import TestClient
 
+    first_span = len(span_keeper.spans)
     fake = FakeStation()
     fake.start()
     try:
@@ -59,12 +60,8 @@ def test_the_station_call_is_a_child_of_the_request_span(span_keeper):
         fake.stop()
     provider = trace.get_tracer_provider()
     provider.force_flush()
-    spans = list(span_keeper.spans)
-    listing = next((s for s in spans if s.name == "GET /api/playlists" and s.parent is None), None)
-    assert listing is not None, [s.name for s in spans]
-    in_trace = [s for s in spans if s.context.trace_id == listing.context.trace_id and s.name != listing.name]
-    assert any(s.name == "GET" for s in in_trace), (
-        f"the listing's trace holds only its own span: {[s.name for s in spans]}")
+    spans = span_keeper.spans[first_span:]
+    assert_playlist_trace(spans)
 
 
 def test_under_a_real_async_server_the_station_call_is_a_child(span_keeper):
@@ -78,6 +75,7 @@ def test_under_a_real_async_server_the_station_call_is_a_child(span_keeper):
     from tests.fake_station import FakeStation, PASSWORD
     import httpx
 
+    first_span = len(span_keeper.spans)
     fake = FakeStation()
     fake.start()
     try:
@@ -93,11 +91,8 @@ def test_under_a_real_async_server_the_station_call_is_a_child(span_keeper):
     finally:
         fake.stop()
     trace.get_tracer_provider().force_flush()
-    spans = list(span_keeper.spans)
-    listing = next((s for s in spans if s.name == "GET /api/playlists" and s.parent is None), None)
-    assert listing is not None, [s.name for s in spans]
-    in_trace = [s for s in spans if s.context.trace_id == listing.context.trace_id and s.name != listing.name]
-    assert in_trace, f"the listing's trace holds only its own span: {[s.name for s in spans]}"
+    spans = span_keeper.spans[first_span:]
+    assert_playlist_trace(spans)
 
 
 def test_under_uvicorn_the_station_call_is_a_child(span_keeper):
@@ -110,6 +105,7 @@ def test_under_uvicorn_the_station_call_is_a_child(span_keeper):
     from tests.conftest import settings_for
     from tests.fake_station import FakeStation, PASSWORD
 
+    first_span = len(span_keeper.spans)
     fake = FakeStation()
     fake.start()
     with socket.socket() as s:
@@ -131,8 +127,17 @@ def test_under_uvicorn_the_station_call_is_a_child(span_keeper):
         thread.join(timeout=5)
         fake.stop()
     trace.get_tracer_provider().force_flush()
-    spans = list(span_keeper.spans)
-    listing = next((s for s in spans if s.name == "GET /api/playlists" and s.parent is None), None)
-    assert listing is not None, [s.name for s in spans]
-    in_trace = [s for s in spans if s.context.trace_id == listing.context.trace_id and s.name != listing.name]
-    assert in_trace, f"under uvicorn, the listing's trace holds only its own span: {[s.name for s in spans]}"
+    spans = span_keeper.spans[first_span:]
+    assert_playlist_trace(spans)
+
+def assert_playlist_trace(spans):
+    # An instrumented browser stand-in can itself be the trace root.
+    # Require the station GET to be a direct child of the FastAPI span.
+    from opentelemetry.trace import SpanKind
+
+    listings = [s for s in spans if s.kind == SpanKind.SERVER and s.name == "GET /api/playlists"]
+    assert len(listings) == 1, [s.name for s in spans]
+    parent = listings[0].context
+    assert any(s.kind == SpanKind.CLIENT and s.name == "GET" and s.parent
+               and s.parent.span_id == parent.span_id and s.context.trace_id == parent.trace_id
+               for s in spans), [(s.name, s.kind) for s in spans]

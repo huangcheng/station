@@ -58,7 +58,9 @@ export function createStudio(container, actions) {
   const gl = renderer.getContext()
   const info = gl.getExtension("WEBGL_debug_renderer_info")
   const software = info && /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
-  renderer.setPixelRatio(software ? 0.6 : Math.min(window.devicePixelRatio, 1.65))
+  const maxScale = software ? 0.6 : Math.min(window.devicePixelRatio, 1.65)
+  let renderScale = maxScale, frameCount = 0, frameMillis = 0
+  renderer.setPixelRatio(renderScale)
   renderer.shadowMap.enabled = true
   // Refresh static room shadows only when the sun moves.
   renderer.shadowMap.autoUpdate = false
@@ -820,7 +822,7 @@ export function createStudio(container, actions) {
     ctx.fillText("STATION  /  INTERNET RADIO", 42, 53)
     ctx.fillStyle = "#85c7bf"
     ctx.textAlign = "right"
-    ctx.fillText(channel ? channel.listeners + " LISTENING" : "—", 913, 53)
+    ctx.fillText(channel?.listeners != null ? channel.listeners + " LISTENING" : "—", 913, 53)
     ctx.textAlign = "left"
     // Stylised land outlines in a small dotted projection.
     const shapes = [
@@ -1691,7 +1693,23 @@ export function createStudio(container, actions) {
     frameId = 0
     if (disposed || paused || document.hidden) return
     const dt = Math.min((now - previousTime) / 1000, 0.05)
+    const elapsed = now - previousTime
     previousTime = now
+    // Ignore tab suspension and smooth over occasional allocation stalls.
+    if (!software && elapsed > 0 && elapsed < 250) {
+      frameMillis += elapsed
+      if (++frameCount === 90) {
+        const mean = frameMillis / frameCount
+        const next = mean > 36 ? Math.max(0.65, renderScale - 0.2)
+          : mean < 19 ? Math.min(maxScale, renderScale + 0.1) : renderScale
+        if (next !== renderScale) {
+          renderScale = next
+          renderer.setPixelRatio(next)
+          composer.setPixelRatio(next)
+        }
+        frameMillis = frameCount = 0
+      }
+    }
     if (cameraTween) {
       const t = Math.min((now - cameraTween.start) / 1400, 1),
         eased = t * t * (3 - 2 * t)

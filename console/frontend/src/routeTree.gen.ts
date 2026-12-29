@@ -9,15 +9,25 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppConsoleRouteImport } from './routes/_app/console'
 import { Route as AppLibraryRouteImport } from './routes/_app/library'
 import { Route as AppLogsRouteImport } from './routes/_app/logs'
 import { Route as AppMaintenanceRouteImport } from './routes/_app/maintenance'
+import { Route as ListenChannelRouteImport } from './routes/listen.$channel'
+import { Route as AppConsoleDjRouteImport } from './routes/_app/console_.dj'
+import { Route as AppConsoleNetworkRouteImport } from './routes/_app/console_.network'
+import { Route as AppConsoleProgrammingRouteImport } from './routes/_app/console_.programming'
 import { Route as AppPlaylistsIndexRouteImport } from './routes/_app/playlists.index'
 import { Route as AppPlaylistsNameRouteImport } from './routes/_app/playlists.$name'
 
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppRoute = AppRouteImport.update({
   id: '/_app',
   getParentRoute: () => rootRouteImport,
@@ -27,9 +37,9 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppIndexRoute = AppIndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AppConsoleRoute = AppConsoleRouteImport.update({
+  id: '/console',
+  path: '/console',
   getParentRoute: () => AppRoute,
 } as any)
 const AppLibraryRoute = AppLibraryRouteImport.update({
@@ -47,6 +57,26 @@ const AppMaintenanceRoute = AppMaintenanceRouteImport.update({
   path: '/maintenance',
   getParentRoute: () => AppRoute,
 } as any)
+const ListenChannelRoute = ListenChannelRouteImport.update({
+  id: '/listen/$channel',
+  path: '/listen/$channel',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppConsoleDjRoute = AppConsoleDjRouteImport.update({
+  id: '/console_/dj',
+  path: '/console/dj',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConsoleNetworkRoute = AppConsoleNetworkRouteImport.update({
+  id: '/console_/network',
+  path: '/console/network',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConsoleProgrammingRoute = AppConsoleProgrammingRouteImport.update({
+  id: '/console_/programming',
+  path: '/console/programming',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppPlaylistsIndexRoute = AppPlaylistsIndexRouteImport.update({
   id: '/playlists/',
   path: '/playlists/',
@@ -59,31 +89,46 @@ const AppPlaylistsNameRoute = AppPlaylistsNameRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof AppIndexRoute
+  '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/console': typeof AppConsoleRoute
   '/library': typeof AppLibraryRoute
   '/logs': typeof AppLogsRoute
   '/maintenance': typeof AppMaintenanceRoute
+  '/listen/$channel': typeof ListenChannelRoute
+  '/console/dj': typeof AppConsoleDjRoute
+  '/console/network': typeof AppConsoleNetworkRoute
+  '/console/programming': typeof AppConsoleProgrammingRoute
   '/playlists/$name': typeof AppPlaylistsNameRoute
   '/playlists/': typeof AppPlaylistsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/console': typeof AppConsoleRoute
   '/library': typeof AppLibraryRoute
   '/logs': typeof AppLogsRoute
   '/maintenance': typeof AppMaintenanceRoute
-  '/': typeof AppIndexRoute
+  '/listen/$channel': typeof ListenChannelRoute
+  '/console/dj': typeof AppConsoleDjRoute
+  '/console/network': typeof AppConsoleNetworkRoute
+  '/console/programming': typeof AppConsoleProgrammingRoute
   '/playlists/$name': typeof AppPlaylistsNameRoute
   '/playlists': typeof AppPlaylistsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
+  '/_app/console': typeof AppConsoleRoute
   '/_app/library': typeof AppLibraryRoute
   '/_app/logs': typeof AppLogsRoute
   '/_app/maintenance': typeof AppMaintenanceRoute
-  '/_app/': typeof AppIndexRoute
+  '/listen/$channel': typeof ListenChannelRoute
+  '/_app/console_/dj': typeof AppConsoleDjRoute
+  '/_app/console_/network': typeof AppConsoleNetworkRoute
+  '/_app/console_/programming': typeof AppConsoleProgrammingRoute
   '/_app/playlists/$name': typeof AppPlaylistsNameRoute
   '/_app/playlists/': typeof AppPlaylistsIndexRoute
 }
@@ -92,39 +137,63 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/console'
     | '/library'
     | '/logs'
     | '/maintenance'
+    | '/listen/$channel'
+    | '/console/dj'
+    | '/console/network'
+    | '/console/programming'
     | '/playlists/$name'
     | '/playlists/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/'
     | '/login'
+    | '/console'
     | '/library'
     | '/logs'
     | '/maintenance'
-    | '/'
+    | '/listen/$channel'
+    | '/console/dj'
+    | '/console/network'
+    | '/console/programming'
     | '/playlists/$name'
     | '/playlists'
   id:
     | '__root__'
+    | '/'
     | '/_app'
     | '/login'
+    | '/_app/console'
     | '/_app/library'
     | '/_app/logs'
     | '/_app/maintenance'
-    | '/_app/'
+    | '/listen/$channel'
+    | '/_app/console_/dj'
+    | '/_app/console_/network'
+    | '/_app/console_/programming'
     | '/_app/playlists/$name'
     | '/_app/playlists/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
   LoginRoute: typeof LoginRoute
+  ListenChannelRoute: typeof ListenChannelRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app': {
       id: '/_app'
       path: ''
@@ -139,11 +208,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_app/': {
-      id: '/_app/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof AppIndexRouteImport
+    '/_app/console': {
+      id: '/_app/console'
+      path: '/console'
+      fullPath: '/console'
+      preLoaderRoute: typeof AppConsoleRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/library': {
@@ -167,6 +236,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMaintenanceRouteImport
       parentRoute: typeof AppRoute
     }
+    '/listen/$channel': {
+      id: '/listen/$channel'
+      path: '/listen/$channel'
+      fullPath: '/listen/$channel'
+      preLoaderRoute: typeof ListenChannelRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app/console_/dj': {
+      id: '/_app/console_/dj'
+      path: '/console/dj'
+      fullPath: '/console/dj'
+      preLoaderRoute: typeof AppConsoleDjRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/console_/network': {
+      id: '/_app/console_/network'
+      path: '/console/network'
+      fullPath: '/console/network'
+      preLoaderRoute: typeof AppConsoleNetworkRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/console_/programming': {
+      id: '/_app/console_/programming'
+      path: '/console/programming'
+      fullPath: '/console/programming'
+      preLoaderRoute: typeof AppConsoleProgrammingRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/playlists/': {
       id: '/_app/playlists/'
       path: '/playlists'
@@ -185,19 +282,25 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppConsoleRoute: typeof AppConsoleRoute
   AppLibraryRoute: typeof AppLibraryRoute
   AppLogsRoute: typeof AppLogsRoute
   AppMaintenanceRoute: typeof AppMaintenanceRoute
-  AppIndexRoute: typeof AppIndexRoute
+  AppConsoleDjRoute: typeof AppConsoleDjRoute
+  AppConsoleNetworkRoute: typeof AppConsoleNetworkRoute
+  AppConsoleProgrammingRoute: typeof AppConsoleProgrammingRoute
   AppPlaylistsNameRoute: typeof AppPlaylistsNameRoute
   AppPlaylistsIndexRoute: typeof AppPlaylistsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppConsoleRoute: AppConsoleRoute,
   AppLibraryRoute: AppLibraryRoute,
   AppLogsRoute: AppLogsRoute,
   AppMaintenanceRoute: AppMaintenanceRoute,
-  AppIndexRoute: AppIndexRoute,
+  AppConsoleDjRoute: AppConsoleDjRoute,
+  AppConsoleNetworkRoute: AppConsoleNetworkRoute,
+  AppConsoleProgrammingRoute: AppConsoleProgrammingRoute,
   AppPlaylistsNameRoute: AppPlaylistsNameRoute,
   AppPlaylistsIndexRoute: AppPlaylistsIndexRoute,
 }
@@ -205,8 +308,10 @@ const AppRouteChildren: AppRouteChildren = {
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
+  IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
+  ListenChannelRoute: ListenChannelRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

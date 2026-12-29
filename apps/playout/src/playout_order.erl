@@ -7,7 +7,7 @@
 %%%-------------------------------------------------------------------
 -module(playout_order).
 
--export([sort/1, shuffle_albums/1, key/1, album/1, name/1, natural/1]).
+-export([sort/1, shuffle_albums/1, shuffle_albums/2, key/1, album/1, name/1, natural/1]).
 
 %% The catalog in play order: album directory, then file name, naturally.
 -spec sort([map()]) -> [map()].
@@ -19,7 +19,20 @@ sort(Tracks) ->
 %% album has played.
 -spec shuffle_albums([map()]) -> [map()].
 shuffle_albums(Tracks) ->
-    lists:append(shuffle_list(albums(sort(Tracks)))).
+    shuffle_albums(Tracks, undefined).
+
+%% Avoid an immediate album repeat across passes without splitting an album.
+-spec shuffle_albums([map()], map() | undefined) -> [map()].
+shuffle_albums(Tracks, Previous) ->
+    Groups = shuffle_list(albums(sort(Tracks))),
+    case Groups of
+        [[First | _] = Group, _ | _] when is_map(Previous) ->
+            case album(First) =:= album(Previous) of
+                true -> lists:append(tl(Groups) ++ [Group]);
+                false -> lists:append(Groups)
+            end;
+        _ -> lists:append(Groups)
+    end.
 
 %% {AlbumKey, NameKey}: a total order on tracks.
 -spec key(map()) -> {[term()], [term()]}.

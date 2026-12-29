@@ -1,9 +1,11 @@
+import { monitorHealth } from "./monitor-health"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 // A fresh connection on every Listen keeps the player at the live edge.
 // Disconnecting releases the listener slot even on browsers that buffer paused audio.
-function connect(mount: string, update: (status: MonitorState) => void) {
+function connect(mount: string, volume: number, update: (status: MonitorState) => void) {
   const audio = new Audio()
+  audio.volume = volume
   let closed = false
   let context: AudioContext | undefined
   const meters: AnalyserNode[] = []
@@ -65,6 +67,12 @@ function connect(mount: string, update: (status: MonitorState) => void) {
   void audio.play().catch(failed)
   return {
     close,
+    failed,
+    position: () => audio.currentTime,
+    metering: () => context?.state === "running" && meters.length === 2,
+    setVolume(value: number) {
+      audio.volume = value
+    },
     level(channel: number) {
       const meter = meters[channel]
       if (closed || !meter || audio.paused) return 0
@@ -76,41 +84,93 @@ function connect(mount: string, update: (status: MonitorState) => void) {
   }
 }
 
-type MonitorState = "idle" | "connecting" | "listening" | "error"
+type MonitorState = "idle" | "connecting" | "listening" | "retrying" | "error"
 
-export function useMonitor(mount: string | null) {
+export function useMonitor(mount: string | null, radio = false) {
   const active = useRef<ReturnType<typeof connect> | null>(null)
+  const target = useRef<string | null>(null)
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [notice, setNotice] = useState<string | null>(null)
   const [status, setStatus] = useState<MonitorState>("idle")
-  const [previous, setPrevious] = useState(mount)
-  if (previous !== mount) {
-    setPrevious(mount)
-    setStatus("idle")
-  }
+  const [volume, changeVolume] = useState(() => {
+    if (!radio) return 1
+    try {
+      const v = Number(localStorage.getItem("radio-volume") ?? 1)
+      return v >= 0 && v <= 1 ? v : 1
+    } catch {
+      return 1
+    }
+  })
+  const gain = useRef(volume)
   const level = useCallback((channel: number) => active.current?.level(channel) ?? 0, [])
 
-  useEffect(() => {
-    return () => {
-      active.current?.close()
-      active.current = null
+  function setVolume(value: number) {
+    gain.current = value
+    active.current?.setVolume(value)
+    changeVolume(value)
+    try {
+      localStorage.setItem("radio-volume", String(value))
+    } catch {
+      /* Session only */
     }
-  }, [mount])
+  }
 
-  const listening = status === "connecting" || status === "listening"
-  function toggle() {
-    if (!mount) return
-    if (!mount.startsWith("/")) {
+  const stop = useCallback(() => {
+    clearTimeout(retry.current)
+    target.current = null
+    active.current?.close()
+    active.current = null
+    setStatus("idle")
+  }, [])
+
+  useEffect(() => () => stop(), [stop])
+  useEffect(() => {
+    if (target.current && target.current !== mount) stop()
+  }, [mount, stop])
+
+  function tune(path: string) {
+    stop()
+    if (!path.startsWith("/") || path.startsWith("//")) {
       setStatus("error")
       return
     }
-    if (listening) {
-      active.current?.close()
-      active.current = null
-      setStatus("idle")
-    } else {
+    target.current = path
+    let failures = 0
+    function start() {
+      if (target.current !== path) return
       setStatus("connecting")
-      active.current = connect(mount, setStatus)
+      active.current = connect(path, gain.current, (state) => {
+        if (state === "listening") failures = 0
+        if (radio && state === "error" && failures < 4) {
+          setStatus("retrying")
+          retry.current = setTimeout(start, 1000 * 2 ** failures++)
+        } else {
+          setStatus(state)
+        }
+      })
     }
+    start()
   }
-
-  return { listening, status, toggle, level }
+  const listening = status === "connecting" || status === "listening" || status === "retrying"
+  useEffect(() => {
+    if (!listening || status === "retrying") return
+    const check = monitorHealth()
+    const timer = setInterval(() => {
+      const feed = active.current
+      if (!feed || !Number.isFinite(feed.position())) return
+      const rms = feed.metering() ? Math.max(feed.level(0), feed.level(1)) : null
+      const issue = check(feed.position(), rms)
+      if (!radio) setNotice(issue)
+      else if (issue?.includes("stalled")) feed.failed()
+    }, 1000)
+    return () => {
+      clearInterval(timer)
+      setNotice(null)
+    }
+  }, [listening, mount, radio, status === "retrying"])
+  function toggle() {
+    if (listening) stop()
+    else if (mount) tune(mount)
+  }
+  return { listening, notice, status, toggle, level, volume, setVolume, tune }
 }

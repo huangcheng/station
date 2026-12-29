@@ -173,13 +173,20 @@ services:
     environment:
       STATION_URL: http://station:9100
       STATION_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
+      CONSOLE_OBSERVER_USERNAME: ${CONSOLE_OBSERVER_USERNAME:-observer}
+      CONSOLE_OBSERVER_PASSWORD: ${CONSOLE_OBSERVER_PASSWORD:-}
       SESSION_SECRET: ${STATION_SESSION_SECRET}
+      CONSOLE_DATABASE: /srv/state/console.sqlite3
+      CONSOLE_ACCOUNTS: ${CONSOLE_ACCOUNTS:-[]}
+      CONSOLE_ADMIN_TOTP: ${CONSOLE_ADMIN_TOTP:-}
       CONSOLE_USERNAME: ${CONSOLE_USERNAME:-admin}
       # Where the console's traces go, as OTLP. Unset, the console runs
       # fully and traces nothing. To collect them, set this to an
       # OTLP/HTTP endpoint: Grafana Cloud's, a Tempo, or a collector.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_SERVICE_NAME: station-console
+    volumes:
+      - console-state:/srv/state
     networks: [station-internal, caddy-net]
     restart: unless-stopped
     read_only: true
@@ -204,6 +211,7 @@ networks:
     external: true
 
 volumes:
+  console-state:
   # Created by hand and filled by the rename migration; not managed by
   # compose, so a `compose down -v` cannot take the playlists with it.
   station_playlists_fleet:

@@ -1,0 +1,64 @@
+import { afterEach, expect, it, vi } from "vitest"
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router"
+import { routeTree } from "../src/routeTree.gen"
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function visit(path: string, role: string) {
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/session") return Response.json({ authenticated: true, role })
+    if (path === "/api/dj") return Response.json([{ mount: "/city", status: "playing", title: "Morning" }])
+    if (path === "/api/schedule")
+      return Response.json({ available: true, schedule: null, status: "Disabled" })
+    if (path === "/api/changes") return Response.json([])
+    if (path === "/api/playlists/city/skip" && init?.method === "POST")
+      return new Response(null, { status: 204 })
+    throw new Error(path)
+  })
+  vi.stubGlobal("fetch", fetcher)
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [path] }) })
+  render(<RouterProvider router={router} />)
+  return fetcher
+}
+
+it("redirects a DJ away from administration and confirms each broadcast change", async () => {
+  const fetcher = visit("/library", "dj")
+  const user = userEvent.setup()
+  const button = await screen.findByRole("button", { name: "Skip for everyone" })
+  expect(fetcher.mock.calls.map(([p]) => p)).not.toContain("/api/library/tracks")
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true)
+  await user.click(button)
+  expect(fetcher.mock.calls.some(([, i]) => i?.method === "POST")).toBe(false)
+  await user.click(button)
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("/city"))
+  expect(await screen.findByText("Skip requested on /city")).toBeVisible()
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/playlists/city/skip",
+    expect.objectContaining({ method: "POST" }),
+  )
+})
+
+it("keeps a new schedule disabled and asks before enabling it", async () => {
+  const fetcher = visit("/console/programming", "operator")
+  const user = userEvent.setup()
+  const input = (await screen.findByLabelText("Schedule JSON")) as HTMLTextAreaElement
+  const draft = JSON.parse(input.value)
+  expect(draft.enabled).toBe(false)
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true)
+  await user.clear(input)
+  await user.paste(JSON.stringify({ ...draft, enabled: true }))
+  const save = screen.getByText("Save schedule")
+  await user.click(save)
+  expect(fetcher.mock.calls.some(([, i]) => i?.method === "PUT")).toBe(false)
+  await user.click(save)
+  expect(await screen.findByText("Schedule saved")).toBeVisible()
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("/radio"))
+  const writes = fetcher.mock.calls.filter(([, i]) => i?.method === "PUT")
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ ...draft, enabled: true })
+})

@@ -12,5 +12,5 @@ echo "== frontend"
 (cd "$ROOT/console/frontend" && npx vitest run --passWithNoTests)
 
 echo "== build"
-(cd "$ROOT/console/frontend" && npm run build >/dev/null)
+(cd "$ROOT/console/frontend" && npm run build)
 echo "console: all green"

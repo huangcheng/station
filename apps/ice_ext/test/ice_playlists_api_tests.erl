@@ -35,6 +35,10 @@ unauthorized_on_every_route() ->
                                                                         "{\"name\":\"x\",\"entries\":[]}", ""))),
         ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/library/genres", "", "Bearer wrong"))),
         ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/playlists", "", "Bearer wrong"))),
+        ?assertEqual({401, <<"unauthorized">>}, code(req(Port, "GET", "/network"))),
+        {200, Network} = req(Port, "GET", "/network", token()),
+        ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node">>, Network)),
+        ?assert(is_integer(maps:get(<<"memory_bytes">>, Network))),
         ?assertEqual([], ice_playlists_store:list())
     end).
 

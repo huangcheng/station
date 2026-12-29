@@ -1,0 +1,54 @@
+name: Station checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  station:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '27'
+          rebar3-version: '3.24.0'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python3 scripts/test-schedule.py
+      - run: python3 scripts/test-render-program.py
+      - run: rebar3 eunit
+      - run: rebar3 xref
+      - run: rebar3 as core release
+      - run: rebar3 as prod release
+      - run: scripts/e2e-cluster.sh
+      - run: scripts/e2e-playlists.sh
+      - run: scripts/test-upgrade.sh
+      - run: scripts/build-release.sh
+      - working-directory: _build/releases
+        run: |
+          sha256sum station-*.tar.gz > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: station-linux-${{ github.sha }}
+          path: |
+            _build/releases/station-*.tar.gz
+            _build/releases/SHA256SUMS
+          if-no-files-found: error
+  console:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci --prefix console/frontend
+      - run: scripts/test-console.sh
+      - working-directory: console/frontend/dist
+        run: |
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console-${{ github.sha }}
+          path: console/frontend/dist/
+          if-no-files-found: error

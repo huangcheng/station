@@ -1,4 +1,4 @@
-import { Outlet, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router"
+import { Outlet, createFileRoute, useLocation, useMatches, useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef } from "react"
 import { Loading } from "@/components/shell"
 import { useSession } from "@/session"
@@ -16,17 +16,22 @@ import { useSession } from "@/session"
  * time the effect runs the router may already be moving elsewhere. */
 export const Route = createFileRoute("/_app")({
   component: () => {
-    const { state } = useSession()
+    const { state, observer, dj } = useSession()
     const nav = useNavigate()
-    const path = useLocation({ select: (s) => s.pathname })
+    const path = useLocation({ select: (s) => s.href })
     const lastGood = useRef(path)
     if (state === "signed-in") lastGood.current = path
 
+    const destination = dj ? "/console/dj" : "/console/network"
+    // The URL can change before the old outlet unmounts during a redirect.
+    const renderedPath = useMatches({ select: (matches) => matches.at(-1)?.pathname })
+    const restricted = (observer || dj) && renderedPath !== destination
     useEffect(() => {
       if (state === "anonymous") void nav({ to: "/login", search: { next: lastGood.current } })
-    }, [state, nav])
+      else if (restricted) void nav({ to: destination, replace: true })
+    }, [state, nav, restricted, destination])
 
-    if (state !== "signed-in") return <Loading />
+    if (state !== "signed-in" || restricted) return <Loading />
     return <Outlet />
   },
 })

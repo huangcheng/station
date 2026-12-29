@@ -49,3 +49,19 @@ since_ms_is_milliseconds_test() ->
     #{since_ms := Ms} = playout_queue:now(Q),
     ?assert(Ms < 1000),
     gen_server:stop(Q).
+
+playlist_change_keeps_current_and_replaces_pending_test() ->
+    {ok, Q} = start(),
+    try
+        ok = playout_queue:set_catalog([track(1), track(2)]),
+        ?assertEqual("t1", next_title()),
+        New = [track(3), track(4)],
+        ok = playout_queue:set_playlist(Q, sorted, New),
+        ?assertMatch(#{title := "t1"}, playout_queue:now(Q)),
+        ?assertEqual("t3", next_title()),
+        ok = playout_queue:set_playlist(Q, sorted, New),
+        ?assertEqual("t4", next_title()),
+        ?assertEqual("t3", next_title())
+    after
+        stop()
+    end.

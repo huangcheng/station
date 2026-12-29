@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
-import type { Playlist } from "@/lib/types"
-import type { StudioScene } from "./scene"
+
+import type { StudioScene, SceneChannel } from "./scene"
 
 interface SceneOptions {
-  channel: Playlist | null
+  channel: SceneChannel | null
   level(channel: number): number
   onListen(): void
   onNext(): void

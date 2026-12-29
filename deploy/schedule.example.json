@@ -1,0 +1,11 @@
+{
+  "playlist": "radio",
+  "timezone": "Asia/Shanghai",
+  "enabled": false,
+  "public": false,
+  "daily": [
+    {"start": "06:00", "label": "Acoustic morning", "entries": [{"type": "genre", "value": "Acoustic"}]},
+    {"start": "18:00", "label": "Evening jazz", "entries": [{"type": "genre", "value": "Jazz"}]},
+    {"start": "22:00", "label": "Night shift", "entries": [{"type": "genre", "value": "Ambient"}]}
+  ]
+}

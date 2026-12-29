@@ -50,7 +50,7 @@ say "two release copies, each with its own node name"
 cp -r "$REL" "$WORK/rel-a"
 cp -r "$REL" "$WORK/rel-b"
 for n in a b; do
-    sed -i.bak "s/-sname station@localhost/-sname $n@localhost/" "$WORK/rel-$n"/releases/*/vm.args
+    sed -i.bak "s/^-sname .*/-sname $n@localhost/" "$WORK/rel-$n"/releases/*/vm.args
 done
 
 say "configs: /live's fallback is written ONLY on a (the source's node)"
@@ -91,11 +91,14 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=550:duration=20"
 say "boot both nodes"
 # node a also runs playout: the release's own source client, reading the
 # music directory and pushing a SOURCE into a's own server.
+start_source_node() {
 (cd "$WORK/rel-a" && ICE_CONFIG="$WORK/node-a.xml" \
     PLAYOUT_DIR="$WORK/music" PLAYOUT_URL="http://127.0.0.1:$PORT_A" \
     PLAYOUT_MOUNT="/playout" PLAYOUT_PASSWORD="$PASS" PLAYOUT_ADMIN_PASSWORD="$PASS" \
     PLAYOUT_NAME="playout e2e" PLAYOUT_ORDER="sorted" PLAYOUT_SCAN_MS=1000 \
     ./bin/station daemon)
+}
+start_source_node
 sleep 4
 (cd "$WORK/rel-b" && ICE_CONFIG="$WORK/node-b.xml" ./bin/station daemon)
 for _ in $(seq 1 20); do
@@ -125,7 +128,8 @@ SIZE=$(wc -c < "$WORK/listener.bin" | tr -d ' ')
 ok "icy-name from a, $SIZE bytes received on b"
 
 say "3. stats agree on both nodes, listclients shows the listener's agent"
-curl -s --max-time 25 "http://127.0.0.1:$PORT_B/live" > /dev/null 2>&1 &
+curl -s --max-time 40 "http://127.0.0.1:$PORT_B/live" > "$WORK/transition.mp3" 2>/dev/null &
+STREAM_PID=$!
 sleep 2
 A_L=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_A/admin/stats" \
       | awk '/<source mount="\/live"/,/<\/source>/' | grep -oE '<listeners>[0-9]+' | head -1)
@@ -151,6 +155,11 @@ FB_AFTER=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
 curl -s -o /dev/null "http://127.0.0.1:$PORT_A/status.xsl" || die "a did not survive its mount's crash"
 ok "b moved its listener(s) to /fb (before: ${FB_BEFORE:-0}, after: $FB_AFTER); a is still up"
 
+sleep 2
+kill "$STREAM_PID" 2>/dev/null || true
+wait "$STREAM_PID" || true
+python3 "$ROOT/scripts/check-tone.py" "$WORK/transition.mp3" 440 880
+
 say "5. playout (in the release) streams the music dir; a listener on b hears it"
 for _ in $(seq 1 30); do
     P_B=$(curl -s -u "admin:$PASS" "http://127.0.0.1:$PORT_B/admin/stats" \
@@ -173,4 +182,32 @@ esac
 ok "title on the mount: $PT"
 
 echo
+say "6. simultaneous listeners on b"
+python3 "$ROOT/scripts/check-listeners.py" "$PORT_B"
+
+say "7. stop the source node and verify registry cleanup and recovery"
+(cd "$WORK/rel-a" && ./bin/station stop)
+remote_count() {
+    curl -fsS --max-time 3 "http://127.0.0.1:$PORT_B/status-json.xsl" |
+        python3 -c 'import json,sys
+sources=json.load(sys.stdin)["icestats"]["source"] or []
+rows=sources if isinstance(sources,list) else [sources]
+assert any(row["mount"] == "/fb" for row in rows)
+print(sum(row["mount"] == "/playout" for row in rows))'
+}
+for _ in $(seq 1 30); do
+    [[ "$(remote_count)" == "0" ]] && break
+    sleep 0.5
+done
+[[ "$(remote_count)" == "0" ]] || die "stale playout mount after source node stopped"
+start_source_node
+for _ in $(seq 1 50); do
+    [[ "$(remote_count)" == "1" ]] && break
+    sleep 0.5
+done
+[[ "$(remote_count)" == "1" ]] || die "expected one playout mount after rejoin"
+curl -fsS --max-time 4 "http://127.0.0.1:$PORT_B/playout" -o "$WORK/rejoin.mp3" || [[ $? == 28 ]]
+python3 "$ROOT/scripts/check-tone.py" "$WORK/rejoin.mp3" 440
+ok "rejoined and decoded fresh playout on b"
+
 echo "ALL CHECKS PASSED"

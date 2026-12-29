@@ -8,7 +8,7 @@ import { Studio } from "@/studio/studio"
 import { Radio } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
-export const Route = createFileRoute("/_app/")({
+export const Route = createFileRoute("/_app/console")({
   component: StatusPage,
 })
 
@@ -29,7 +29,7 @@ function Overview({ playlists, error, skipError, skipping, onSkip }: Broadcast) 
       description="Live channels and listener counts refresh every five seconds."
       actions={
         <Button asChild>
-          <Link to="/" hash="" activeOptions={{ includeHash: true }}>
+          <Link to="/console" hash="" activeOptions={{ includeHash: true }}>
             <Radio aria-hidden /> Open studio
           </Link>
         </Button>

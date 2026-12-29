@@ -9,7 +9,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, next/0, skip/0, skip/1, now/0, now/1, upcoming/0, catalog/0, play/0, track_done/1,
+-export([start_link/0, start_link/4, set_catalog/1, set_catalog/2, set_playlist/3, next/0, skip/0, skip/1, now/0, now/1, upcoming/0, catalog/0, play/0, track_done/1,
          decoder/0, source_connected/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
@@ -58,6 +58,10 @@ set_catalog(Catalog) ->
 -spec set_catalog(pid(), [track()]) -> ok.
 set_catalog(Queue, Catalog) ->
     gen_server:cast(Queue, {set_catalog, Catalog}).
+
+-spec set_playlist(pid(), sorted | shuffle, [track()]) -> ok.
+set_playlist(Queue, Order, Tracks) ->
+    gen_server:cast(Queue, {set_playlist, Order, Tracks}).
 
 %% The next track, refilling from the catalog when the queue is dry.
 -spec next() -> {ok, track()} | empty.
@@ -123,7 +127,7 @@ handle_call(next, _From, #state{pending = [T | Rest]} = S) ->
 handle_call(next, _From, #state{catalog = []} = S) ->
     {reply, empty, S};
 handle_call(next, _From, #state{catalog = Cat} = S) ->
-    [T | Rest] = refill(Cat, order_of(S)),
+    [T | Rest] = next_pass(Cat, S),
     {reply, {ok, T}, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}};
 handle_call(now, _From, #state{current = undefined} = S) ->
     {reply, idle, S};
@@ -140,6 +144,15 @@ handle_call(catalog, _From, S) ->
 handle_call(_Request, _From, S) ->
     {reply, ok, S}.
 
+%% Repeated scanner notifications must not restart the rotation.
+handle_cast({set_playlist, Order, Cat}, #state{order = Order, catalog = Cat} = S) ->
+    {noreply, S};
+handle_cast({set_playlist, Order, Cat}, #state{current = Current} = S) ->
+    %% Keep the decoder running, but drop pending tracks from the old slot.
+    Updated = S#state{order = Order, catalog = Cat},
+    Remaining = [T || T <- Cat, Current =:= undefined orelse
+                                  maps:get(ref, T) =/= maps:get(ref, Current)],
+    {noreply, Updated#state{pending = next_pass(Remaining, Updated)}};
 handle_cast({set_catalog, Cat}, #state{pending = Pending, current = Current} = S) ->
     %% What is queued keeps its order; tracks new to the catalog follow
     %% in play order. The track playing now is not new, and a queued
@@ -191,6 +204,12 @@ code_change(_OldVsn, S, _Extra) -> {ok, S}.
 %% A fresh pass in play order: albums whole and in track order, in
 %% directory order ("sorted") or with whole albums shuffled ("shuffle");
 %% never an album chopped into pieces and scattered.
+next_pass(Cat, S) ->
+    case order_of(S) of
+        shuffle -> playout_order:shuffle_albums(Cat, S#state.current);
+        Order -> refill(Cat, Order)
+    end.
+
 refill(Cat, shuffle) -> playout_order:shuffle_albums(Cat);
 refill(Cat, _) -> playout_order:sort(Cat).
 
@@ -211,7 +230,7 @@ start_track(S) ->
                 {error, Reason} ->
                     logger:warning("playout: cannot start ~ts: ~p", [maps:get(title, T), Reason]),
                     playout_decoder:report(T, Reason),
-                    case maps:get(failures, S1, 0) + 1 of
+                    case S1#state.failures + 1 of
                         N when N >= 3 -> S1#state{decoder = undefined, failures = 0};
                         N -> start_track(S1#state{failures = N})
                     end
@@ -225,7 +244,7 @@ next_track(S) ->
         [T | Rest] -> {ok, T, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}};
         [] when S#state.catalog =:= [] -> {empty, S#state{current = undefined}};
         [] ->
-            [T | Rest] = refill(S#state.catalog, order_of(S)),
+            [T | Rest] = next_pass(S#state.catalog, S),
             {ok, T, S#state{pending = Rest, current = T, since = erlang:monotonic_time()}}
     end.
 

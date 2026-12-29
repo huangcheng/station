@@ -72,6 +72,27 @@ serve its listeners and where delivery stopped.
 - Compare the console with real two-node traffic before, during and after
   a failure. Verify that the display converges after the nodes reconnect.
 
+## v0.6 — Programming and library
+
+Verify daily selections across midnight and restarts using generated tracks.
+Check the audio at transitions, failed scans, duplicate review and recovery
+from invalid imports. Preserve the current broadcast on empty selections.
+
+## v0.7 — Operator access
+
+Verify each permission at the backend. Exercise account changes, session
+revocation and audit history across service restarts.
+
+## v0.8 — Studio accessibility and performance
+
+Measure frame time and power use on desktop and mobile. Verify keyboard
+controls, reduced motion, WebGL failure and uninterrupted background audio.
+
+## v0.9 — Compatibility and capacity
+
+Run the client matrix and endurance workloads below on both release variants.
+Publish repeatable commands, environment details and failure thresholds.
+
 ## v1.0 — Production readiness
 
 **Goal:** An operator can evaluate capacity, deploy, upgrade and recover
@@ -89,6 +110,6 @@ using published evidence.
 ## Tracking progress
 
 Keep release goals here and implementation steps in
-[project plans](docs/superpowers/plans/). When a goal is met, link the
+[the platform checklist](docs/superpowers/plans/2026-12-29-station-platform.md). When a goal is met, link the
 test, report or release that demonstrates it. A prototype can demonstrate
 the interface. Claims about live behavior need a running station.

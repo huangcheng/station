@@ -1,5 +1,4 @@
-"""The console's service. Every route is under /api; the session gates
-everything but /api/health and /api/login.
+"""Console service. Management routes require an authenticated session.
 
 The app is built by `create_app`, which uvicorn calls with `--factory`
 at start-up, when the environment is present: building it at import
@@ -8,16 +7,17 @@ would demand the secrets from every test that imports the module.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import re
 from pathlib import Path
 
-import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse
 
-from . import telemetry
+from .state import State
+from . import operations, imports, telemetry
 from .auth import Auth, clear_cookie, set_cookie, station_error
 from .proxy import router as proxy_router
 from .config import Settings
@@ -40,7 +40,7 @@ def mount_app(app: FastAPI) -> None:
         if path.startswith("api/"):
             return JSONResponse(status_code=404, content={"error": "not_found"})
         candidate = dist / path
-        if path and candidate.is_file():
+        if path and candidate.resolve().is_relative_to(dist.resolve()) and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(index)
 
@@ -50,15 +50,38 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
     tracer provider the app should report through; production reads the
     environment and configures its own."""
     settings = settings if settings is not None else Settings()
-    app = FastAPI(title="station console", docs_url=None, redoc_url=None)
+    app = FastAPI(lifespan=operations.lifespan, title="station console", docs_url=None, redoc_url=None)
     app.state.settings = settings
+    app.state.store = State(settings.database)
+    app.state.program_lock = asyncio.Lock()
+    app.state.program_status = "Disabled"
     # Telemetry first: the httpx instrumentation wraps the client class
     # when it is installed, so a station client made before it would call
     # the station outside the request's trace.
     app.state.tracer = tracer_provider if tracer_provider is not None else telemetry.configure(settings)
     app.state.station = Station(settings.station_url, settings.admin_password)
-    app.state.auth = Auth(app.state.station, settings.session_secret, settings.username)
+    app.state.auth = Auth(app.state.station, settings.session_secret, settings.username,
+                          settings.observer_username, settings.observer_password,
+                          state=app.state.store, accounts=settings.accounts, admin_totp=settings.admin_totp)
     app.include_router(proxy_router)
+    app.include_router(operations.router)
+    app.include_router(imports.router)
+
+    @app.middleware("http")
+    async def audit(request: Request, call_next):
+        response = await call_next(request)
+        actor = getattr(request.state, "actor", None)
+        if actor and request.method in {"POST", "PUT", "DELETE"}:
+            route = request.scope["route"].path
+            name = request.path_params.get("name", "")
+            if re.fullmatch("[a-z0-9-]{1,32}", name):
+                route = route.replace("{name}", name)
+            app.state.store.record(actor, request.method + " " + route, response.status_code)
+        return response
+
+    @app.get("/api/radio/{name}")
+    def guide(name: str):
+        return operations.public_guide(app.state, name)
 
     @app.get("/api/health")
     def health() -> dict:
@@ -70,7 +93,7 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
         username = body.get("username", "")
         password = body.get("password", "")
         try:
-            ok = await app.state.auth.sign(username, password)
+            ok = await app.state.auth.sign(username, password, body.get("code", ""))
         except Exception as e:  # noqa: BLE001
             reply = station_error(e)
             if isinstance(reply, JSONResponse):
@@ -78,7 +101,7 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
             raise e
         if not ok:
             return JSONResponse(status_code=401, content={"error": "bad_credentials"})
-        set_cookie(response, app.state.auth.issue(), secure=request.url.scheme == "https")
+        set_cookie(response, app.state.auth.issue(ok, username), secure=request.url.scheme == "https")
         response.status_code = 204
         return response
 
@@ -94,9 +117,10 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
 
     @app.get("/api/session")
     def session(request: Request) -> dict:
-        if not app.state.auth.verify(request.cookies.get("station_session")):
+        role = app.state.auth.role(request.cookies.get("station_session"))
+        if not role:
             return JSONResponse(status_code=401, content={"error": "unauthorized"})
-        return {"authenticated": True}
+        return {"authenticated": True, "role": role}
 
     # The catch-all goes last: it would otherwise take /api/health and the
     # other routes declared on the app itself, which Starlette matches in

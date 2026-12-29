@@ -2,8 +2,11 @@
 
 A web console for the station: what is on air, the playlists, the
 library, the log, and the maintenance of its files. It is an HTTP client
-of the station's API and nothing else; it never touches the station's
-data or its music.
+of the station's API. Optional SQLite storage keeps console state and a
+separate opt-in import directory accepts WAV files. Station Radio is at
+`/`. Use `/console` for the operator workspace, `/console/programming` for
+the schedule and audit history, and `/console/network` for monitoring.
+See [deployment settings](../deploy/README.md#console-storage-and-accounts).
 
 - `backend/` — a FastAPI service. It holds the admin password, signs an
   operator in, and calls the station's API on the browser's behalf.
@@ -35,8 +38,8 @@ npm run dev          # http://127.0.0.1:5173, /api proxied to :8100
 ## Test it
 
 ```bash
-cd backend && uv run pytest -q
-cd frontend && npm test && npm run build
+(cd backend && uv run pytest -q)
+(cd frontend && npm test && npm run build)
 ```
 
 The design lives in `docs/superpowers/specs/2026-12-24-console-design.md`

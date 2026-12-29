@@ -7,21 +7,55 @@ cookie it cannot read or forge.
 from __future__ import annotations
 
 import hmac
-from typing import Annotated
+import re
+import secrets
+import time
+from typing import Annotated, Literal
 
 import httpx
+import pyotp
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+from .state import State
 from .station import Station
 
 COOKIE = "station_session"
 MAX_AGE = 8 * 60 * 60  # eight hours
 
 
+class Account(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1)
+    role: Literal["operator", "dj", "observer"]
+    mounts: list[str] = Field(default_factory=list)
+    totp: str = ""
+
+
 class Auth:
-    def __init__(self, station: Station, secret: str, username: str = "admin"):
+    def __init__(self, station: Station, secret: str, username: str = "admin",
+                 observer_username: str = "observer", observer_password: str = "", *,
+                 state=None, accounts=(), admin_totp=""):
+        if observer_password and (observer_username == username or observer_password == station.password):
+            raise ValueError("Observer credentials must be distinct from operator credentials")
+        self.state = state or State()
+        self.accounts = {}
+        users = [Account(username=username, password=station.password, role="operator", totp=admin_totp)]
+        if observer_password:
+            users.append(Account(username=observer_username, password=observer_password, role="observer"))
+        users.extend(Account.model_validate(account) for account in accounts)
+        for user in users:
+            if user.username in self.accounts or any(u.password == user.password for u in self.accounts.values()):
+                raise ValueError("Console accounts must have distinct usernames and passwords")
+            if user.role == "dj" and (not user.mounts or any(
+                    not re.fullmatch(r"/[a-z0-9-]{1,32}", m) for m in user.mounts)):
+                raise ValueError("DJ accounts need explicit playlist mounts")
+            if user.totp:
+                pyotp.TOTP(user.totp).now()
+            self.accounts[user.username] = user
         self._station = station
         self._username = username
         self._serializer = URLSafeTimedSerializer(secret, salt=COOKIE)
@@ -33,7 +67,10 @@ class Auth:
         self._revoked: set[str] = set()
 
     def revoke(self, token: str) -> None:
-        self._revoked.add(token)
+        data = self.identity(token)
+        if data:
+            self.state.revoke(data["id"], MAX_AGE)
+            self._revoked.add(token)
 
     def forget_expired(self) -> None:
         """Drop the revoked tokens that could no longer be valid anyway.
@@ -52,37 +89,69 @@ class Auth:
         except (BadSignature, SignatureExpired):
             return False
 
-    async def sign(self, username: str, password: str) -> bool:
-        """True when the name and the password are the ones configured and
-        the station accepts the password. Both halves are compared, in
-        constant time, whatever the other half was: the answer must not
-        say which one was wrong. The station is asked only once both
-        match, so a wrong name or password never reaches it."""
-        name_ok = hmac.compare_digest(username, self._username)
-        password_ok = hmac.compare_digest(password, self._station.password)
-        if not (name_ok and password_ok):
-            return False
-        r = await self._station.get("/playlists")
-        return r.status_code == 200
+    async def sign(self, username: str, password: str, code: str = "") -> str | None:
+        if not isinstance(username, str) or not isinstance(password, str):
+            return None
+        user = self.accounts.get(username)
+        if not user or not hmac.compare_digest(user.password.encode(), password.encode()):
+            return None
+        if user.totp:
+            instant = int(time.time())
+            if not isinstance(code, str) or not re.fullmatch("[0-9]{6}", code):
+                return None
+            if not pyotp.TOTP(user.totp).verify(code, for_time=instant):
+                return None
+            if not self.state.consume(username, instant // 30):
+                return None
+        if user.role == "operator":
+            response = await self._station.get("/playlists")
+            if response.status_code != 200:
+                return None
+        return user.role
 
-    def issue(self) -> str:
-        return self._serializer.dumps({"ok": True})
+    def issue(self, role: str = "operator", username=None) -> str:
+        return self._serializer.dumps({"role": role, "user": username or self._username,
+                                       "id": secrets.token_urlsafe(24)})
+
+    def identity(self, token: str | None) -> dict | None:
+        if not token or token in self._revoked:
+            return None
+        try:
+            data = self._serializer.loads(token, max_age=MAX_AGE)
+        except (BadSignature, SignatureExpired):
+            return None
+        if not isinstance(data, dict) or not data.get("id"):
+            return None
+        user = self.accounts.get(data.get("user"))
+        if not user or user.role != data.get("role") or self.state.revoked(data["id"]):
+            return None
+        return data
+
+    def role(self, token: str | None) -> str | None:
+        data = self.identity(token)
+        return data["role"] if data else None
 
     def verify(self, token: str | None) -> bool:
-        if not token or token in self._revoked:
-            return False
-        try:
-            self._serializer.loads(token, max_age=MAX_AGE)
-            return True
-        except (BadSignature, SignatureExpired):
-            return False
+        return self.role(token) is not None
 
 
 async def require_session(request: Request) -> None:
     """A route's dependency: 401 unless the request carries a valid cookie."""
     auth: Auth | None = request.app.state.auth
-    if auth is None or not auth.verify(request.cookies.get(COOKIE)):
+    data = auth.identity(request.cookies.get(COOKIE)) if auth else None
+    if not data:
         raise HTTPException(status_code=401, detail="no session")
+    user = auth.accounts[data["user"]]
+    request.state.actor = user.username
+    if user.role == "dj":
+        if request.method == "GET" and request.url.path == "/api/dj":
+            return
+        mount = "/" + request.path_params.get("name", "")
+        if (request.method != "POST" or request.scope["route"].path != "/api/playlists/{name}/skip"
+                or mount not in user.mounts):
+            raise HTTPException(status_code=403, detail="outside DJ assignment")
+    if user.role == "observer" and (request.method != "GET" or request.url.path not in ("/api/network", "/api/network/history")):
+        raise HTTPException(status_code=403, detail="network observer only")
 
 
 Session = Annotated[None, Depends(require_session)]

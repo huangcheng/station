@@ -30,7 +30,7 @@ SESSION_SECRET=e2e-throwaway-session-secret-e2e-throwaway
 
 cleanup() {
     set +e
-    pkill -9 -f "uvicorn app.main:create_app" 2>/dev/null
+    if [[ -n "${CONSOLE_PID:-}" ]]; then kill "$CONSOLE_PID"; wait "$CONSOLE_PID"; fi
     (cd "$WORK/rel" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
     sleep 1
     pkill -9 -f "$WORK/rel/" 2>/dev/null
@@ -64,6 +64,7 @@ json() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print($1)"
 say "build the station release"
 (cd "$ROOT" && rebar3 as prod release >/dev/null)
 cp -r "$ROOT/_build/prod/rel/station" "$WORK/rel"
+sed -i.bak "s/^-sname .*/-sname testconsole@localhost/" "$WORK/rel"/releases/*/vm.args
 
 say "a library and a config"
 mkdir -p "$WORK/lib/a" "$WORK/lib/b" "$WORK/log" "$WORK/webroot" "$WORK/admin"
@@ -103,10 +104,12 @@ for _ in $(seq 1 40); do
     sleep 0.5
 done
 [ "$code" = "401" ] || die "the station's API never answered on $API_PORT"
+(cd "$ROOT/console/backend" && uv sync --frozen)
 (cd "$ROOT/console/backend" && STATION_URL="http://127.0.0.1:$API_PORT" STATION_ADMIN_PASSWORD="$PASS" \
     SESSION_SECRET="$SESSION_SECRET" CONSOLE_USERNAME=cheng OTEL_EXPORTER_OTLP_ENDPOINT= \
-    nohup uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$CONSOLE_PORT" \
-    </dev/null >"$WORK/console.log" 2>&1 &)
+    CONSOLE_DATABASE="$WORK/state.db" CONSOLE_ACCOUNTS="[]" CONSOLE_ADMIN_TOTP="" exec .venv/bin/uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$CONSOLE_PORT" \
+    </dev/null >"$WORK/console.log" 2>&1) &
+CONSOLE_PID=$!
 for _ in $(seq 1 40); do
     [ "$(console_nojar GET /api/health)" = "200" ] && break
     sleep 0.5

@@ -1,0 +1,124 @@
+"""One console worker samples the connected node and reconciles opt-in programming."""
+import asyncio
+import datetime as dt
+import logging
+import re
+import time
+from contextlib import asynccontextmanager, suppress
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+
+from .program import current, guide
+from .auth import Session
+
+router = APIRouter(dependencies=[Session], prefix="/api")
+
+logger = logging.getLogger(__name__)
+
+
+@router.get("/dj")
+async def assigned(request: Request):
+    app = request.app.state
+    mounts = app.auth.accounts[request.state.actor].mounts
+    try:
+        response = await app.station.get("/playlists")
+        response.raise_for_status()
+        return [{"mount": p["mount"], "status": p["status"], "title": (p.get("now") or {}).get("title")}
+                for p in response.json() if p["mount"] in mounts]
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Station unavailable")
+
+
+@router.get("/changes")
+def changes(request: Request):
+    return request.app.state.store.changes()
+
+
+@router.get("/network/history")
+def history(request: Request):
+    return request.app.state.store.history()
+
+
+@router.get("/schedule")
+def schedule(request: Request):
+    state = request.app.state
+    return {"available": state.settings.database != ":memory:", "schedule": state.store.schedule(),
+            "status": state.program_status}
+
+
+@router.put("/schedule")
+async def save_schedule(request: Request):
+    state = request.app.state
+    if state.settings.database == ":memory:":
+        raise HTTPException(409, "Configure a persistent console database first")
+    value = await request.json()
+    try:
+        current(value, dt.datetime.now(dt.timezone.utc))
+        if any(type(value.get(key, False)) is not bool for key in ("enabled", "public")):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise HTTPException(422, "Check playlist, timezone, weekdays, start times and selectors")
+    async with state.program_lock:
+        state.store.save(value)
+        state.program_status = "Pending" if value.get("enabled") else "Disabled"
+    return {"saved": True}
+
+
+def public_guide(state, name):
+    value = state.store.schedule()
+    if not value or not value.get("enabled") or not value.get("public") or value["playlist"] != name:
+        return {"programs": [], "recent": []}
+    return {**guide(value, dt.datetime.now(dt.timezone.utc)), "recent": state.store.recent(name)}
+
+
+async def reconcile(state, schedule, now):
+    name, start, entries = current(schedule, now)
+    path = "/playlists/" + name
+    live = (await state.station.get(path)).raise_for_status().json()
+    title = (live.get("now") or {}).get("title")
+    if (schedule.get("public") and live.get("status") == "playing" and isinstance(title, str)
+            and title and not re.search(r"[/\\@]|://", title)):
+        state.store.title(name, title[:200], int(now.timestamp()))
+    if live["entries"] != entries:
+        draft = {"order": live["order"], "entries": entries}
+        preview = (await state.station.send("POST", "/playlists/preview", json=draft)).raise_for_status()
+        if preview.json()["tracks"] < 1:
+            return "Empty selection · keeping current playlist"
+        result = await state.station.send("PUT", path, json={"name": name, **draft})
+        state.store.record("scheduler", "PUT " + path, result.status_code)
+        result.raise_for_status()
+    return f"{name} · {start} selected"
+
+
+async def observe(state):
+    while True:
+        try:
+            snapshot = (await state.station.get("/network")).raise_for_status().json()
+        except (httpx.HTTPError, ValueError):
+            snapshot = {}
+        state.store.sample(snapshot, int(time.time()))
+        async with state.program_lock:
+            value = state.store.schedule()
+            if value and value.get("enabled"):
+                try:
+                    state.program_status = await reconcile(state, value, dt.datetime.now(dt.timezone.utc))
+                except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                    state.program_status = "Selection failed · retrying"
+                    logger.warning("Scheduled playlist update failed")
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    state = app.state
+    task = asyncio.create_task(observe(state)) if state.settings.database != ":memory:" else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await state.station.close()
+        state.store.db.close()

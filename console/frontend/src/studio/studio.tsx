@@ -39,6 +39,7 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Broadc
   const message =
     error ??
     skipError ??
+    monitor.notice ??
     (monitor.status === "error"
       ? "The stream could not be played. Try listening again."
       : locationFailed
@@ -60,7 +61,7 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Broadc
         </div>
         <span className={styles.chapter}>Broadcast studio</span>
         <div className="flex gap-2">
-          <Link to="/" hash={STATUS_HASH} activeOptions={{ includeHash: true }} className={styles.pill}>
+          <Link to="/console" hash={STATUS_HASH} activeOptions={{ includeHash: true }} className={styles.pill}>
             <ArrowLeft size={15} /> Status
           </Link>
           <StudioMenu className={styles.pill} />

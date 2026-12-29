@@ -58,6 +58,11 @@ async def forward(request: Request, method: str, path: str, params: dict | None 
                         headers={"Content-Type": r.headers.get("content-type", "application/json")})
 
 
+@router.get("/network")
+async def network(request: Request):
+    return await forward(request, "GET", "/network")
+
+
 @router.get("/playlists")
 async def playlists(request: Request):
     return await forward(request, "GET", "/playlists")

@@ -37,7 +37,7 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then export UV_INDEX_URL="$PIP_INDEX_URL"; fi \
     && uv sync --frozen --no-dev
 COPY --from=app /app/dist ./dist
 RUN groupadd -r console --gid 10002 && useradd -r -g console -u 10002 -d /nonexistent console \
-    && chown -R console:console /srv
+    && mkdir -p /srv/state && chown -R console:console /srv
 USER console
 ENV STATION_STATIC_DIR=/srv/dist \
     PORT=8200

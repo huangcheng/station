@@ -149,3 +149,18 @@ def test_sign_in_needs_the_username_as_well_as_the_password(client, station):
 
     right = client.post("/api/login", json={"username": "cheng", "password": PASSWORD})
     assert right.status_code == 204
+
+
+def test_observer_can_only_read_network(station):
+    config = settings_for(station.url)
+    config.observer_password = "sample-observer"
+    with TestClient(create_app(config)) as c:
+        assert c.get("/api/network").status_code == 401
+        assert c.post("/api/login", json={"username": "observer", "password": "sample-observer"}).status_code == 204
+        assert c.get("/api/session").json()["role"] == "observer"
+        assert c.get("/api/network").json()["node"] == "test"
+        assert c.get("/api/library/tracks").status_code == 403
+        assert c.post("/api/playlists/city/skip").status_code == 403
+        assert c.delete("/api/playlists/city").status_code == 403
+        assert c.post("/api/logout").status_code == 204
+        assert c.get("/api/network").status_code == 401

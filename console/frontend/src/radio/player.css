@@ -1,0 +1,171 @@
+.radio-home {
+  max-width: 76rem;
+  margin: auto;
+  padding: 0 clamp(1rem, 4vw, 3rem) 4rem;
+}
+.radio-home :is(header, header strong, button, .radio-controls, article) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.radio-home header {
+  justify-content: space-between;
+  padding: 1.5rem 0;
+}
+.radio-home header strong {
+  font-size: 1.15rem;
+}
+.radio-home a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-size: 0.875rem;
+}
+.radio-home button {
+  cursor: pointer;
+  min-height: 44px;
+}
+.radio-home button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.radio-home svg {
+  width: 1.15rem;
+  flex: none;
+}
+.radio-deck {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  color: #fff6e8;
+  background: radial-gradient(ellipse at 85% 12%, #a75632, transparent 62%), #122c2c;
+}
+.radio-deck::before {
+  content: "";
+  position: absolute;
+  width: 47%;
+  aspect-ratio: 1;
+  top: 10%;
+  right: -4%;
+  z-index: -2;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #ffe7cc 1%, #ed996a 1% 25%, transparent 25%),
+    repeating-radial-gradient(circle, transparent 0 3px, #0004 3px 4px),
+    repeating-conic-gradient(from 30deg, #0c1c20, #394e4e 46deg, #101d1f 85deg, #0c1c20 180deg);
+}
+.radio-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  touch-action: none;
+}
+.radio-canvas canvas {
+  display: block;
+}
+.radio-panel {
+  padding: clamp(1.25rem, 5vw, 4rem);
+  background: linear-gradient(90deg, #07191bec, transparent);
+  pointer-events: none;
+}
+.radio-panel :is(button, input) {
+  pointer-events: auto;
+}
+.radio-view,
+.radio-motion button {
+  color: white;
+  background: #0b1c1dc9;
+  border: 1px solid #ffffff70;
+  border-radius: 3rem;
+  padding: 0 1rem;
+  font-size: 0.825rem;
+}
+.radio-motion {
+  position: absolute;
+  right: 1rem;
+  top: 1rem;
+  font-size: 0.8rem;
+}
+.radio-panel [role="status"] {
+  margin-top: 6rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #ffcbac;
+}
+.radio-panel h1 {
+  max-width: 18ch;
+  margin: 0.6rem 0;
+  font:
+    normal clamp(2.2rem, 5vw, 4.2rem)/1.06 Georgia,
+    serif;
+  overflow-wrap: anywhere;
+}
+.radio-panel p,
+.radio-list p {
+  overflow-wrap: anywhere;
+}
+.radio-controls {
+  margin-top: 1.7rem;
+}
+.radio-controls button {
+  padding: 0 1.45rem;
+  border-radius: 3rem;
+  background: #ffae78;
+  color: #251810;
+  font-weight: 600;
+}
+.radio-controls input {
+  accent-color: #ffae78;
+  min-width: 0;
+  width: min(26vw, 9rem);
+}
+.radio-list h2 {
+  font:
+    1.8rem Georgia,
+    serif;
+  margin: 2rem 0 1rem;
+}
+.radio-list article {
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  margin-bottom: 0.5rem;
+  background: var(--card);
+}
+.radio-list [data-current="true"] {
+  border-color: var(--link);
+}
+.radio-list [aria-pressed="true"] svg {
+  fill: var(--primary);
+}
+.radio-list button:nth-child(2) {
+  flex: 1;
+  flex-wrap: wrap;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.radio-list span {
+  font-size: 0.9rem;
+  color: var(--muted-foreground);
+}
+@media (max-width: 640px) {
+  .radio-panel {
+    background: linear-gradient(transparent, #081818ef 78%);
+  }
+  .radio-panel [role="status"] {
+    margin-top: 11rem;
+  }
+  .radio-deck::before {
+    width: 72%;
+  }
+  .radio-list button:nth-child(2) {
+    flex-direction: column;
+    gap: 0.2rem;
+    align-items: start;
+  }
+  .radio-motion {
+    top: 4.5rem;
+  }
+}

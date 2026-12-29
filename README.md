@@ -17,9 +17,14 @@ and the Icecast 2.4.4 source define the wire behavior.
 ## Roadmap
 
 **Station Console** is the authenticated workspace for managing playlists,
-the library, logs and broadcasts. **Station Radio** is the planned public
-player for listeners, with an optional 3D broadcast studio. Listening and
+the library, logs and broadcasts. **Station Radio** is the public
+player at `/`, with an optional 3D broadcast studio. Listening and
 station administration have different permissions.
+
+See [console setup](deploy/README.md#console-storage-and-accounts) for the
+DJ desk, observer access, authenticator codes and history. The
+[programming guide](deploy/README.md#programming) covers optional daily and
+weekly schedules, public labels and offline program rendering.
 
 | Milestone | Release goal |
 | --- | --- |
@@ -28,8 +33,13 @@ station administration have different permissions.
 | v0.3 | Let visitors listen without signing in, with or without the 3D studio. |
 | v0.4 | Verify distributed playback and recovery through node loss and partitions. |
 | v0.5 | Show operators live node health, mount ownership and fallback events. |
+| v0.6 | Validate scheduled playout and media library changes. |
+| v0.7 | Verify operator permissions and audit history across restarts. |
+| v0.8 | Verify the optional studio on mobile and desktop. |
+| v0.9 | Measure compatibility and sustained load. |
 | v1.0 | Publish compatibility results, capacity measurements and tested recovery procedures. |
 
+See the [implementation checklist](docs/superpowers/plans/2026-12-29-station-platform.md) for current limits and remaining work.
 The [full roadmap](ROADMAP.md) describes how to verify each goal. Some
 capabilities already exist, including [playlists](#playlists) and
 [cross-node listening](#cluster).
@@ -304,8 +314,9 @@ and `<library>` in `icecast.xml` only seeds a fresh installation. A file
 is never deleted outright: `DELETE /library/tracks/<ref>` stops it if it
 is playing, moves it to a trash directory beside the playlists, and
 writes a line to `audit.log` first. A file in the trash can be restored
-for thirty days, after which the station removes it at start. Only the
-station touches the library; a console only asks it to.
+for thirty days, after which the station removes it at start. The station
+handles removal and recovery. The optional [WAV importer](deploy/README.md#wav-imports)
+writes only to its dedicated scan directory.
 
 A playlist with no matching tracks has no mount: there is nothing to
 play. Creating one whose tracks are already indexed mounts it at once;

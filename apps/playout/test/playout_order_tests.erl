@@ -43,3 +43,12 @@ split_blocks([T | Rest]) ->
     A = maps:get(album, T),
     {Same, Others} = lists:splitwith(fun(X) -> maps:get(album, X) =:= A end, Rest),
     [[T | Same] | split_blocks(Others)].
+
+album_boundary_test() ->
+    A = #{album => "a", name => "1"},
+    B = #{album => "b", name => "1"},
+    C = #{album => "b", name => "2"},
+    rand:seed(exsss, {5, 13, 21}),
+    [?assertEqual([B, C, A], playout_order:shuffle_albums([A, C, B], A))
+     || _ <- lists:seq(1, 20)],
+    ?assertEqual([B, C], playout_order:shuffle_albums([C, B], C)).

@@ -40,3 +40,8 @@ class Station:
 
     async def send(self, method: str, path: str, json=None) -> httpx.Response:
         return await self._client().request(method, self._url(path), json=json, headers=self._headers)
+
+    async def close(self):
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None

@@ -156,6 +156,9 @@ API, and every playlist's mount, whose name is the operator's to choose.
 station.example.com {
 	handle /api/*         { reverse_proxy console:8200 }
 	handle /assets/*      { reverse_proxy console:8200 }
+	handle /console/*     { reverse_proxy console:8200 }
+	handle /console       { reverse_proxy console:8200 }
+	handle /listen/*      { reverse_proxy console:8200 }
 	handle /login         { reverse_proxy console:8200 }
 	handle /playlists     { reverse_proxy console:8200 }
 	handle /playlists/*   { reverse_proxy console:8200 }
@@ -268,3 +271,142 @@ That is **not** a hot code upgrade: the node restarts and the mount re-mounts
 when `playout` reconnects. An in-place relup (listeners keep their sockets)
 needs a long-lived `RELEASE_ROOT` on the host, outside Docker; the scripts
 and the policy for that are in [`deploy/UPGRADES.md`](UPGRADES.md).
+
+### Public listening and observer access
+
+Update the shared-host routes above before switching builds. Serve the player
+at `/`, channel links at `/listen/<channel>`, and the operator home at
+`/console`. Keep `/status`, `/status-json.xsl` and audio mounts on the station
+upstream. Avoid mount names that collide with console routes. Test the
+public paths through the proxy, since the frontend development server alone
+does not serve station audio. In a signed-out browser, start a channel,
+toggle the studio and check that the audio connection stays open.
+
+The new session format requires signing in again. For a Network-only account,
+set `CONSOLE_OBSERVER_PASSWORD` and optionally `CONSOLE_OBSERVER_USERNAME`
+(default `observer`) on the console service. Use a separate name and password
+from the administrator. Leave the password empty to disable observer login.
+Check that the observer reaches `/console/network` and cannot edit playlists.
+Use the persistent database below to keep revocations across restarts.
+
+### Daily playlist selection
+
+With Python 3.9+ and timezone data installed, copy
+[schedule.example.json](schedule.example.json) and adapt the playlist name,
+timezone and selectors to your library. Use an existing playlist. On the
+station host, supply `STATION_ADMIN_PASSWORD` through the service environment.
+Run from the repository root against the loopback management port.
+
+```sh
+python3 scripts/station-schedule.py deploy/schedule.example.json
+python3 scripts/station-schedule.py deploy/schedule.example.json --apply
+```
+
+The first command previews changes. The second replaces the playlist's
+selectors for everyone, preserving its order setting. Empty previews fail.
+The last daily slot carries over past midnight. A single timer can run the
+apply command every minute. Avoid concurrent edits, since the next invocation
+will restore the scheduled selection. Stop the timer before restoring a
+manually saved playlist. A change takes effect after the running track ends.
+This does not guarantee an exact on-air start time.
+
+### Console storage and accounts
+
+The Compose console runs one worker with `CONSOLE_DATABASE` set to
+`/srv/state/console.sqlite3` in the dedicated `console-state` volume. Outside
+Compose set this to a writable local file. Omitting it uses temporary memory,
+disables the timer and leaves no history after exit. Keep one scheduling
+worker per station. Back up the volume separately from playlists and media.
+
+The Network page shows a live view plus a 24-hour summary. Samples are taken
+about every 30 seconds even with the page closed. An unavailable sample
+contributes no listener count. The console keeps the last 10,000 mutation
+records and displays the newest 100 under Programming. Records contain the
+account name, method, route, response status and timestamp. Direct station
+API calls bypass this console log.
+
+Use a secret manager or private environment file for `CONSOLE_ACCOUNTS`.
+It accepts a JSON array. Replace the illustrative values before use.
+
+```json
+[
+  {"username":"host","role":"dj","mounts":["/city"],"password":"<unique-password>"},
+  {"username":"producer","role":"operator","password":"<different-password>","totp":"<base32-seed>"}
+]
+```
+
+| Role | Access |
+| --- | --- |
+| operator | All console controls, including programming and imports |
+| dj | View assigned playlists and skip for everyone on those mounts |
+| observer | Read the Network page and its history |
+
+Use a distinct password per account. Configure a unique Base32 authenticator
+seed in the matching authenticator app and the account's optional `totp`
+field. The primary administrator uses `CONSOLE_ADMIN_TOTP`. Provision seeds
+out of band. Sign-in checks six-digit codes for the current 30-second window.
+Keep clocks synchronized. There is no enrollment or recovery-code UI.
+
+Restart after changing accounts. Removing an account rejects its cookies.
+Rotate `STATION_SESSION_SECRET` to end all sessions when changing passwords,
+enabling second factors, reusing names or restoring old session data. A
+logged-out session stays revoked when the same database is reopened.
+
+### Programming
+
+At `/console/programming`, edit the JSON for one existing playlist. Start
+with [the example](schedule.example.json). Each optional `weekly` key from
+`mon` to `sun` replaces that day's complete slot list. The last slot from
+the previous day remains active until the first local start time. The worker
+recomputes the current wall-clock slot on startup and at each poll. A skipped
+clock hour picks up the latest applicable slot, and a repeated hour uses the
+displayed time again. Leave `enabled` false until ready to affect listeners.
+The separate command-line helper follows its own explicit `--apply` flag.
+Run only one writer. Disabling the timer leaves the current selection in place.
+
+Set `public` true only for material intended for publication. The guide at
+`/api/radio/<playlist>` includes the local date, timezone, program times,
+labels and up to 12 observed title changes from the last day. Review labels
+and title tags first. Selector values and library references stay private.
+Polling may miss short tracks. The player can operate without this guide.
+
+For a prerecorded program, place local recordings and optional station IDs
+in play order. FFmpeg and ffprobe are required. The example renders each
+input with a −16 LUFS target and joins the segments with one-second fades.
+
+```sh
+python3 scripts/render-program.py opening.wav station-id.wav closing.wav \
+    --title "Evening program" --fade 1 --output evening.flac
+```
+
+Each input must last longer than twice the fade. Publish the rendered file
+in a scan directory. The resulting file is a single track with one title.
+This operation runs offline and leaves existing output files intact.
+
+### WAV imports
+
+Imports are off by default. Configure `CONSOLE_IMPORT_DIR` in a Compose
+override for the console and mount a dedicated writable directory there.
+Give UID 10002 write access. Mount that same directory on the station beneath
+a scanned root. Keep the rest of the library read-only. Set the proxy body
+limit to accommodate the 128 MiB file limit. Use a local filesystem with
+hard-link support. The Library page displays available storage and accepts
+mono or stereo PCM WAV. The console stages each file, checks its frame count
+and names it from the format and PCM content. Duplicate imports in that
+directory are refused. The fingerprint does not compare lossy encodings or
+existing arbitrary filenames. A failed upload does not publish a partial WAV.
+
+### Restore a console backup
+
+Run the helper on a host with access to the database. It uses SQLite's online
+backup API, checks the copy and refuses to overwrite an existing file.
+
+```sh
+python3 scripts/console-backup.py console.sqlite3 backup.sqlite3
+python3 scripts/console-backup.py backup.sqlite3 restored.sqlite3
+```
+
+Before activating the restored copy, stop the console, check file ownership,
+review enabled schedules, set `CONSOLE_DATABASE` to the restored path and
+rotate the session secret. Retain the original database until access, history
+and scheduled selections have been checked. This restores only console data.

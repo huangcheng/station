@@ -11,7 +11,7 @@
 %% file path or a zip member) and the index does not. An empty list
 %% stops the instance: a playlist with nothing to play never mounts. A
 %% change to a running instance hands it the new tracks; the track
-%% playing finishes first, as the queue's set_catalog does.
+%% playing finishes first, as the queue's set_playlist does.
 %% @end
 %%%-------------------------------------------------------------------
 -module(playout_instances).
@@ -196,7 +196,7 @@ start_or_update(Name, Order, Tracks, S) ->
             Q = playout_instance:sibling(Sup, playout_queue),
             case Q of
                 undefined -> ok;
-                _ -> ok = playout_queue:set_catalog(Q, Tracks)
+                _ -> ok = playout_queue:set_playlist(Q, Order, Tracks)
             end,
             S;
         error ->

@@ -112,6 +112,7 @@ json_num() { grep -oE "\"$1\": *[0-9]+" "$WORK/api-body.json" | head -1 | grep -
 say "build the release"
 (cd "$ROOT" && rebar3 as prod release >/dev/null)
 cp -r "$ROOT/_build/prod/rel/station" "$WORK/rel"
+sed -i.bak "s/^-sname .*/-sname testplaylists@localhost/" "$WORK/rel"/releases/*/vm.args
 
 say "two library roots, generated, with distinct tags"
 mkdir -p "$WORK/lib/ost" "$WORK/lib/ambient" "$WORK/log" "$WORK/webroot" "$WORK/admin"
@@ -203,6 +204,19 @@ CALM_SIZE=$(wc -c < "$WORK/calm.bin" | tr -d ' ')
 [[ "$CALM_SIZE" -gt 20000 ]] || die "/calm received only $CALM_SIZE bytes"
 cmp -s "$WORK/ost.bin" "$WORK/calm.bin" && die "/ost and /calm carry the same audio"
 ok "/calm streaming, $CALM_SIZE bytes, different from /ost"
+
+say "Scheduled replacement keeps a continuous listener on /ost"
+cat > "$WORK/schedule.json" <<'JSON'
+{"playlist":"ost","timezone":"UTC","daily":[{"start":"00:00","entries":[{"type":"genre","value":"Ambient"}]}]}
+JSON
+curl -s --max-time 26 "http://127.0.0.1:$PORT/ost" -o "$WORK/slot.mp3" &
+LISTEN_PIDS=$!
+sleep 1
+STATION_ADMIN_PASSWORD="$PASS" python3 "$ROOT/scripts/station-schedule.py" "$WORK/schedule.json" --port "$API_PORT" --apply
+wait "$LISTEN_PIDS" || true
+LISTEN_PIDS=""
+python3 "$ROOT/scripts/check-tone.py" "$WORK/slot.mp3" 880
+[[ "$(api PUT /playlists/ost '{"name":"ost","order":"sorted","entries":[{"type":"genre","value":"Soundtrack"}]}')" == "200" ]] || die "restore soundtrack"
 
 say "4. GET /playlists lists both, each with tracks"
 [[ "$(api GET /playlists)" == "200" ]] || die "GET /playlists: $(cat "$WORK/api-body.json")"
