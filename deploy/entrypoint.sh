@@ -14,7 +14,9 @@ set -eu
 # cannot carry it: its ${...} is substituted at build time, when the setting
 # is unset, so the default was frozen into the image and epmd kept listening
 # on the loopback whatever compose asked for. Unset, loopback only.
-: "${ERL_EPMD_ADDRESS=${STATION_EPMD_ADDRESS:-127.0.0.1}}"
+if [ -z "${ERL_EPMD_ADDRESS:-}" ]; then
+    ERL_EPMD_ADDRESS=${STATION_EPMD_ADDRESS:-127.0.0.1}
+fi
 export ERL_EPMD_ADDRESS
 
 if [ -n "${STATION_CLUSTER_COOKIE:-}" ]; then
