@@ -32,6 +32,26 @@ npm install
 npm run dev          # http://127.0.0.1:5173, /api proxied to :8100
 ```
 
+## Broadcast studio
+
+Sign in and choose **Open studio** on Status, or visit `/#studio` while
+signed in. The studio loads Three.js on demand. Without WebGL the channel,
+listening and skip controls remain available.
+
+**Listen** connects this browser to the selected playlist mount. Stopping
+listening, changing channels or leaving the studio releases that connection.
+**Skip for everyone** advances the station playlist. The sign follows the
+playlist's broadcast state even when local listening is off. Tap the sign to
+listen and the desk map to cycle channels. The map is decorative. The meters
+use audio from the local player when Web Audio is available.
+
+The origin serving the console must route playlist mount paths to Icecast
+for playback. See the shared-host routing example in
+[the deployment guide](../deploy/README.md). The default Vite dev proxy
+only handles the management API. Local-clock lighting works without location
+permission. Choosing solar lighting uses a one-time browser position, rounded
+to a tenth of a degree and kept in memory.
+
 ## Test it
 
 ```bash
