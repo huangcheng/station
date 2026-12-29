@@ -32,6 +32,11 @@
         <logdir>/opt/station/log</logdir>
         <webroot>/opt/station/web</webroot>
         <adminroot>/opt/station/admin</adminroot>
+        <!-- Shareable names for the two playlist mounts: a request for source
+             serves dest, as connection.c does. The raw mounts stay the
+             canonical ones. -->
+        <alias source="/playlist/genshin" dest="/genshin"/>
+        <alias source="/playlist/olivia-lin" dest="/olivia-lin"/>
     </paths>
 
     <logging>
@@ -51,4 +56,14 @@
             <root>/var/lib/radio/music</root>
         </library>
     </playlists>
+    <!-- The other node of the fleet. One peer is the whole bootstrap: pg
+         finds the rest, and the mounts are exchanged in both directions.
+         Uncomment for a node that joins; a node with no <cluster> is a
+         standalone Icecast, unchanged. -->
+    <!--
+    <cluster>
+        <node>station-b@station-b</node>
+    </cluster>
+    -->
+
 </icecast>
