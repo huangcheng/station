@@ -11,6 +11,11 @@
 #   STATION_API_PORT         the playlists API's port on the host's loopback
 #                            (default 9100); a reverse proxy on the host
 #                            routes the API hostname to it
+#   STATION_CLUSTER_COOKIE   the Erlang distribution cookie the fleet's nodes
+#                            share (required: absent, each node generates its
+#                            own and the peers never connect)
+#   STATION_B_API_PORT       the second node's playlists API port
+#                            (default 9101)
 #
 # The music directory is bind-mounted read-only; playout extracts zip
 # members into its own cache volume, on disk (the album is 2.3 GB).
@@ -43,7 +48,7 @@ services:
       # inet_tcp, so the flags are empty rather than pinned).
       STATION_NODE_NAME: station@station
       ERL_AFLAGS: ""
-      STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE}
+      STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE:?set it in .env; the fleet nodes share it}
     volumes:
       - /var/lib/radio/music:/var/lib/radio/music:ro
       - ./icecast.xml:/opt/station/icecast.xml:ro
@@ -112,7 +117,7 @@ services:
       PLAYOUT_SCAN_MS: 5000
       STATION_NODE_NAME: station-b@station-b
       ERL_AFLAGS: ""
-      STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE}
+      STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE:?set it in .env; the fleet nodes share it}
     volumes:
       - /var/lib/radio/music:/var/lib/radio/music:ro
       - ./icecast-b.xml:/opt/station/icecast-b.xml:ro

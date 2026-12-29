@@ -53,7 +53,7 @@
         <bind>0.0.0.0</bind>
         <dir>/var/lib/station/playlists</dir>
         <library>
-            <root>/var/lib/radio/music</root>
+            <root>/var/lib/radio/music/olivia-lin</root>
         </library>
     </playlists>
     <!-- The peer this node joins. One address is the whole bootstrap. -->
