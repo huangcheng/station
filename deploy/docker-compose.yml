@@ -36,15 +36,24 @@ services:
       PLAYOUT_PASSWORD: ${STATION_SOURCE_PASSWORD}
       PLAYOUT_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
       PLAYOUT_NAME: radio.example.com
-      PLAYOUT_ORDER: shuffle
+      PLAYOUT_ORDER: sorted
       PLAYOUT_SCAN_MS: 5000
+      # A node of the fleet: its name, a cookie shared with its peers, and
+      # distribution on every interface (a wildcard address is refused by
+      # inet_tcp, so the flags are empty rather than pinned).
+      STATION_NODE_NAME: station@station
+      ERL_AFLAGS: ""
+      STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE}
     volumes:
       - /var/lib/radio/music:/var/lib/radio/music:ro
       - ./icecast.xml:/opt/station/icecast.xml:ro
       - ./log:/opt/station/log
       - ./web:/opt/station/web
       - station-cache:/var/cache/playout
-      - station-playlists:/var/lib/station/playlists
+      # Migrated from station-playlists when this node was renamed to its
+      # fleet name: Mnesia records the node in the schema, so a renamed node
+      # needs its playlists written under the new name.
+      - station_playlists_fleet:/var/lib/station/playlists
     # The playlists API. Published on the host's loopback only: a reverse
     # proxy running on the host reaches it, nothing else does. The
     # container's icecast.xml names the same port and bind 0.0.0.0, since
@@ -59,7 +68,66 @@ services:
     tmpfs:
       - /home/station:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=1m
       - /tmp:rw,nosuid,nodev,mode=1777,size=256m
-    networks: [station-internal, caddy-net]
+    networks:
+      station-internal:
+        aliases: [station]
+      caddy-net:
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--show-error", "--fail", "--head", "--max-time", "4", "--output", "/dev/null", "http://127.0.0.1:8000/status.xsl"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # The second node of the fleet. It answers every mount the same way the
+  # first does, whichever node the source connected to, and joins the first
+  # through one <cluster> entry. Its own playout streams a different album,
+  # so the mount name is its own: mount names are cluster-wide.
+  station-b:
+    image: station:local
+    pull_policy: never
+    container_name: station-b
+    environment:
+      ICE_CONFIG: /opt/station/icecast-b.xml
+      TMPDIR: /var/cache/playout
+      PLAYOUT_DIR: /var/lib/radio/music/olivia-lin
+      PLAYOUT_URL: http://127.0.0.1:8000
+      PLAYOUT_MOUNT: /stream-b
+      PLAYOUT_PASSWORD: ${STATION_SOURCE_PASSWORD}
+      PLAYOUT_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
+      PLAYOUT_NAME: radio.example.com
+      PLAYOUT_ORDER: sorted
+      PLAYOUT_SCAN_MS: 5000
+      STATION_NODE_NAME: station-b@station-b
+      ERL_AFLAGS: ""
+      STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE}
+    volumes:
+      - /var/lib/radio/music:/var/lib/radio/music:ro
+      - ./icecast-b.xml:/opt/station/icecast-b.xml:ro
+      - ./log-b:/opt/station/log
+      - ./web:/opt/station/web:ro
+      - station-b-cache:/var/cache/playout
+      - station-b-playlists:/var/lib/station/playlists
+    ports:
+      - "127.0.0.1:${STATION_B_API_PORT:-9101}:9101"
+    tmpfs:
+      - /home/station:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=1m
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
+    networks:
+      station-internal:
+        aliases: [station-b]
     restart: unless-stopped
     init: true
     stop_grace_period: 15s
@@ -131,6 +199,12 @@ networks:
     external: true
 
 volumes:
+  # Created by hand and filled by the rename migration; not managed by
+  # compose, so a `compose down -v` cannot take the playlists with it.
+  station_playlists_fleet:
+    external: true
+  station-b-cache:
+  station-b-playlists:
   station-cache:
   # The playlists' Mnesia schema: the disc tables live here, so playlists
   # survive a restart and an upgrade. The node name must not change while
