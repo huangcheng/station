@@ -186,8 +186,13 @@ admin_cgi(Socket, Path, _Headers, _Peer, Mount) ->
     case Pass =:= Expected of
         true ->
             Song = proplists:get_value(<<"song">>, Q, <<>>),
-            ice_mount:set_title(Mount, Song),
-            ice_http:respond(Socket, <<"200 OK">>, [], <<"OK">>);
+            %% As admin.c, for a mount with no source: 400, "Source does not
+            %% exist". Answering 200 here dropped an update that raced the
+            %% source's own attach, and the client never knew.
+            case ice_mount:set_title(Mount, Song) of
+                ok -> ice_http:respond(Socket, <<"200 OK">>, [], <<"OK">>);
+                {error, no_mount} -> ice_http:respond(Socket, <<"400 Bad Request">>, [], <<"Source does not exist\n">>)
+            end;
         false ->
             ice_http:respond(Socket, <<"401 Unauthorized">>, [], <<>>)
     end.
