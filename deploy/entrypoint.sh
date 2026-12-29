@@ -10,14 +10,18 @@
 #                            one, as it always has.
 set -eu
 
-# The address epmd listens on, from the runtime environment. A Dockerfile ENV
-# cannot carry it: its ${...} is substituted at build time, when the setting
-# is unset, so the default was frozen into the image and epmd kept listening
-# on the loopback whatever compose asked for. Unset, loopback only.
-if [ -z "${ERL_EPMD_ADDRESS:-}" ]; then
-    ERL_EPMD_ADDRESS=${STATION_EPMD_ADDRESS:-127.0.0.1}
+# The address epmd listens on, from the runtime environment. Left unset,
+# epmd listens on every interface, which is what a node of a fleet needs;
+# a host that should keep it on the loopback sets the address. The Dockerfile
+# used to freeze a default here: a Dockerfile ENV substitutes its ${...} at
+# build time, when the setting is unset. epmd refuses a wildcard address, so
+# it is either a real one or nothing.
+if [ -n "${ERL_EPMD_ADDRESS:-${STATION_EPMD_ADDRESS:-}}" ]; then
+    ERL_EPMD_ADDRESS=${ERL_EPMD_ADDRESS:-$STATION_EPMD_ADDRESS}
+    export ERL_EPMD_ADDRESS
+else
+    unset ERL_EPMD_ADDRESS
 fi
-export ERL_EPMD_ADDRESS
 
 if [ -n "${STATION_CLUSTER_COOKIE:-}" ]; then
     # Written to a temp file and renamed into place: a rename over the old

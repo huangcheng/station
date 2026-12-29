@@ -52,11 +52,13 @@ out=$(env -u STATION_CLUSTER_COOKIE HOME="$tmp/home-unset" "$entry" sh -c 'ls -A
 [[ $out == 0 ]] || fail "a cookie was written with none configured"
 
 # 7. The epmd address: from the runtime environment, not baked at build time.
-out=$(env -u ERL_EPMD_ADDRESS STATION_EPMD_ADDRESS=0.0.0.0 HOME="$tmp/home-unset" "$entry" sh -c 'echo "$ERL_EPMD_ADDRESS"')
-[[ $out == 0.0.0.0 ]] || fail "epmd address is not the runtime one: $out"
-out=$(env -u ERL_EPMD_ADDRESS -u STATION_EPMD_ADDRESS HOME="$tmp/home-unset" "$entry" sh -c 'echo "$ERL_EPMD_ADDRESS"')
-[[ $out == 127.0.0.1 ]] || fail "epmd address default is not the loopback: $out"
-out=$(env ERL_EPMD_ADDRESS= STATION_EPMD_ADDRESS=0.0.0.0 HOME="$tmp/home-unset" "$entry" sh -c 'echo "$ERL_EPMD_ADDRESS"')
-[[ $out == 0.0.0.0 ]] || fail "a set-but-empty epmd address was kept: $out"
+# 7. epmd's listen address: a given one is exported, and unset means unset,
+#    which is what makes epmd listen on every interface.
+out=$(env -u ERL_EPMD_ADDRESS STATION_EPMD_ADDRESS=172.25.0.3 HOME="$tmp/home-unset" "$entry" sh -c 'echo "$ERL_EPMD_ADDRESS"')
+[[ $out == 172.25.0.3 ]] || fail "epmd address is not the runtime one: $out"
+out=$(env ERL_EPMD_ADDRESS= STATION_EPMD_ADDRESS= HOME="$tmp/home-unset" "$entry" sh -c 'echo "${ERL_EPMD_ADDRESS-unset-marker}"')
+[[ $out == unset-marker ]] || fail "an unset epmd address was defaulted: $out"
+out=$(env ERL_EPMD_ADDRESS= STATION_EPMD_ADDRESS= HOME="$tmp/home-unset" "$entry" sh -c 'echo "${ERL_EPMD_ADDRESS-unset-marker}"')
+[[ $out == unset-marker ]] || fail "an empty epmd address was kept: $out"
 
 echo "entrypoint: all green"
