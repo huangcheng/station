@@ -270,12 +270,9 @@ mnesia_system_running() ->
 %% peer:start/1 as the distribution tests do, migrates onto it. The schema is
 %% made after this node is named, so it names this node and not nonode@nohost.
 schema_for_another_node_is_refused() ->
-    %% the cluster tests' own origin name, so whichever module starts
-    %% distribution first, the VM has the name the others expect
-    case net_kernel:longnames() of
-        ignored -> {ok, _} = net_kernel:start('station_test@localhost', #{name_domain => shortnames}), ok;
-        _ -> ok
-    end,
+    %% serialised with the cluster tests, which may be starting it at the
+    %% same moment in another module
+    ok = ice_test_helpers:ensure_distribution(),
     Dir = dir(),
     ok = filelib:ensure_dir(filename:join(Dir, "x")),
     ?assertEqual(ok, ice_playlists_schema:migrate(Dir)),

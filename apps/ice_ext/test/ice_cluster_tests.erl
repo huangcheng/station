@@ -36,10 +36,7 @@ start() ->
     %% Start distribution only if it is not already up, and never stop it
     %% here: net_kernel:stop/0 takes it down for every test in the VM, so
     %% another test that was using distribution failed with nodistribution.
-    case net_kernel:longnames() of
-        ignored -> {ok, _} = net_kernel:start(?ORIGIN, #{name_domain => shortnames}), ok;
-        _ -> ok
-    end,
+    ok = ice_test_helpers:ensure_distribution(),
     {Config, Root} = ice_test_helpers:write_peer_config(),
     {ok, Peer, Node} = peer:start(#{name => ?PEER, host => "localhost",
                                    args => ["-env", "ICE_CONFIG", Config] ++

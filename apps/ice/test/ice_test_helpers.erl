@@ -4,6 +4,7 @@
 
 -export([with_station/2, with_station_on/3, restart_station/1, free_port/0, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
+-export([ensure_distribution/0]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
          start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1, get_body/1,
          self_signed_cert/0, port/1, send_audio/2]).
@@ -455,6 +456,52 @@ await(F, Expected, Tries) ->
         _ when Tries > 0 -> receive after 20 -> await(F, Expected, Tries - 1) end;
         Other -> erlang:error({await_failed, Expected, Other})
     end.
+
+%% ------------------------------------------------------------------
+%% Distribution, for every test that needs a peer.
+%% ------------------------------------------------------------------
+
+-define(DIST_LOCK, ice_test_distribution_lock).
+
+%% eunit runs test modules concurrently, and net_kernel belongs to the whole
+%% VM. Two modules each did "if distribution is down, start it": between one
+%% module's check and its start the other started it, the second got
+%% nodistribution, and every test that needed distribution was cancelled.
+%% So the start is serialised through a named process, and a caller that
+%% finds another already starting waits for it instead of failing.
+-spec ensure_distribution() -> ok | no_return().
+ensure_distribution() ->
+    case net_kernel:longnames() of
+        ignored ->
+            case whereis(?DIST_LOCK) of
+                undefined ->
+                    Owner = spawn(fun() -> receive stop_distribution_lock -> ok end end),
+                    %% the loser of this register waits for the winner
+                    case catch register(?DIST_LOCK, Owner) of
+                        true ->
+                            Res = (catch net_kernel:start('station_test@localhost', #{name_domain => shortnames})),
+                            Owner ! stop_distribution_lock,
+                            case Res of
+                                {ok, _} -> ok;
+                                Other -> error({distribution_failed, Other})
+                            end;
+                        _ ->
+                            wait_for_distribution(200)
+                    end;
+                _ ->
+                    wait_for_distribution(200)
+            end;
+        _ ->
+            ok
+    end.
+
+wait_for_distribution(0) -> error(distribution_never_came_up);
+wait_for_distribution(N) ->
+    case net_kernel:longnames() of
+        ignored -> receive after 50 -> wait_for_distribution(N - 1) end;
+        _ -> ok
+    end.
+
 
 %% ------------------------------------------------------------------
 %% The peer node (cluster tests). The origin is the eunit node; the peer
