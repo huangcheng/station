@@ -63,9 +63,11 @@ migrate(Dir) ->
         Error -> mnesia:stop(), Error
         end;
         false ->
-            [Other | _] = mnesia:system_info(db_nodes),
+            %% A schema with no nodes named is not this node's either, and
+            %% must be refused rather than matched into a crash.
+            Others = mnesia:system_info(db_nodes),
             mnesia:stop(),
-            {error, {schema_node_mismatch, {Other, node()}}}
+            {error, {schema_node_mismatch, {Others, node()}}}
     end.
 
 %% Stop Mnesia if it is running. is_running answers yes only once it is

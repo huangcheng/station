@@ -270,9 +270,9 @@ mnesia_system_running() ->
 %% peer:start/1 as the distribution tests do, migrates onto it. The schema is
 %% made after this node is named, so it names this node and not nonode@nohost.
 schema_for_another_node_is_refused() ->
+    %% the cluster tests' own origin name, so whichever module starts
+    %% distribution first, the VM has the name the others expect
     case net_kernel:longnames() of
-        %% the cluster tests' own origin name, so whichever module starts
-        %% distribution first, the VM has the name the others expect
         ignored -> {ok, _} = net_kernel:start('station_test@localhost', #{name_domain => shortnames}), ok;
         _ -> ok
     end,
@@ -290,7 +290,7 @@ schema_for_another_node_is_refused() ->
                                     args => lists:append([["-pa", D] || D <- ice_test_helpers:code_path()])}),
     try
         case rpc:call(Node, ice_playlists_schema, migrate, [Dir]) of
-            {error, {schema_node_mismatch, {Maker, Reader}}} ->
+            {error, {schema_node_mismatch, {[Maker], Reader}}} ->
                 ?assertEqual(node(), Maker),
                 ?assertEqual(Node, Reader);
             Other -> error({expected_a_refusal, Other})
