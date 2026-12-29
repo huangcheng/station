@@ -37,6 +37,15 @@ inet_setopts(Socket, Opts) ->
 %% by the caller. Returns when the listener disconnects or is evicted.
 -spec handle(ice_http:socket(), binary(), binary(), [{binary(), binary()}], binary()) -> ok.
 handle(Socket, Method, Mount, Headers, Peer) ->
+    case ice_hooks:admit_listener() of
+        true -> listen(Socket, Method, Mount, Headers, Peer);
+        false -> full(Socket)
+    end.
+
+full(Socket) ->
+    ice_http:respond(Socket, <<"503 Service Unavailable">>, [], <<"Server is full\n">>).
+
+listen(Socket, Method, Mount, Headers, Peer) ->
     Agent = case ice_http:header(Headers, <<"user-agent">>) of
         undefined -> <<"Unknown">>;
         A -> A
@@ -70,7 +79,7 @@ handle(Socket, Method, Mount, Headers, Peer) ->
                 {mount, Dest} -> move_to(Socket, Mount, Dest, #client{socket = Socket}, Headers);
                 {file, Path} ->
                     case ice_file_source:ensure(Mount, Path) of
-                        {ok, _} -> handle(Socket, Method, Mount, Headers, Peer);
+                        {ok, _} -> listen(Socket, Method, Mount, Headers, Peer);
                         _ -> not_found(Socket)
                     end;
                 none -> not_found(Socket)
@@ -85,7 +94,10 @@ not_found(Socket) ->
 %% here by the fallback chain: send Dest's head and stream from it.
 -spec move_to_new(ice_http:socket(), binary(), [{binary(), binary()}], binary(), binary()) -> ok.
 move_to_new(Socket, Dest, Headers, Peer, Agent) ->
-    move_to(Socket, Dest, Dest, #client{socket = Socket, peer = Peer, agent = Agent}, Headers, true).
+    case ice_hooks:admit_listener() of
+        true -> move_to(Socket, Dest, Dest, #client{socket = Socket, peer = Peer, agent = Agent}, Headers, true);
+        false -> full(Socket)
+    end.
 
 %% Wait up to Tries*100ms for Mount to be served by a process other
 %% than Old. Old = undefined means any mount will do.
@@ -245,6 +257,8 @@ loop(Socket, Mount, Id, State) ->
         {title, Title} ->
             loop(Socket, Mount, Id, State#client{pending_title = Title});
         {kick, _} ->
+            finish(Mount, State);
+        {admission_down, _, process, _, _} ->
             finish(Mount, State);
         kick ->
             %% max-listener-duration or the URL auth timelimit elapsed.

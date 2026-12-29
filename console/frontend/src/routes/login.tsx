@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router"
-import { Radio, Moon, Sun } from "lucide-react"
+import { Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -43,7 +43,7 @@ export function LoginPage() {
     if (state !== "signed-in" || refused) return
     const [path, hash] = (next ?? "/console").split("#")
     const target =
-      /^\/(console(\/(network|programming|dj))?|library|logs|maintenance|playlists(\/[a-z0-9-]+)?)$/.test(
+      /^\/(console(\/(network|cluster|programming|dj))?|library|logs|maintenance|playlists(\/[a-z0-9-]+)?)$/.test(
         path,
       )
         ? path
@@ -67,9 +67,7 @@ export function LoginPage() {
     <main className="grid min-h-svh lg:grid-cols-[1.1fr_1fr]">
       <section className="studio-cover relative hidden flex-col justify-between overflow-hidden bg-sidebar p-10 text-sidebar-foreground lg:flex">
         <div className="flex items-center gap-3">
-          <span className="grid size-11 place-items-center rounded-[14px] bg-sidebar-primary text-sidebar-primary-foreground ring-1 ring-sidebar-border">
-            <Radio className="size-5" aria-hidden />
-          </span>
+          <img src="/favicon.svg" alt="" className="size-11" />
           <div className="flex flex-col gap-1">
             <span className="text-[21px] leading-none font-semibold tracking-[-0.045em]">Station</span>
             <span className="font-mono text-xs tracking-[0.12em] text-sidebar-foreground/55 uppercase">
@@ -88,9 +86,7 @@ export function LoginPage() {
       <section className="flex flex-col justify-center gap-6 p-6 sm:p-10">
         <div className="flex items-center justify-between lg:justify-end">
           <div className="flex items-center gap-3 lg:hidden">
-            <span className="grid size-9 place-items-center rounded-[12px] bg-sidebar-primary text-sidebar-primary-foreground">
-              <Radio className="size-4" aria-hidden />
-            </span>
+            <img src="/favicon.svg" alt="" className="size-9" />
             <span className="text-lg font-semibold tracking-[-0.04em]">Station</span>
           </div>
           <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">

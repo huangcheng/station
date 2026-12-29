@@ -26,8 +26,13 @@ FFMPEG_PIDS=""
 cleanup() {
     set +e
     [[ -n "$FFMPEG_PIDS" ]] && kill -9 $FFMPEG_PIDS 2>/dev/null
-    (cd "$WORK/rel-a" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
-    (cd "$WORK/rel-b" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
+    if [[ -n "${TLS_PIDS:-}" ]]; then
+        kill $TLS_PIDS 2>/dev/null
+        wait $TLS_PIDS 2>/dev/null
+    else
+        (cd "$WORK/rel-a" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
+        (cd "$WORK/rel-b" 2>/dev/null && ./bin/station stop >/dev/null 2>&1)
+    fi
     sleep 1
     pkill -9 -f "$WORK/rel-" 2>/dev/null
     echo "logs kept in $WORK"
@@ -78,8 +83,21 @@ $4
 </icecast>
 XML
 }
-write_cfg a "$PORT_A" b '    <mount><mount-name>/live</mount-name><fallback-mount>/fb</fallback-mount></mount>'
-write_cfg b "$PORT_B" a ''
+origin_extra='<mount><mount-name>/live</mount-name><fallback-mount>/fb</fallback-mount></mount>'
+if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+    export STATION_TEST_MANAGED=1
+    origin_extra+="<playlists><bind>127.0.0.1</bind><port>18021</port><dir>$WORK/origin-db</dir></playlists>"
+fi
+write_cfg a "$PORT_A" b "$origin_extra"
+if [[ "${STATION_TEST_MANAGED:-}" == 1 ]]; then
+    peer_extra=""
+    if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+        peer_extra='<mount><mount-name>/album</mount-name><fallback-mount>/playout</fallback-mount></mount>'
+    fi
+    write_cfg b "$PORT_B" a "$peer_extra<playlists><bind>127.0.0.1</bind><port>18022</port><dir>$WORK/edge-db</dir></playlists>"
+else
+    write_cfg b "$PORT_B" a ''
+fi
 
 say "a music directory for playout (generated, under the temp dir)"
 mkdir -p "$WORK/music"
@@ -88,19 +106,70 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:duration=20"
 ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=550:duration=20" \
     -metadata title="Playout Two" -c:a flac "$WORK/music/two.flac"
 
+if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+    # Keep each side on a distinct tone across track changes.
+    mkdir "$WORK/album"
+    ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=880:duration=90" -c:a flac "$WORK/album/album.flac"
+    cp "$WORK/music/one.flac" "$WORK/music/two.flac"
+    export STATION_DIST_TLS_DIR="$WORK/tls"
+    mkdir "$WORK/tls"
+    (
+        cd "$WORK/tls"
+        openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=TestCA -keyout ca.key -out ca.pem 2>/dev/null
+        openssl req -nodes -newkey rsa:2048 -subj /CN=localhost -keyout node.key -out node.csr 2>/dev/null
+        printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n' > ext
+        openssl x509 -req -in node.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -out node.pem -extfile ext
+    )
+fi
 say "boot both nodes"
 # node a also runs playout: the release's own source client, reading the
 # music directory and pushing a SOURCE into a's own server.
+# relx daemon waits on an unencrypted control RPC. Use the same foreground
+# process as Docker for TLS, and own the child PIDs for cleanup.
+launch() {
+    if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+        exec ./bin/station foreground
+    else
+        ./bin/station daemon
+    fi
+}
 start_source_node() {
-(cd "$WORK/rel-a" && ICE_CONFIG="$WORK/node-a.xml" \
+(cd "$WORK/rel-a" && . "$ROOT/deploy/distribution.sh" && ICE_CONFIG="$WORK/node-a.xml" \
     PLAYOUT_DIR="$WORK/music" PLAYOUT_URL="http://127.0.0.1:$PORT_A" \
     PLAYOUT_MOUNT="/playout" PLAYOUT_PASSWORD="$PASS" PLAYOUT_ADMIN_PASSWORD="$PASS" \
     PLAYOUT_NAME="playout e2e" PLAYOUT_ORDER="sorted" PLAYOUT_SCAN_MS=1000 \
-    ./bin/station daemon)
+    launch)
 }
-start_source_node
-sleep 4
-(cd "$WORK/rel-b" && ICE_CONFIG="$WORK/node-b.xml" ./bin/station daemon)
+start_peer_node() {
+(
+    cd "$WORK/rel-b"
+    export STATION_MANAGED_EDGE="${STATION_TEST_MANAGED:-0}" ICE_CONFIG="$WORK/node-b.xml"
+    if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+        export STATION_MANAGED_ROLE=hybrid PLAYOUT_DIR="$WORK/album" PLAYOUT_MOUNT=/album
+        export PLAYOUT_URL="http://127.0.0.1:$PORT_B" PLAYOUT_PASSWORD="$PASS" PLAYOUT_ADMIN_PASSWORD="$PASS"
+    fi
+    . "$ROOT/deploy/distribution.sh"
+    launch
+)
+}
+if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+    start_source_node >"$WORK/a.log" 2>&1 &
+    TLS_PIDS=$!
+    sleep 4
+    start_peer_node >"$WORK/b.log" 2>&1 &
+    TLS_PIDS="$TLS_PIDS $!"
+else
+    start_source_node
+    sleep 4
+    start_peer_node
+fi
+if [[ "${STATION_TEST_MANAGED:-}" == 1 ]]; then
+    python3 "$ROOT/scripts/check-edge.py" "$PORT_B" "$PASS"
+    if [[ "${STATION_TEST_AGENT:-}" == 1 ]]; then
+        (cd "$ROOT/console/backend" && uv run python "$ROOT/scripts/check-agent.py" "$WORK" "$PASS")
+    fi
+    exit
+fi
 for _ in $(seq 1 20); do
     grep -q "node up b@localhost" "$WORK/log-a/error.log" 2>/dev/null && break
     sleep 0.5

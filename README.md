@@ -21,6 +21,10 @@ the library, logs and broadcasts. **Station Radio** is the public
 player at `/`, with an optional 3D broadcast studio. Listening and
 station administration have different permissions.
 
+Use **System → Cluster** at `/console/cluster` to inspect connections and
+[manage origins, listener edges and hybrid nodes](deploy/README.md#managed-cluster-nodes).
+Enrollment is optional. Existing peers remain visible without an agent.
+
 See [console setup](deploy/README.md#console-storage-and-accounts) for the
 DJ desk, observer access, authenticator codes and history. The
 [programming guide](deploy/README.md#programming) covers optional daily and

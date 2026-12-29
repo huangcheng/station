@@ -1,0 +1,120 @@
+"""Full loopback Console → HTTPS agent → OTP test for scripts/e2e-cluster.sh."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import secrets
+import ssl
+import subprocess
+import sys
+import time
+
+import httpx
+
+work = Path(sys.argv[1]).resolve()
+password = sys.argv[2]
+cert, key = work / "cert.pem", work / "key.pem"
+url = "https://127.0.0.1:18023"
+
+
+@contextmanager
+def process(args, **kwargs):
+    child = subprocess.Popen([sys.executable, *args], start_new_session=True, **kwargs)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+        child.wait(timeout=10)
+
+
+def wait_for(check):
+    for _ in range(80):
+        try:
+            if check():
+                return
+        except httpx.ConnectError:
+            pass
+        time.sleep(0.25)
+    raise TimeoutError("Cluster failed to converge")
+
+
+def exercise(c):
+    wait_for(lambda: c.get("/api/health").status_code == 200)
+    c.post("/api/login", json={"username": "admin", "password": password}).raise_for_status()
+    assert c.post("/api/cluster/invite", json={"node": "a@localhost"}).status_code == 409
+    ticket = c.post("/api/cluster/invite", json={"node": "b@localhost", "role": "hybrid"}).raise_for_status().json()
+    state = work / "agent.json"
+
+    def status():
+        return c.get("/api/cluster").raise_for_status().json()
+
+    def member():
+        return status()["members"][0]
+
+    def change(action):
+        edge = member()
+        c.post(f"/api/cluster/{edge['id']}/{action}", json={"revision": edge["revision"]}).raise_for_status()
+
+    agent = Path(__file__).with_name("station-edge.py")
+    command = [agent, url, "--port", "18022", "--state", state]
+    env = dict(os.environ, STATION_ADMIN_PASSWORD=password, SSL_CERT_FILE=str(cert))
+    subprocess.run([sys.executable, *command, "--claim-only"], env=env, check=True, timeout=15,
+                   input=(ticket["token"] + "\n").encode())
+    with process(command, env=env) as child:
+        wait_for(lambda: member()["mode"] == "isolated")
+        assert member()["phase"] == "pending" and state.stat().st_mode & 0o777 == 0o600
+        change("approve")
+        wait_for(lambda: member()["mode"] == "active" and any(
+            p["connected"] for p in status()["network"]["peers"]))
+        assert member()["role"] == "hybrid"
+        wait_for(lambda: any(m["owner"] == "b@localhost" and m["mount"] == "/album"
+                             for m in status()["network"]["mounts"]))
+        change("drain")
+        wait_for(lambda: member()["mode"] == "draining")
+        with httpx.stream("GET", "http://127.0.0.1:18002/playout") as refused:
+            assert refused.status_code == 503
+        # Hybrid drain preserves the origin for listeners on another gateway.
+        with httpx.stream("GET", "http://127.0.0.1:18001/album") as album:
+            assert album.status_code == 200 and next(album.iter_bytes())
+        change("resume")
+        wait_for(lambda: member()["mode"] == "active")
+        with httpx.stream("GET", "http://127.0.0.1:18002/playout") as stream, \
+                httpx.stream("GET", "http://127.0.0.1:18001/album") as remote:
+            assert remote.status_code == 200
+            listener = remote.iter_bytes(chunk_size=48000)
+            before = next(listener)
+            audio = stream.iter_bytes()
+            assert stream.status_code == 200 and next(audio)
+            change("revoke")
+            assert child.wait(timeout=12) == 1
+            # The server must close the listener itself. Bound the read
+            # even if an implementation keeps sending audio indefinitely.
+            deadline = time.monotonic() + 5
+            for _ in audio:
+                assert time.monotonic() < deadline
+            # The listener on A stays on its original socket and falls back
+            # to A's local source. Read past all bytes buffered before revoke.
+            after = b"".join(next(listener) for _ in range(8))
+            capture = work / "hybrid-fallback.mp3"
+            capture.write_bytes(before + after)
+            subprocess.run([sys.executable, Path(__file__).with_name("check-tone.py"),
+                            capture, "880", "440"], check=True)
+        edge = httpx.get("http://127.0.0.1:18022/network",
+                         headers={"Authorization": "Bearer " + password}).raise_for_status().json()
+        assert edge["edge"]["mode"] == "isolated"
+        assert not any(p["connected"] for p in edge["peers"])
+        assert member()["phase"] == "revoked"
+    print("Console, HTTPS agent and two releases completed the membership lifecycle")
+
+
+subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-x509", "-nodes", "-days", "1",
+                "-keyout", key, "-out", cert, "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=IP:127.0.0.1"], check=True, stderr=subprocess.PIPE)
+with process(["-m", "uvicorn", "app.main:create_app", "--factory", "--host", "127.0.0.1",
+              "--port", "18023", "--ssl-keyfile", key, "--ssl-certfile", cert, "--log-level", "warning"],
+             env=dict(os.environ, STATION_URL="http://127.0.0.1:18021", STATION_ADMIN_PASSWORD=password,
+                      SESSION_SECRET=secrets.token_urlsafe(32), CONSOLE_USERNAME="admin",
+                      CONSOLE_DATABASE=str(work / "console.db"), CONSOLE_ACCOUNTS="[]",
+                      CONSOLE_ADMIN_TOTP="", OTEL_EXPORTER_OTLP_ENDPOINT="")):
+    with httpx.Client(base_url=url, verify=ssl.create_default_context(cafile=str(cert))) as client:
+        exercise(client)

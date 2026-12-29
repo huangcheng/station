@@ -33,6 +33,8 @@ existing numbers stable. Preserve the standalone Icecast core throughout.
 - [x] Report configured and connected peers plus observed mount owners.
 - [x] Decode the fallback tone after mount loss. Stop and restart a source node,
   check stale mount cleanup and decode fresh audio after rejoin.
+- [x] Verify cross-host delivery, listener counts, fallback and rejoin using
+  [two isolated hosts](../../../deploy/README.md#test-across-two-hosts).
 - [ ] Exercise source loss, partition and abrupt node death separately.
   Record audio gaps, metadata, listener counts and stale owners on each node.
 - [ ] Define standby source ownership and failback before enabling automatic
@@ -104,8 +106,49 @@ still needs a hosted run. No production station or real library was involved.
 | `python3 scripts/test-render-program.py` | Three six-second generated tones produced 16 seconds after two overlaps. Measured segment levels differed by less than 2 dB. |
 | `node scripts/check-radio.cjs` | Requires a frontend build and local Playwright Chromium. Supply the module path as an argument if installed separately. Uses a simulated directory and generated MP3. |
 
+## Two-host verification · 2026-12-29
+
+Ran `scripts/e2e-two-hosts.py` with image revision `b4f9b0ca77a4` on two
+separate Docker hosts connected through Tailscale. Both nodes reported the
+same source metadata and one listener on `/live`. After stopping the origin
+container, the edge removed `/live` and reported one listener on `/standby`.
+The original capture decoded to 440 Hz followed by 880 Hz. On rejoin the
+existing listener stayed on standby and a fresh edge connection decoded
+440 Hz from the restarted origin. Both test containers were removed.
+This used an independent standby source and a controlled stop. Automatic
+failback, crash recovery and partitions remain separate tests.
+
 The short concurrency run tests basic delivery only. The byte counts establish
 continued reception, without measuring a maximum interruption interval.
+
+## Cluster management
+
+1. Keep transport provisioning separate from enrollment. Store one-use
+   invitation digests, per-edge credential digests and membership history
+   in Console. Check the operator role and membership revision on writes.
+2. Start managed origins, edges and hybrid nodes isolated. Bind the role to both the claim and renewals. Keep grants short, reject new
+   listeners while draining and close streams if the grant expires.
+3. Display peer connectivity, requested state, agent report and listener
+   count separately. Distinguish unknown counts from measured zero.
+4. Exercise the operator and agent paths with `scripts/test-console.sh`
+   and `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh`. The latter uses
+   local HTTPS and two release processes. Check continued audio on the
+   draining socket, HTTP 503 on a new socket, resumed audio, isolation on
+   expiry and a revoked credential. This covers cooperative agent behavior.
+   Public firewall rules and distribution trust are provisioned separately.
+
+The local TLS test decoded 880 Hz followed by 440 Hz on the original
+gateway connection after revoking the hybrid. A local listener attached
+directly to the hybrid disconnected. This verifies fallback to a separate
+source. It does not measure the interruption or demonstrate automatic failback.
+
+The public-IP rollout used a three-node fleet over mutual TLS. Two gateways
+initiated connections to one hybrid through a peer-only firewall rule. The
+gateway reported four mounts with the album owned by the hybrid. A public
+HTTPS listener decoded eight seconds of the album and a local listener on
+the hybrid decoded five seconds from a gateway source. The production
+rollout did not deliberately disconnect a node. Reproduce the configuration
+with the [deployment guide](../../../deploy/README.md#distribution-over-public-ips).
 
 ## Verification
 

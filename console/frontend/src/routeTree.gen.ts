@@ -17,6 +17,7 @@ import { Route as AppLibraryRouteImport } from './routes/_app/library'
 import { Route as AppLogsRouteImport } from './routes/_app/logs'
 import { Route as AppMaintenanceRouteImport } from './routes/_app/maintenance'
 import { Route as ListenChannelRouteImport } from './routes/listen.$channel'
+import { Route as AppConsoleClusterRouteImport } from './routes/_app/console_.cluster'
 import { Route as AppConsoleDjRouteImport } from './routes/_app/console_.dj'
 import { Route as AppConsoleNetworkRouteImport } from './routes/_app/console_.network'
 import { Route as AppConsoleProgrammingRouteImport } from './routes/_app/console_.programming'
@@ -62,6 +63,11 @@ const ListenChannelRoute = ListenChannelRouteImport.update({
   path: '/listen/$channel',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppConsoleClusterRoute = AppConsoleClusterRouteImport.update({
+  id: '/console_/cluster',
+  path: '/console/cluster',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppConsoleDjRoute = AppConsoleDjRouteImport.update({
   id: '/console_/dj',
   path: '/console/dj',
@@ -96,6 +102,7 @@ export interface FileRoutesByFullPath {
   '/logs': typeof AppLogsRoute
   '/maintenance': typeof AppMaintenanceRoute
   '/listen/$channel': typeof ListenChannelRoute
+  '/console/cluster': typeof AppConsoleClusterRoute
   '/console/dj': typeof AppConsoleDjRoute
   '/console/network': typeof AppConsoleNetworkRoute
   '/console/programming': typeof AppConsoleProgrammingRoute
@@ -110,6 +117,7 @@ export interface FileRoutesByTo {
   '/logs': typeof AppLogsRoute
   '/maintenance': typeof AppMaintenanceRoute
   '/listen/$channel': typeof ListenChannelRoute
+  '/console/cluster': typeof AppConsoleClusterRoute
   '/console/dj': typeof AppConsoleDjRoute
   '/console/network': typeof AppConsoleNetworkRoute
   '/console/programming': typeof AppConsoleProgrammingRoute
@@ -126,6 +134,7 @@ export interface FileRoutesById {
   '/_app/logs': typeof AppLogsRoute
   '/_app/maintenance': typeof AppMaintenanceRoute
   '/listen/$channel': typeof ListenChannelRoute
+  '/_app/console_/cluster': typeof AppConsoleClusterRoute
   '/_app/console_/dj': typeof AppConsoleDjRoute
   '/_app/console_/network': typeof AppConsoleNetworkRoute
   '/_app/console_/programming': typeof AppConsoleProgrammingRoute
@@ -142,6 +151,7 @@ export interface FileRouteTypes {
     | '/logs'
     | '/maintenance'
     | '/listen/$channel'
+    | '/console/cluster'
     | '/console/dj'
     | '/console/network'
     | '/console/programming'
@@ -156,6 +166,7 @@ export interface FileRouteTypes {
     | '/logs'
     | '/maintenance'
     | '/listen/$channel'
+    | '/console/cluster'
     | '/console/dj'
     | '/console/network'
     | '/console/programming'
@@ -171,6 +182,7 @@ export interface FileRouteTypes {
     | '/_app/logs'
     | '/_app/maintenance'
     | '/listen/$channel'
+    | '/_app/console_/cluster'
     | '/_app/console_/dj'
     | '/_app/console_/network'
     | '/_app/console_/programming'
@@ -243,6 +255,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ListenChannelRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/console_/cluster': {
+      id: '/_app/console_/cluster'
+      path: '/console/cluster'
+      fullPath: '/console/cluster'
+      preLoaderRoute: typeof AppConsoleClusterRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/console_/dj': {
       id: '/_app/console_/dj'
       path: '/console/dj'
@@ -286,6 +305,7 @@ interface AppRouteChildren {
   AppLibraryRoute: typeof AppLibraryRoute
   AppLogsRoute: typeof AppLogsRoute
   AppMaintenanceRoute: typeof AppMaintenanceRoute
+  AppConsoleClusterRoute: typeof AppConsoleClusterRoute
   AppConsoleDjRoute: typeof AppConsoleDjRoute
   AppConsoleNetworkRoute: typeof AppConsoleNetworkRoute
   AppConsoleProgrammingRoute: typeof AppConsoleProgrammingRoute
@@ -298,6 +318,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppLibraryRoute: AppLibraryRoute,
   AppLogsRoute: AppLogsRoute,
   AppMaintenanceRoute: AppMaintenanceRoute,
+  AppConsoleClusterRoute: AppConsoleClusterRoute,
   AppConsoleDjRoute: AppConsoleDjRoute,
   AppConsoleNetworkRoute: AppConsoleNetworkRoute,
   AppConsoleProgrammingRoute: AppConsoleProgrammingRoute,

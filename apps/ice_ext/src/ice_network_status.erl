@@ -8,7 +8,7 @@ snapshot() ->
     Connected = [atom_to_binary(node(P), utf8) || P <- ice_cluster:peers()],
     Configured = [unicode:characters_to_binary(N) || N <- ice_cluster:configured_nodes()],
     Peers = lists:usort(Connected ++ Configured) -- [Local],
-    #{node => Local,
+    #{node => Local, edge => ice_edge:status(),
       peers => [#{node => N, connected => lists:member(N, Connected),
                   configured => lists:member(N, Configured)} || N <- Peers],
       memory_bytes => erlang:memory(total),

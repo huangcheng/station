@@ -19,6 +19,8 @@ jobs:
       - run: rebar3 as core release
       - run: rebar3 as prod release
       - run: scripts/e2e-cluster.sh
+      - uses: astral-sh/setup-uv@v6
+      - run: STATION_TEST_AGENT=1 scripts/e2e-cluster.sh
       - run: scripts/e2e-playlists.sh
       - run: scripts/test-upgrade.sh
       - run: scripts/build-release.sh

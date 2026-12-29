@@ -48,7 +48,7 @@ attach(Mount, Source, Props) ->
 
 -spec attach(binary(), pid(), #{binary() => binary()}, client | relay) -> {ok, pid()} | {error, term()}.
 attach(Mount, Source, Props, Kind) ->
-    case source_limit_reached(Mount) of
+    case not ice_hooks:admit_source() orelse source_limit_reached(Mount) of
         true ->
             %% Icecast: "too many sources connected", a 403. Counted before
             %% the name is checked so a refused source never starts a mount.

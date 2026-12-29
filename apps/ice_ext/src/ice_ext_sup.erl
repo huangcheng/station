@@ -20,7 +20,11 @@ init([]) ->
     %% Playlists exist only when the config names a data directory; the
     %% child is omitted entirely otherwise, so no node without the
     %% <playlists> element ever starts Mnesia.
-    Children = [#{id => ice_cluster, start => {ice_cluster, start_link, []}}]
+    Edge = case ice_edge:enabled() of
+        true -> [#{id => ice_edge, start => {ice_edge, start_link, []}}];
+        false -> []
+    end,
+    Children = Edge ++ [#{id => ice_cluster, start => {ice_cluster, start_link, []}}]
                 ++ case ice_library:dir() of
                        undefined -> [];
                        _ -> [#{id => ice_playlists_sup, start => {ice_playlists_sup, start_link, []}}]

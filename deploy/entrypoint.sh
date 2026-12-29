@@ -46,4 +46,5 @@ if [ -n "${STATION_CLUSTER_COOKIE:-}" ]; then
     unset STATION_CLUSTER_COOKIE cookie
 fi
 
+. "$(dirname "$0")/distribution.sh"
 exec "$@"

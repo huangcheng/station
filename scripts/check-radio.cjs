@@ -64,9 +64,13 @@ async function run() {
             },
           })
         if (p.startsWith("/api/")) errors.push(p)
-        return route.fulfill({ path: path.join(dist, p.startsWith("/assets/") ? p : "index.html") })
+        return route.fulfill({
+          path: path.join(dist, p.startsWith("/assets/") || p === "/favicon.svg" ? p : "index.html"),
+        })
       })
       await page.goto("https://radio.example.com/")
+      await page.locator('header img[src="/favicon.svg"]').evaluate((img) => img.decode())
+      assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute("href"), "/assets/apple-touch-icon.png")
       await page.getByRole("button", { name: "Listen", exact: true }).click()
       await page.waitForFunction(() => window.streams.some((a) => !a.paused && a.currentTime > 0.3))
       assert.equal(calls, 2)

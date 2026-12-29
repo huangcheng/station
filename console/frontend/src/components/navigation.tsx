@@ -2,6 +2,7 @@ import { Link, useLocation } from "@tanstack/react-router"
 import {
   CalendarClock,
   Network,
+  ServerCog,
   Activity,
   Library,
   ListMusic,
@@ -40,6 +41,7 @@ const NAV: readonly {
     | "/console"
     | "/console/programming"
     | "/console/network"
+    | "/console/cluster"
     | "/playlists"
     | "/library"
     | "/logs"
@@ -53,6 +55,7 @@ const NAV: readonly {
   { group: "Configure", name: "Library", icon: Library, path: "/library" },
   { group: "Observe", name: "Network", icon: Network, path: "/console/network" },
   { group: "Observe", name: "Logs", icon: ScrollText, path: "/logs" },
+  { group: "System", name: "Cluster", icon: ServerCog, path: "/console/cluster" },
   { group: "System", name: "Maintenance", icon: Wrench, path: "/maintenance" },
 ]
 
@@ -92,9 +95,7 @@ export function StudioMenu({ className }: { className: string }) {
 function BrandMark() {
   return (
     <div className="flex items-center gap-3">
-      <span className="grid size-9 place-items-center rounded-[10px] bg-sidebar-primary text-sidebar-primary-foreground ring-1 ring-sidebar-border shadow-sm">
-        <Radio className="size-4.5" aria-hidden />
-      </span>
+      <img src="/favicon.svg" alt="" className="size-9" />
       <div className="flex flex-col gap-0.5">
         <span className="text-[18px] leading-none font-semibold tracking-tight">Station</span>
         <span className="text-[11px] leading-none tracking-wide text-sidebar-foreground/55">console</span>

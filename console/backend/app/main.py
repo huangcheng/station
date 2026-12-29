@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .state import State
-from . import operations, imports, telemetry
+from . import cluster, operations, imports, telemetry
 from .auth import Auth, clear_cookie, set_cookie, station_error
 from .proxy import router as proxy_router
 from .config import Settings
@@ -64,6 +64,8 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
                           settings.observer_username, settings.observer_password,
                           state=app.state.store, accounts=settings.accounts, admin_totp=settings.admin_totp)
     app.include_router(proxy_router)
+    app.include_router(cluster.operator)
+    app.include_router(cluster.agent)
     app.include_router(operations.router)
     app.include_router(imports.router)
 

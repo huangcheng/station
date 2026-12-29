@@ -12,6 +12,8 @@
 %% Handlers are plain modules and must export exactly the hooks they
 %% register for, with these arities:
 %%
+%%   admit_listener/0         -> boolean()   admission of a new listener socket
+%%   admit_source/0           -> boolean()   admission of a new source
 %%   config_elements/0        -> [{ElementName, ParseFun}] where
 %%                                ParseFun(#xmlElement{}) -> term()
 %%   mount_up/4               (Mount, Pid, Props, Settings) -> ok
@@ -34,7 +36,7 @@
 %%%-------------------------------------------------------------------
 -module(ice_hooks).
 
--export([register/2, handlers/1, config_elements/0, config_loaded/0, mount_up/4, mount_down/2,
+-export([admit_listener/0, admit_source/0, register/2, handlers/1, config_elements/0, config_loaded/0, mount_up/4, mount_down/2,
          whereis_mount/2, mount_settings/2, listener_bump/4, mount_lost/2, stats_changed/2,
          remote_mount_count/0, table_heir/0]).
 -export([init/0, stop/0, start_heir/0]).
@@ -95,6 +97,14 @@ mount_up(Mount, Pid, Props, Settings) ->
 mount_down(Mount, Pid) ->
     [M:mount_down(Mount, Pid) || M <- handlers(mount_down)],
     ok.
+
+-spec admit_listener() -> boolean().
+admit_listener() ->
+    lists:all(fun(M) -> M:admit_listener() end, handlers(admit_listener)).
+
+-spec admit_source() -> boolean().
+admit_source() ->
+    lists:all(fun(M) -> M:admit_source() end, handlers(admit_source)).
 
 %% The pid serving Mount. Local is what the core's own table holds.
 -spec whereis_mount(binary(), pid() | undefined) -> pid() | undefined.

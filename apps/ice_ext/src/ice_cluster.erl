@@ -87,8 +87,11 @@ init([]) ->
     %% us may have been lost. The joiner and the existing members then
     %% exchange mounts, so neither side can be left out of date.
     {_PgRef, Existing} = pg:monitor(?SCOPE, ?GROUP),
-    [exchange(P) || P <- lists:delete(self(), Existing)],
     ok = net_kernel:monitor_nodes(true),
+    case ice_edge:connected() of
+        true -> [exchange(P) || P <- lists:delete(self(), Existing)];
+        false -> [erlang:disconnect_node(N) || N <- nodes()]
+    end,
     ok = ice_hooks:register(ice_cluster_hooks,
                             [mount_up, mount_down, whereis_mount, mount_settings,
                              listener_bump, mount_lost, stats_changed]),
@@ -101,19 +104,30 @@ handle_call(_Request, _From, S) ->
 handle_cast(_Msg, S) ->
     {noreply, S}.
 
-handle_info(connect, S) ->
+handle_info(Msg, S) ->
+    case ice_edge:connected() of
+        true -> dispatch(Msg, S);
+        false ->
+            case Msg of
+                {nodeup, Peer} -> erlang:disconnect_node(Peer);
+                _ -> ok
+            end,
+            {noreply, S}
+    end.
+
+dispatch(connect, S) ->
     {noreply, connect_missing(S)};
 %% A peer's ice_cluster joined the group (or left): exchange mounts so a
 %% lost announcement is repaired from either side.
-handle_info({_PgRef, join, _Group, Pids}, S) ->
+dispatch({_PgRef, join, _Group, Pids}, S) ->
     [exchange(P) || P <- Pids, P =/= self()],
     {noreply, S};
-handle_info({_PgRef, leave, _Group, _Pids}, S) ->
+dispatch({_PgRef, leave, _Group, _Pids}, S) ->
     {noreply, S};
-handle_info({ask_mounts, Node, Tries}, S) ->
+dispatch({ask_mounts, Node, Tries}, S) ->
     ask_mounts(Node, Tries),
     {noreply, S};
-handle_info({retry, Name}, S) ->
+dispatch({retry, Name}, S) ->
     case lists:member(Name, [node() | erlang:nodes()]) of
         false ->
             case net_kernel:connect_node(Name) of
@@ -125,7 +139,7 @@ handle_info({retry, Name}, S) ->
     {noreply, S};
 %% monitor_nodes/1 delivers 2-tuples; the 3-tuple form needs the
 %% node_type option, which is not used here.
-handle_info({nodeup, Node}, S) ->
+dispatch({nodeup, Node}, S) ->
     ice_log:info("cluster: node up ~s", [Node]),
     %% This node did not see the peer's mounts come up: ask it for them.
     %% Asking is the late joiner's job, because nodeup arrives before pg
@@ -136,7 +150,7 @@ handle_info({nodeup, Node}, S) ->
 %% A peer asks for this node's mounts (it just connected): answer it
 %% directly, as if each mount had just announced itself to that peer, and
 %% ask each mount to publish its counters so the asker has numbers too.
-handle_info({mounts_request, From}, S) ->
+dispatch({mounts_request, From}, S) ->
     %% Any connected node may ask, not only a configured peer: the
     %% cluster is a mesh, and a node may reach this one through another.
     case lists:member(node(From), erlang:nodes()) of
@@ -151,16 +165,16 @@ handle_info({mounts_request, From}, S) ->
     end,
     {noreply, S};
 %% Peers send their mount announcements here; the registry is the owner.
-handle_info({mount_up, _, _, _, _} = Msg, S) ->
+dispatch({mount_up, _, _, _, _} = Msg, S) ->
     gen_server:cast(ice_cluster_registry, Msg),
     {noreply, S};
-handle_info({mount_down, _, _} = Msg, S) ->
+dispatch({mount_down, _, _} = Msg, S) ->
     gen_server:cast(ice_cluster_registry, Msg),
     {noreply, S};
-handle_info({stats_publish, Mount, Counters, Props}, S) ->
+dispatch({stats_publish, Mount, Counters, Props}, S) ->
     ice_stats:apply_source(Mount, Counters, Props),
     {noreply, S};
-handle_info({nodedown, Node}, S) ->
+dispatch({nodedown, Node}, S) ->
     case lists:member(atom_to_list(Node), configured_nodes()) of
         true ->
             ice_log:info("cluster: node down ~s; reconnecting every ~B s", [Node, ?RETRY_MS div 1000]),
@@ -169,7 +183,7 @@ handle_info({nodedown, Node}, S) ->
             ok
     end,
     {noreply, S};
-handle_info(_Info, S) ->
+dispatch(_Info, S) ->
     {noreply, S}.
 
 terminate(_Reason, _S) ->

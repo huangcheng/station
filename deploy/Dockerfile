@@ -32,6 +32,7 @@ ENV HOME=/home/station \
     RELX_REPLACE_OS_VARS=1 \
     RELX_OUT_FILE_PATH=/home/station
 COPY --chmod=0755 deploy/entrypoint.sh /opt/station/entrypoint.sh
+COPY deploy/distribution.sh /opt/station/distribution.sh
 USER station
 EXPOSE 8000
 ENTRYPOINT ["/opt/station/entrypoint.sh"]

@@ -98,8 +98,8 @@ services:
 
   # The second node of the fleet. It answers every mount the same way the
   # first does, whichever node the source connected to, and joins the first
-  # through one <cluster> entry. Its own playout streams a different album,
-  # so the mount name is its own: mount names are cluster-wide.
+  # through one <cluster> entry. Leave PLAYOUT_DIR unset so the edge
+  # serves shared mounts without starting another directory broadcast.
   station-b:
     image: station:local
     pull_policy: never
@@ -107,15 +107,15 @@ services:
     environment:
       ICE_CONFIG: /opt/station/icecast-b.xml
       TMPDIR: /var/cache/playout
-      PLAYOUT_DIR: /var/lib/radio/music/olivia-lin
       PLAYOUT_URL: http://127.0.0.1:8000
-      PLAYOUT_MOUNT: /stream-b
       PLAYOUT_PASSWORD: ${STATION_SOURCE_PASSWORD}
       PLAYOUT_ADMIN_PASSWORD: ${STATION_ADMIN_PASSWORD}
       PLAYOUT_NAME: radio.example.com
       PLAYOUT_ORDER: sorted
       PLAYOUT_SCAN_MS: 5000
       STATION_NODE_NAME: station-b@station-b
+      STATION_MANAGED_ROLE: ${STATION_MANAGED_ROLE:-}
+      STATION_MANAGED_EDGE: ${STATION_MANAGED_EDGE:-0}
       ERL_AFLAGS: ""
       STATION_CLUSTER_COOKIE: ${STATION_CLUSTER_COOKIE:?set it in .env; the fleet nodes share it}
     volumes:

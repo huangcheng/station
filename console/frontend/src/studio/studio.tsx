@@ -7,7 +7,6 @@ import {
   Headphones,
   Pause,
   Play,
-  Radio,
   RotateCcw,
   SkipForward,
   Square,
@@ -56,7 +55,7 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Broadc
       />
       <header>
         <div className={styles.brand}>
-          <Radio aria-hidden />
+          <img src="/favicon.svg" alt="" width="32" height="32" />
           STATION <em>FM</em>
         </div>
         <span className={styles.chapter}>Broadcast studio</span>

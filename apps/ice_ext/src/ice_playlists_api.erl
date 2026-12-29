@@ -130,6 +130,16 @@ authorised(#{headers := Headers}) ->
     end.
 
 dispatch(#{method := <<"GET">>}, {[<<"network">>], _}) -> {200, ice_network_status:snapshot()};
+dispatch(#{method := <<"PUT">>, body := Body}, {[<<"network">>, <<"lease">>], _}) ->
+    case {ice_edge:status(), decode(Body)} of
+        {null, _} -> {409, err(unmanaged, <<"Managed edge mode is off">>)};
+        {#{role := origin}, {ok, #{<<"mode">> := <<"draining">>}}} ->
+            {409, err(origin, <<"An origin has no local listeners to drain">>)};
+        {_, {ok, #{<<"mode">> := <<"active">>}}} -> {200, ice_edge:grant(active)};
+        {_, {ok, #{<<"mode">> := <<"draining">>}}} -> {200, ice_edge:grant(draining)};
+        {_, {ok, #{<<"mode">> := <<"isolated">>}}} -> {200, ice_edge:grant(isolated)};
+        _ -> {400, err(bad_request, <<"Invalid lease mode">>)}
+    end;
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
 %% "preview" is a verb, not a playlist's name: it must match before the
 %% playlists/Name clause, or a preview is a 405.

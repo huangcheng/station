@@ -166,6 +166,10 @@ station.example.com {
 	handle /logs          { reverse_proxy console:8200 }
 	handle /maintenance   { reverse_proxy console:8200 }
 	handle /favicon.svg   { reverse_proxy console:8200 }
+	handle /favicon.ico   {
+		rewrite * /assets/favicon.ico
+		reverse_proxy console:8200
+	}
 	handle /icons.svg     { reverse_proxy console:8200 }
 	handle /              { reverse_proxy console:8200 }
 	handle /stream*       { reverse_proxy station:8000 }
@@ -256,6 +260,141 @@ Two rules hold for a fleet:
 - **Each node reads its own `icecast.xml`.** A `<mount>` block applies on
   the node the source connects to, and a playlist lives on the node that
   created it. Create a playlist on the node that should own its mount.
+
+### An edge without a duplicate channel
+
+The Compose service `station-b` joins the first node and serves its mounts.
+Leave both `PLAYOUT_DIR` and `PLAYOUT_MOUNT` unset on this service. Setting
+the directory starts an independent source even when no playlist exists.
+Library roots remain available for explicitly managed playlists. The edge
+does not replicate a lost source's audio. A fallback needs its own live
+source or a configured fallback file.
+
+### Managed cluster nodes
+
+Operators use **System → Cluster** at `/console/cluster`. Existing peers
+remain unmanaged. The new supervisor requires a fresh release install.
+Keep the Console gateway independent of the grant it issues.
+
+| `STATION_MANAGED_ROLE` | Hosts sources | Accepts local listeners | Drain behavior |
+| --- | --- | --- | --- |
+| `origin` | Yes | No | No local traffic to drain |
+| `edge` | No | Yes | Refuse new listeners |
+| `hybrid` | Yes | Yes | Refuse new listeners and keep serving sources to peers |
+| Unset | Yes | Yes | Unmanaged unless the legacy `STATION_MANAGED_EDGE=1` selects edge mode |
+
+1. Use a persistent `CONSOLE_DATABASE` and serve Console over HTTPS.
+   Restoring a backup may restore old grants. Review revocations before
+   accepting agent traffic.
+2. Provision the node name, trusted distribution connection, shared cookie
+   and bootstrap peers separately. See [public IPs](#distribution-over-public-ips).
+   Keep the local management port on loopback, outside public proxy routes.
+3. Configure the local playlists API and select the node's role. The
+   sample Compose setting applies only to `station-b`. Leave `PLAYOUT_DIR`
+   unset for an edge. An origin or hybrid may run playout on a unique mount.
+   Remove the node from listener routing and recreate it to start isolated.
+4. Choose **Invite node** and enter the exact Erlang name and matching role.
+   Share the one-time token privately. It expires in 15 minutes. Give the
+   agent the local `STATION_ADMIN_PASSWORD` through its service environment.
+   Use Python 3 and a private writable directory for its state.
+
+   ```sh
+   python3 scripts/station-edge.py https://radio.example.com --port 9101 \
+       --state /var/lib/station-agent/member.json --claim-only
+   ```
+
+5. Enter the invitation at the hidden prompt. Start the same command
+   without `--claim-only` under a service manager. For interactive use
+   `--claim` both enrolls and starts renewal. The owner-only state file
+   holds the per-node credential. Console stores digests. Changing the
+   role requires a new invitation and state file.
+6. Confirm the pending name and role with the node operator before
+   choosing **Approve**. Wait for a fresh active report, peer connectivity
+   and the expected mount owners before routing traffic.
+
+The agent checks in every five seconds. **Drain** returns HTTP 503 to new
+local listeners. Existing connections continue. Route new traffic elsewhere
+first. **Drained** requires a fresh report and zero local listeners. A
+hybrid can still have remote listeners on its sources. **Resume** admits
+local listeners again. **Revoke** invalidates the credential and isolates
+the cooperating node on the next check. After 20 seconds without renewals
+the node disconnects peers and closes local listener sockets, including
+during a Console outage. Local playout can continue in isolation. Remote
+listeners need a separately configured fallback to stay connected.
+
+### Distribution over public IPs
+
+Use [OTP 27 distribution over TLS](https://www.erlang.org/docs/27/apps/ssl/ssl_distribution.html)
+on every peer. The supplied Docker entry point sources `distribution.sh`.
+Configure these settings on each node via a deployment-specific Compose
+override. Never add the certificates, cookie or real addresses to git.
+
+```yaml
+services:
+  station:
+    environment:
+      STATION_DIST_TLS_DIR: /run/station-tls
+      STATION_DIST_PORT: "24861"
+    volumes:
+      - /etc/station/tls/gateway:/run/station-tls:ro
+```
+
+- Place `ca.pem`, `node.pem` and `node.key` in the directory. Use a dedicated
+  fleet CA and one certificate per node with both client and server usage
+  and a DNS SAN matching the host after `@`. Make the files readable by
+  the container user (UID 10001). Keep the signing key outside containers.
+  Renew before expiry and restart each node with its new certificate.
+- The fixed port uses OTP's `-erl_epmd_port` and `-start_epmd false`.
+  Use the same port on all peers. Keep EPMD private. The release runs
+  in the foreground under Docker. Plain relx control RPCs cannot connect
+  to the TLS listener.
+- In a three-node fleet the two gateway nodes can both initiate connections
+  to a hybrid. Give both a resolvable mapping for the hybrid hostname and
+  add its full node name to their `<cluster>` blocks. The hybrid can accept
+  both connections without initiating any. Configure a local fallback on
+  the hybrid source mount pointing at a separate gateway mount.
+- For one inbound port, publish the hybrid distribution listener only to
+  host loopback (for example `127.0.0.1:24860:24861`). Forward TCP 24861
+  to that loopback socket with a host TCP proxy that preserves end-to-end
+  TLS. Allow only the gateway public IP in the cloud firewall, host firewall
+  and proxy. Leave the listener and management ports private. No public
+  inbound distribution rule is required at the initiating gateway.
+- Approval gates a cooperating node. For permanent removal withdraw
+  network access, remove the peer from the gateway configuration and
+  rotate shared credentials and certificate trust. Revoke alone cannot
+  prevent a host administrator from disabling the local agent.
+
+Run `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh` for a local two-release
+test with mutual TLS, HTTPS Console, a supervised agent restart path and
+generated audio. It requires uv and OpenSSL in addition to the usual tools.
+
+### Test across two hosts
+
+Use two Docker hosts connected by Tailscale and reachable through SSH
+aliases. Install the same Station image on each host. Use a trusted private
+network where both peers can reach TCP ports 24860 and 24861 on each
+other's Tailscale IPv4 addresses. The `--port` option selects another pair
+of consecutive ports. Both hosts need Python 3. The local runner needs
+Python 3, SSH and FFmpeg.
+
+```sh
+python3 scripts/e2e-two-hosts.py radio-origin radio-edge station:local
+```
+
+The script checks the image IDs, creates disposable nodes, and publishes
+only the distribution ports on the private addresses. Test audio and HTTP
+stay inside the containers except for generated audio exchanged between
+nodes and the captures returned over SSH for decoding. The test uses a
+fresh cookie, no production credentials and no mounted library.
+
+A source on the origin sends a 440 Hz tone. The edge provides an 880 Hz
+standby. Both nodes must report one listener on the origin mount. After
+the origin stops, the recording from the same listener must contain both
+tones in order. After restart, a new connection through the edge must
+receive 440 Hz again. This exercises node shutdown, fallback and rejoin.
+It does not measure the maximum audio gap or prove automatic failback.
+The runner removes the test containers on exit. If SSH is interrupted,
+check both hosts for the exact test container name printed at startup.
 
 ## Upgrade
 

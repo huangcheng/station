@@ -6,6 +6,10 @@ of the station's API. Optional SQLite storage keeps console state and a
 separate opt-in import directory accepts WAV files. Station Radio is at
 `/`. Use `/console` for the operator workspace, `/console/programming` for
 the schedule and audit history, and `/console/network` for monitoring.
+Operators can invite and approve cluster nodes, inspect connectivity,
+drain or resume traffic and revoke grants at `/console/cluster`.
+See [managed cluster nodes](../deploy/README.md#managed-cluster-nodes)
+for agent enrollment, network requirements and lease expiry.
 See [deployment settings](../deploy/README.md#console-storage-and-accounts).
 
 - `backend/` — a FastAPI service. It holds the admin password, signs an

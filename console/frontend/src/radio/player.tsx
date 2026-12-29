@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
-import { Heart, Radio, Headphones, Square, Volume2 } from "lucide-react"
+import { Heart, Headphones, Square, Volume2 } from "lucide-react"
 import { useMonitor } from "@/studio/use-monitor"
 import { useStudioScene } from "@/studio/use-studio-scene"
 import type { SceneChannel } from "@/studio/scene"
@@ -129,7 +129,7 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
     <main className="radio-home">
       <header>
         <strong>
-          <Radio /> Station FM
+          <img src="/favicon.svg" alt="" width="32" height="32" /> Station FM
         </strong>
         <Link to="/console">Operator console</Link>
       </header>

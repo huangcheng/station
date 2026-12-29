@@ -12,6 +12,14 @@ class State:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS membership (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, node TEXT UNIQUE NOT NULL, phase TEXT NOT NULL,
+                ticket TEXT UNIQUE, credential TEXT UNIQUE, expires INTEGER, revision INTEGER DEFAULT 1,
+                seen INTEGER, mode TEXT, listeners INTEGER, role TEXT NOT NULL DEFAULT 'edge'
+            );
+            CREATE TABLE IF NOT EXISTS membership_events (
+                id INTEGER PRIMARY KEY, node TEXT, action TEXT, actor TEXT, at INTEGER
+            );
             CREATE TABLE IF NOT EXISTS program (id INTEGER PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS titles (id INTEGER PRIMARY KEY, name TEXT, title TEXT, at INTEGER);
             CREATE TABLE IF NOT EXISTS revoked (id TEXT PRIMARY KEY, expires INTEGER);
@@ -23,6 +31,9 @@ class State:
                 at INTEGER PRIMARY KEY, node TEXT, listeners INTEGER, mounts TEXT
             );
         """)
+
+        if "role" not in {r["name"] for r in self.db.execute("PRAGMA table_info(membership)")}:
+            self.db.execute("ALTER TABLE membership ADD COLUMN role TEXT NOT NULL DEFAULT 'edge'")
 
     @contextmanager
     def transaction(self):
