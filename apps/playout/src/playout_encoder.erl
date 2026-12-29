@@ -96,6 +96,13 @@ handle_cast({feeding, false}, #state{mix = #{limit := Limit} = Mix} = S) when Li
     %% the held ending and return to normal silence production.
     Ref = erlang:start_timer(300, self(), drain),
     {noreply, S#state{fed = true, mix = playout_mix:boundary(Mix), drain = Ref}, ?TICK_MS};
+handle_cast({feeding, true}, #state{drain = Previous} = S) when is_reference(Previous) ->
+    %% The queue found another track. FFmpeg can take longer than the
+    %% empty-queue grace period to produce its first PCM block. Keep the
+    %% ending until then, with a bounded wait for a stalled decoder.
+    _ = erlang:cancel_timer(Previous),
+    Ref = erlang:start_timer(1500, self(), drain),
+    {noreply, S#state{fed = true, drain = Ref}, ?TICK_MS};
 handle_cast({feeding, On}, S) ->
     {noreply, S#state{fed = On}, ?TICK_MS};
 handle_cast(discard_tail, #state{mix = Mix} = S) ->
@@ -132,8 +139,11 @@ code_change(_OldVsn, S, _Extra) -> {ok, S}.
 
 feed(_, <<>>) -> ok;
 feed(Port, Bytes) ->
-    try port_command(Port, Bytes, [nosuspend]), ok
-    catch error:_ -> ok end.
+    %% A decoder reads ahead at a track boundary. Wait for FFmpeg to
+    %% accept each block: nosuspend can return false on a full pipe
+    %% and silently shorten the overlap if the block is discarded.
+    true = port_command(Port, Bytes),
+    ok.
 
 %% One tick of zero PCM.
 silence() ->

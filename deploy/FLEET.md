@@ -158,8 +158,10 @@ dynamic normalization on the continuous encoder. Both default to zero.
 The fade accepts 0–2000 ms. Enable it only with an FFmpeg build supporting
 `-readrate_initial_burst`. Dynamic normalization adds processing delay.
 This version changes encoder state and requires a fresh release install.
-If a decoder fails or the next track opens slowly, the encoder releases
-the held ending and returns to silence. The offline renderer is useful for
+When the queue is empty the encoder releases the ending after 300 ms.
+If the next decoder starts, the encoder allows up to 1.5 seconds for
+its first audio block before releasing the ending and returning to silence.
+The offline renderer is useful for
 a fixed, reproducible program with integrated loudness targeting.
 
 To stage media, mount a shared volume accessible to the standby. Use

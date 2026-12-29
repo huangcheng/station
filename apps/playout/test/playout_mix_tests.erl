@@ -49,6 +49,10 @@ capture(Pid, Path) ->
     send_pcm(Pid, Tone(1)),
     playout_encoder:idle(Pid),
     playout_encoder:feeding(Pid, true),
+    %% An active decoder may need longer than the 300 ms empty-queue
+    %% grace period to deliver its first samples on Linux.
+    ok = gen_server:call(Pid, ticks),
+    timer:sleep(500),
     send_pcm(Pid, Tone(-1)),
     playout_encoder:idle(Pid),
     Bytes = collect(<<>>, erlang:monotonic_time(millisecond) + 2000),
@@ -60,12 +64,14 @@ capture(Pid, Path) ->
     PCM = decoded(Port, <<>>),
     ?assert(rms(PCM, 550) > 4000),
     ?assert(rms(PCM, 805) < 2200),
-    ?assert(rms(PCM, 1100) > 4000).
+    ?assert(rms(PCM, 1100) > 4000),
+    ?assert(rms(PCM, 1550) > 4000).
 
 send_pcm(_, <<>>) -> ok;
 send_pcm(Pid, <<Block:4410/binary, Rest/binary>>) ->
+    %% Send a burst as the live decoder does when reading ahead. A busy
+    %% FFmpeg pipe must not shorten either track or move the fade point.
     playout_encoder:pcm(Pid, Block),
-    timer:sleep(4),
     send_pcm(Pid, Rest).
 
 collect(Acc, Until) ->
