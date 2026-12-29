@@ -474,7 +474,8 @@ await(F, Expected, Tries) ->
 %% from a test module is not in the peer's code.
 -spec notify_probe(pid()) -> ok.
 notify_probe(Test) ->
-    receive M -> Test ! {probe_got, M} end.
+    receive M -> Test ! {probe_got, M} end,
+    ok.
 
 -spec ensure_distribution() -> ok | no_return().
 ensure_distribution() ->
