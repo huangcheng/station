@@ -52,7 +52,6 @@ afterEach(() => vi.unstubAllGlobals())
 describe("broadcast studio", () => {
   it("keeps controls usable without WebGL and sends skips only to the selected playing playlist", async () => {
     const { api, user } = setup()
-    await user.click(await screen.findByRole("link", { name: "Open studio" }))
     expect(await screen.findByText(/3D view unavailable/)).toBeVisible()
     expect(await screen.findByRole("heading", { name: "First track" })).toBeVisible()
     expect(screen.getByText(/9 listening/)).toBeVisible()
@@ -67,7 +66,6 @@ describe("broadcast studio", () => {
 
   it("opens the mount only on request and disconnects on a channel change and exit", async () => {
     const { api, user, audio } = setup()
-    await user.click(await screen.findByRole("link", { name: "Open studio" }))
     const listen = await screen.findByRole("button", { name: "Listen" })
     expect(audio.play).not.toHaveBeenCalled()
     await user.click(listen)
@@ -88,7 +86,6 @@ describe("broadcast studio", () => {
   it("releases an unplayable stream and allows a fresh retry without affecting the broadcast", async () => {
     const { api, user, audio } = setup()
     audio.play.mockRejectedValueOnce(new Error("Unsupported stream"))
-    await user.click(await screen.findByRole("link", { name: "Open studio" }))
     await user.click(await screen.findByRole("button", { name: "Listen" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be played")
     expect(audio.removeAttribute).toHaveBeenCalledWith("src")

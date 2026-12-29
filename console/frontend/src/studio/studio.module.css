@@ -300,3 +300,9 @@
     top: 250px;
   }
 }
+@media (max-width: 390px) {
+  .brand em { display: none; }
+  .pill { padding-inline: 11px; }
+  .buttons button { padding-inline: 8px; }
+}
+.scene:focus-visible { outline: 2px solid #ffac79; outline-offset: -4px; }

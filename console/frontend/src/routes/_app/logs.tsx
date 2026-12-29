@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { createFileRoute } from "@tanstack/react-router"
 
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ErrorFlash, EmptyState, Layout, Loading } from "@/components/shell"
 import { LogTable } from "@/components/log-table"
-import { useSession } from "@/session"
-import { ApiError } from "@/api"
+import { useStationQuery } from "@/hooks/use-station-query"
 import type { LogLine } from "@/lib/types"
 
 export const Route = createFileRoute("/_app/logs")({ component: LogsPage })
@@ -16,37 +16,24 @@ const LEVELS = ["ALL", "INFO", "WARN", "ERROR", "DEBUG"] as const
 
 /** Observe › Logs: the station's error log, newest first. */
 export function LogsPage() {
-  const { get } = useSession()
-  const [lines, setLines] = useState<LogLine[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState("")
   const [level, setLevel] = useState<(typeof LEVELS)[number]>("ALL")
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async () => {
-      if (document.hidden) return schedule()
-      const params = new URLSearchParams({ limit: "200" })
-      if (q.trim()) params.set("q", q.trim())
-      if (level !== "ALL") params.set("level", level)
-      try {
-        setLines(await get<LogLine[]>(`/api/logs?${params}`))
-        setError(null)
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : "The station cannot be reached.")
-      }
-      schedule()
-    }
-    const schedule = () => { timer = setTimeout(() => void load(), REFRESH_MS) }
-    void load()
-    return () => { if (timer) clearTimeout(timer) }
-  }, [q, level, get])
+  const [paused, setPaused] = useState(false)
+  const params = new URLSearchParams({ limit: "200" })
+  if (q.trim()) params.set("q", q.trim())
+  if (level !== "ALL") params.set("level", level)
+  const { data: lines, error } = useStationQuery<LogLine[]>(`/api/logs?${params}`, {
+    intervalMs: REFRESH_MS,
+    pauseWhenHidden: true,
+    paused,
+  })
 
   return (
-    <Layout title="Logs" group="Observe" description="The station's error log, newest first. Refreshed while the page is in view.">
+    <Layout title="Logs" group="Observe" description="Latest 200 entries, newest first. Pause updates to inspect a message.">
       <div className="flex flex-wrap items-center gap-2">
-        <Input className="max-w-sm" aria-label="Search the log" placeholder="Search the log" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Select value={level} onValueChange={(v) => setLevel(v as (typeof LEVELS)[number])}>
+        <Input className="max-w-sm" aria-label="Search the log" placeholder="Search the log" value={q} onChange={(e) => { setPaused(false); setQ(e.target.value) }} />
+        <Select value={level} onValueChange={(v) => { setPaused(false); setLevel(v as (typeof LEVELS)[number]) }}>
           <SelectTrigger className="w-36" aria-label="Level">
             <SelectValue />
           </SelectTrigger>
@@ -56,6 +43,7 @@ export function LogsPage() {
             ))}
           </SelectContent>
         </Select>
+        <Button variant="outline" disabled={!lines} onClick={() => setPaused(!paused)}>{paused ? "Resume updates" : "Pause updates"}</Button>
       </div>
       {error && <ErrorFlash message={error} />}
       {!error && lines === null && <Loading />}

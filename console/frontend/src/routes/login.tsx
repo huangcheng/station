@@ -57,26 +57,22 @@ export function LoginPage() {
 
   return (
     <main className="grid min-h-svh lg:grid-cols-[1.1fr_1fr]">
-      <section className="relative hidden flex-col justify-between overflow-hidden bg-sidebar p-10 text-sidebar-foreground lg:flex">
+      <section className="studio-cover relative hidden flex-col justify-between overflow-hidden bg-sidebar p-10 text-sidebar-foreground lg:flex">
         <div className="flex items-center gap-3">
           <span className="grid size-11 place-items-center rounded-[14px] bg-sidebar-primary text-sidebar-primary-foreground ring-1 ring-sidebar-border">
             <Radio className="size-5" aria-hidden />
           </span>
           <div className="flex flex-col gap-1">
             <span className="text-[21px] leading-none font-semibold tracking-[-0.045em]">Station</span>
-            <span className="font-mono text-[9px] tracking-[0.12em] text-sidebar-foreground/55 uppercase">console</span>
+            <span className="font-mono text-xs tracking-[0.12em] text-sidebar-foreground/55 uppercase">console</span>
           </div>
         </div>
         <div>
-          <h1 className="max-w-[16ch] text-[clamp(2.25rem,3.4vw,3rem)] leading-[1.03] font-semibold tracking-[-0.057em] text-balance">
-            What is on air, and what plays next.
-          </h1>
-          <p className="mt-4 max-w-[46ch] text-sm leading-6 text-sidebar-foreground/70">
-            The station&apos;s playlists, its library and its log, from one place. The console asks the
-            station; the station does the work.
-          </p>
+          <div className="dial" aria-hidden />
+          <h1 className="mt-8 font-serif text-6xl tracking-tight">Station FM</h1>
+          <p className="mt-3 text-sidebar-foreground/80">Broadcast studio &amp; channel management</p>
         </div>
-        <p className="font-mono text-[9px] tracking-[0.13em] text-sidebar-foreground/45 uppercase">Control plane</p>
+        <span className="text-xs uppercase tracking-widest text-sidebar-foreground/75">Operator access</span>
       </section>
 
       <section className="flex flex-col justify-center gap-6 p-6 sm:p-10">
@@ -91,10 +87,10 @@ export function LoginPage() {
             {theme === "light" ? <Moon className="size-4" /> : <Sun className="size-4" />}
           </Button>
         </div>
-        <form onSubmit={submit} className="mx-auto flex w-full max-w-sm flex-col gap-5">
+        <form onSubmit={submit} className="mx-auto flex w-full max-w-sm flex-col gap-5 rounded-2xl border bg-card p-6 shadow-sm">
           <div className="flex flex-col gap-1.5">
             <h2 className="text-2xl font-semibold tracking-[-0.04em]">Sign in</h2>
-            <p className="text-sm text-muted-foreground">With the station&apos;s admin password.</p>
+            <p className="text-sm text-muted-foreground">Use your station operator credentials.</p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="username">Username</Label>

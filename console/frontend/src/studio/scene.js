@@ -55,7 +55,10 @@ export function createStudio(container, actions) {
   let vistaDirty = true
   scene.fog = new THREE.FogExp2("#b7b6a6", 0.006)
   const renderer = new THREE.WebGLRenderer({ powerPreference: "high-performance" })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.65))
+  const gl = renderer.getContext()
+  const info = gl.getExtension("WEBGL_debug_renderer_info")
+  const software = info && /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+  renderer.setPixelRatio(software ? 0.6 : Math.min(window.devicePixelRatio, 1.65))
   renderer.shadowMap.enabled = true
   // Refresh static room shadows only when the sun moves.
   renderer.shadowMap.autoUpdate = false
@@ -75,11 +78,12 @@ export function createStudio(container, actions) {
   // The composer renders offscreen, so antialias its target directly.
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
-    samples: Math.min(window.devicePixelRatio > 1.5 ? 2 : 4, renderer.capabilities.maxSamples),
+    samples: software ? 0 : Math.min(window.devicePixelRatio > 1.5 ? 2 : 4, renderer.capabilities.maxSamples),
   })
   const composer = new EffectComposer(renderer, target)
   composer.addPass(new RenderPass(scene, camera))
   const bloom = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.22, 0.52, 1.05)
+  bloom.enabled = !software
   composer.addPass(bloom)
   composer.addPass(new OutputPass())
   const controls = new OrbitControls(camera, renderer.domElement)
@@ -564,7 +568,7 @@ export function createStudio(container, actions) {
   sunlight.position.set(-2.4, 5.6, -12)
   sunlight.target.position.set(2, 0, 3)
   sunlight.castShadow = true
-  sunlight.shadow.mapSize.set(2048, 2048)
+  sunlight.shadow.mapSize.setScalar(software ? 512 : 2048)
   Object.assign(sunlight.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 42 })
   sunlight.shadow.bias = -0.0003
   sunlight.shadow.normalBias = 0.025
@@ -599,11 +603,12 @@ export function createStudio(container, actions) {
     map: wood,
     color: "#d5ab89",
     roughness: 0.37,
-    envMap: reflection.texture,
+    envMap: software ? null : reflection.texture,
     envMapIntensity: 0.48,
   })
   probe.position.set(1.77, 2.18, -0.18)
   function reflectRoom() {
+    if (software) return
     desk.visible = windowView.visible = false
     scene.add(sky, buildings)
     probe.update(renderer, scene)
@@ -1580,6 +1585,7 @@ export function createStudio(container, actions) {
     if (paused) draw()
   }
   function changeLighting(value) {
+    if (value === mode) return
     const id = ++request
     mode = value
     coordinates = null
@@ -1664,7 +1670,14 @@ export function createStudio(container, actions) {
     if (portrait !== wasPortrait) moveCamera(viewingConsole, false)
     else draw()
   }
+  // Coalesce initial resize, light, camera and channel updates into one frame.
+  let pendingDraw = 0
   function draw() {
+    if (disposed || pendingDraw) return
+    pendingDraw = requestAnimationFrame(renderScene)
+  }
+  function renderScene() {
+    pendingDraw = 0
     if (disposed) return
     if (vistaDirty) {
       renderer.setRenderTarget(vista)
@@ -1769,6 +1782,7 @@ export function createStudio(container, actions) {
     renderer.domElement.removeEventListener("pointerup", finishTap)
     for (const batch of [buildings, knobs, caps, faders, marks]) batch.dispose()
     disposed = true
+    cancelAnimationFrame(pendingDraw)
     if (frameId) cancelAnimationFrame(frameId)
     window.removeEventListener("resize", resize)
     document.removeEventListener("visibilitychange", onVisibility)

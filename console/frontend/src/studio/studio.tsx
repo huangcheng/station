@@ -1,3 +1,4 @@
+import { STATUS_HASH, StudioMenu } from "@/components/navigation"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowLeft,
@@ -11,91 +12,29 @@ import {
   SkipForward,
   Square,
 } from "lucide-react"
-import { useEffect, useEffectEvent, useRef, useState } from "react"
-import type { Playlist } from "@/lib/types"
+import { useState } from "react"
+import type { Broadcast } from "@/hooks/use-broadcast"
 import { since } from "@/lib/format"
-import type { StudioScene } from "./scene"
+import { useStudioScene } from "./use-studio-scene"
 import { useMonitor } from "./use-monitor"
 import styles from "./studio.module.css"
 
-interface StudioProps {
-  playlists: Playlist[] | null
-  error: string | null
-  skipError: string | null
-  skipping: string | null
-  onSkip(name: string): Promise<void>
-}
-
-export function Studio({ playlists, error, skipError, skipping, onSkip }: StudioProps) {
+export function Studio({ playlists, error, skipError, skipping, onSkip }: Broadcast) {
   const [selected, setSelected] = useState("")
   const channels = playlists ?? []
   const current =
     channels.find((p) => p.name === selected) ?? channels.find((p) => p.status === "playing") ?? channels[0]
   const onAir = !error && current?.status === "playing"
   const monitor = useMonitor(onAir ? current.mount : null)
-  const sceneRoot = useRef<HTMLDivElement>(null)
-  const [scene, setScene] = useState<StudioScene | null>(null)
-  const [fallback, setFallback] = useState(() => !window.WebGL2RenderingContext)
-  const [light, setLight] = useState("clock")
-  const [phase, setPhase] = useState("")
-  const [locationFailed, setLocationFailed] = useState(false)
-  const [paused, setPaused] = useState(
-    () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true,
-  )
-
-  const listen = useEffectEvent(() => monitor.toggle())
-  const next = useEffectEvent(() => {
-    if (channels.length > 1) setSelected(channels[(channels.indexOf(current) + 1) % channels.length].name)
-  })
-
-  useEffect(() => {
-    const preference = window.matchMedia?.("(prefers-reduced-motion: reduce)")
-    const reduce = () => {
-      if (preference?.matches) setPaused(true)
-    }
-    preference?.addEventListener("change", reduce)
-    return () => preference?.removeEventListener("change", reduce)
-  }, [])
-
-  useEffect(() => {
-    const root = sceneRoot.current!
-    if (!window.WebGL2RenderingContext) return
-    let cancelled = false
-    let studio: StudioScene | undefined
-    function unavailable() {
-      if (cancelled) return
-      studio?.dispose()
-      studio = undefined
-      root.replaceChildren()
-      setScene(null)
-      setFallback(true)
-    }
-    void import("./scene")
-      .then(({ createStudio }) => {
-        if (cancelled) return
-        studio = createStudio(root, {
-          listen,
-          next,
-          level: monitor.level,
-          phase: setPhase,
-          unavailable,
-          locationUnavailable() {
-            setLight("clock")
-            setLocationFailed(true)
-          },
-        })
-        setScene(studio)
-      })
-      .catch(unavailable)
-    return () => {
-      cancelled = true
-      studio?.dispose()
-    }
-  }, [monitor.level])
-
-  useEffect(() => scene?.updateBroadcast(error ? null : (current ?? null)), [scene, current, error])
-  useEffect(() => scene?.setPaused(paused), [scene, paused])
-  useEffect(() => scene?.changeLighting(light), [scene, light])
+  const { sceneRoot, scene, fallback, light, changeLight, phase, locationFailed, paused, setPaused } =
+    useStudioScene({
+      channel: error ? null : (current ?? null),
+      level: monitor.level,
+      onListen: monitor.toggle,
+      onNext() {
+        if (channels.length > 1) setSelected(channels[(channels.indexOf(current) + 1) % channels.length].name)
+      },
+    })
 
   const message =
     error ??
@@ -120,9 +59,12 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Studio
           STATION <em>FM</em>
         </div>
         <span className={styles.chapter}>Broadcast studio</span>
-        <Link to="/" hash="" activeOptions={{ includeHash: true }} className={styles.pill}>
-          <ArrowLeft size={15} /> Status
-        </Link>
+        <div className="flex gap-2">
+          <Link to="/" hash={STATUS_HASH} activeOptions={{ includeHash: true }} className={styles.pill}>
+            <ArrowLeft size={15} /> Status
+          </Link>
+          <StudioMenu className={styles.pill} />
+        </div>
       </header>
       {scene && (
         <>
@@ -132,10 +74,7 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Studio
             <select
               aria-label="Studio lighting"
               value={light}
-              onChange={(e) => {
-                setLocationFailed(false)
-                setLight(e.target.value)
-              }}
+              onChange={(e) => changeLight(e.target.value)}
             >
               <option value="clock">Follow local clock</option>
               <option value="solar">Use location for sunrise and sunset</option>
@@ -217,6 +156,7 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Studio
               : (current?.now?.title ?? current?.name ?? "No playlists yet")}
         </h1>
         <p>{!error && current?.now && (current.now.artist ?? "Unknown artist")}</p>
+        {!error && playlists?.length === 0 && <Link className={styles.pill} to="/playlists/$name" params={{ name: "new" }}>Create first playlist</Link>}
         {current && (
           <div className={styles.buttons}>
             <button disabled={!onAir} onClick={monitor.toggle}>
