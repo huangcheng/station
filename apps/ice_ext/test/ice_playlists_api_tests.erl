@@ -11,6 +11,7 @@
 %% eunit's default five seconds, and naming each here runs it once.
 api_test_() ->
     [     {timeout, 20, {"unauthorized on every route", fun unauthorized_on_every_route/0}},
+     {timeout, 20, {"peer removal persists until restored", fun peer_removal/0}},
      {timeout, 20, {"create conflict and get", fun create_conflict_and_get/0}},
      {timeout, 20, {"invalid name", fun invalid_name/0}},
      {timeout, 20, {"library values", fun library_values/0}},
@@ -40,6 +41,44 @@ unauthorized_on_every_route() ->
         ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node">>, Network)),
         ?assert(is_integer(maps:get(<<"memory_bytes">>, Network))),
         ?assertEqual([], ice_playlists_store:list())
+    end).
+
+peer_removal() ->
+    with_api(fun(Port) ->
+        Name = <<"retired@localhost">>,
+        Path = "/network/membership",
+        Policy = #{<<"node">> => Name, <<"removed">> => true},
+        Write = fun(P) -> req(Port, "PUT", Path, json:encode(P), token()) end,
+        ok = ice_cluster:set_nodes([]),
+        {ok, Cluster} = ice_cluster:start_link(),
+        File = filename:join(ice_library:dir(), "station-removed.json"),
+        try
+            ok = ice_cluster:set_nodes([binary_to_list(Name)]),
+            ?assertMatch({401, _}, req(Port, "PUT", Path, json:encode(Policy), "")),
+            ?assertMatch({400, _}, Write(Policy#{<<"node">> => atom_to_binary(node(), utf8)})),
+            ?assertMatch({400, _}, Write(Policy#{<<"node">> => <<"bad">>})),
+            ?assertEqual([binary_to_list(Name)], ice_cluster:configured_nodes()),
+            ?assertEqual({200, Policy}, Write(Policy)),
+            {ok, Data} = file:read_file(File),
+            ?assertEqual([Name], json:decode(Data)),
+            persistent_term:erase(ice_peer_policy),
+            ok = ice_peer_policy:load(),
+            {200, Net} = req(Port, "GET", "/network", token()),
+            ?assertEqual([Name], maps:get(<<"removed">>, Net)),
+            ?assertNot(lists:any(fun(P) -> maps:get(<<"node">>, P) =:= Name end,
+                                 maps:get(<<"peers">>, Net))),
+            Restore = Policy#{<<"removed">> => false},
+            ?assertEqual({200, Restore}, Write(Restore)),
+            ?assertEqual([binary_to_list(Name)], ice_cluster:configured_nodes()),
+            ?assertEqual(Cluster, whereis(ice_cluster))
+        after
+            ok = ice_cluster:set_nodes([]),
+            %% Shutdown propagates to the linked registry and pg scope.
+            unlink(Cluster),
+            gen_server:stop(Cluster, shutdown, infinity),
+            persistent_term:erase(ice_peer_policy),
+            file:delete(File)
+        end
     end).
 
 create_conflict_and_get() ->
@@ -349,7 +388,7 @@ with_api(Fun) ->
 with_api(Fun, Extra) ->
     application:load(ice_ext),
     {ok, _} = ice_config:load(ice_test_helpers:write_config([])),
-    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-api-" ++
+    Dir = filename:join(os:getenv("TMPDIR", "/tmp"), "playlists-api-" ++ os:getpid() ++ "-" ++
                         integer_to_list(erlang:unique_integer([positive, monotonic]))),
     ok = ice_playlists_schema:migrate(Dir),
     ok = ice_playlists_store:clear(),

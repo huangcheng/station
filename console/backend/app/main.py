@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .state import State
-from . import cluster, operations, imports, telemetry
+from . import cluster, operations, imports, telemetry, fleet, monitor, routing
 from .auth import Auth, clear_cookie, set_cookie, station_error
 from .proxy import router as proxy_router
 from .config import Settings
@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
     app = FastAPI(lifespan=operations.lifespan, title="station console", docs_url=None, redoc_url=None)
     app.state.settings = settings
     app.state.store = State(settings.database)
+    app.state.membership_lock = asyncio.Lock()
     app.state.program_lock = asyncio.Lock()
     app.state.program_status = "Disabled"
     # Telemetry first: the httpx instrumentation wraps the client class
@@ -66,6 +67,13 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
     app.include_router(proxy_router)
     app.include_router(cluster.operator)
     app.include_router(cluster.agent)
+    app.state.routes = []
+    app.state.route_network = {}
+    app.state.route_seen = 0
+    app.include_router(fleet.router)
+    app.include_router(monitor.router)
+    app.include_router(routing.operator)
+    app.include_router(routing.router)
     app.include_router(operations.router)
     app.include_router(imports.router)
 

@@ -8,6 +8,13 @@ import unittest
 
 
 class RenderTest(unittest.TestCase):
+    def test_identification_intervals(self):
+        sequence = runpy.run_path(str(Path(__file__).with_name("render-program.py")))["sequence"]
+        self.assertEqual(sequence(["a", "b", "c"], "id", 2, "news"), ["news", "id", "a", "b", "id", "c"])
+        self.assertEqual(sequence(["a", "b"]), ["a", "b"])
+        with self.assertRaises(ValueError):
+            sequence(["a"], "id", 0)
+
     def test_program_audio(self):
         render = runpy.run_path(str(Path(__file__).with_name("render-program.py")))["render"]
         with tempfile.TemporaryDirectory() as directory:

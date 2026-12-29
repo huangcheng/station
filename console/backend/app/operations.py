@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, suppress
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
+from . import monitor, routing
 from .program import current, guide
 from .auth import Session
 
@@ -92,12 +93,23 @@ async def reconcile(state, schedule, now):
 
 
 async def observe(state):
+    next_program = 0
     while True:
         try:
             snapshot = (await state.station.get("/network")).raise_for_status().json()
+            if not isinstance(snapshot, dict) or not isinstance(snapshot.get("mounts"), list):
+                snapshot = {}
         except (httpx.HTTPError, ValueError):
             snapshot = {}
+        if snapshot.get("node"):
+            routing.refresh(state, snapshot)
+        elif time.time()-state.route_seen >= 90:
+            routing.refresh(state, {})
+        if time.monotonic() < next_program:
+            await asyncio.sleep(5)
+            continue
         state.store.sample(snapshot, int(time.time()))
+        next_program = time.monotonic()+30
         async with state.program_lock:
             value = state.store.schedule()
             if value and value.get("enabled"):
@@ -106,18 +118,21 @@ async def observe(state):
                 except (httpx.HTTPError, ValueError, KeyError, TypeError):
                     state.program_status = "Selection failed · retrying"
                     logger.warning("Scheduled playlist update failed")
-        await asyncio.sleep(30)
+        await asyncio.sleep(5)
 
 
 @asynccontextmanager
 async def lifespan(app):
     state = app.state
-    task = asyncio.create_task(observe(state)) if state.settings.database != ":memory:" else None
+    tasks = []
+    if state.settings.database != ":memory:":
+        tasks = [asyncio.create_task(observe(state)), asyncio.create_task(monitor.watch(state))]
     try:
         yield
     finally:
-        if task:
+        for task in tasks:
             task.cancel()
+        for task in tasks:
             with suppress(asyncio.CancelledError):
                 await task
         await state.station.close()

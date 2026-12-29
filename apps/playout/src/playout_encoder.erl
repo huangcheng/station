@@ -19,7 +19,9 @@
     port :: port() | undefined,
     subscribers = [] :: [pid()],
     %% true while a decoder is feeding PCM; then no silence is mixed in.
-    fed = false :: boolean()
+    fed = false :: boolean(),
+    mix :: map(),
+    drain = undefined :: reference() | undefined
 }).
 
 -spec start_link() -> {ok, pid()} | {error, term()}.
@@ -71,7 +73,7 @@ init([]) ->
     Bitrate = playout_env:get(bitrate, 192),
     case playout_audio:open_encoder(Bitrate) of
         {ok, Port} ->
-            {ok, #state{port = Port}, ?TICK_MS};
+            {ok, #state{port = Port, mix = playout_mix:new(playout_env:get(crossfade_ms, 0))}, ?TICK_MS};
         {error, Reason} ->
             {stop, {encoder_failed, Reason}}
     end.
@@ -86,12 +88,25 @@ handle_cast({subscribe, Pid}, #state{subscribers = Subs} = S) ->
     erlang:monitor(process, Pid),
     {noreply, S#state{subscribers = lists:usort([Pid | Subs])}, ?TICK_MS};
 handle_cast({pcm, Bytes}, #state{port = Port} = S) ->
-    ok = feed(Port, Bytes),
-    {noreply, S#state{fed = true}, ?TICK_MS};
+    {Output, Next} = playout_mix:push(Bytes, S#state.mix),
+    ok = feed(Port, Output),
+    {noreply, S#state{fed = true, mix = Next, drain = undefined}, ?TICK_MS};
+handle_cast({feeding, false}, #state{mix = #{limit := Limit} = Mix} = S) when Limit > 0 ->
+    %% Give the next decoder time to open. If the queue empties, release
+    %% the held ending and return to normal silence production.
+    Ref = erlang:start_timer(300, self(), drain),
+    {noreply, S#state{fed = true, mix = playout_mix:boundary(Mix), drain = Ref}, ?TICK_MS};
 handle_cast({feeding, On}, S) ->
     {noreply, S#state{fed = On}, ?TICK_MS};
+handle_cast(discard_tail, #state{mix = Mix} = S) ->
+    {_, Cleared} = playout_mix:flush(Mix),
+    {noreply, S#state{mix = Cleared, drain = undefined}, ?TICK_MS};
 handle_cast(_Msg, S) -> {noreply, S, ?TICK_MS}.
 
+handle_info({timeout, Ref, drain}, #state{drain = Ref, port = Port, mix = Mix} = S) ->
+    {Ending, Cleared} = playout_mix:flush(Mix),
+    ok = feed(Port, Ending),
+    {noreply, S#state{mix = Cleared, fed = false, drain = undefined}, ?TICK_MS};
 handle_info(timeout, #state{port = Port, fed = Fed} = S) ->
     %% The decoder paces itself in real time; when it is not running,
     %% keep the stream alive with zero PCM at the same rate.
@@ -115,6 +130,7 @@ terminate(_Reason, #state{port = Port}) ->
 
 code_change(_OldVsn, S, _Extra) -> {ok, S}.
 
+feed(_, <<>>) -> ok;
 feed(Port, Bytes) ->
     try port_command(Port, Bytes, [nosuspend]), ok
     catch error:_ -> ok end.

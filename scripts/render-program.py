@@ -7,6 +7,17 @@ import subprocess
 import tempfile
 
 
+def sequence(recordings, station_id=None, every=3, announcement=None):
+    if every < 1:
+        raise ValueError("The station ID interval must be positive")
+    result = [announcement] if announcement else []
+    for index, recording in enumerate(recordings):
+        if station_id and index % every == 0:
+            result.append(station_id)
+        result.append(recording)
+    return result
+
+
 def render(recordings, output, seconds, title):
     if not 0.1 <= seconds <= 15 or len(recordings) < 2:
         raise ValueError("Choose at least two recordings and a 0.1–15 second crossfade")
@@ -44,5 +55,9 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--title", required=True)
     parser.add_argument("--fade", type=float, default=2)
+    parser.add_argument("--station-id", type=Path, help="Insert a recorded ID before each group of tracks")
+    parser.add_argument("--every", type=int, default=3, help="Number of recordings between station IDs")
+    parser.add_argument("--announcement", type=Path, help="Open with this recorded announcement")
     args = parser.parse_args()
-    render(args.recordings, args.output, args.fade, args.title)
+    inputs = sequence(args.recordings, args.station_id, args.every, args.announcement)
+    render(inputs, args.output, args.fade, args.title)

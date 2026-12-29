@@ -74,6 +74,7 @@ it("plays without a session or WebGL and closes the old stream on a channel swit
   expect(screen.queryByText("Skip for everyone")).toBeNull()
   await user.click(screen.getByText("Stop"))
   await waitFor(() => expect(closed).toEqual(opened))
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher).toHaveBeenCalledWith("/api/channels", expect.objectContaining({ credentials: "omit" }))
   expect(fetcher).toHaveBeenCalledWith("/status-json.xsl", expect.objectContaining({ credentials: "omit" }))
 })

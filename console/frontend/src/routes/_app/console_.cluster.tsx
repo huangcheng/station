@@ -68,6 +68,9 @@ const eventLabels: Record<string, string> = {
   expired: "Invitation expired",
   approve: "Membership approved",
   revoke: "Access revoked",
+  cancel: "Invitation canceled",
+  remove: "Node removed",
+  forget: "Invitation record removed",
   drain: "Drain requested",
   resume: "Resume requested",
 }
@@ -80,10 +83,15 @@ function ClusterPage() {
     intervalMs: 5000,
     pauseWhenHidden: true,
   })
+  const [removal, setRemoval] = useState<Removal | null>(null)
+  const [notice, setNotice] = useState("")
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const network = data?.network
   const others = network?.peers.filter((p) => !data?.members.some((m) => m.node === p.node)) ?? []
-  const invite = (node = "", role: Role = "edge") => setPrompt({ invite: node, role })
+  const invite = (node = "", role: Role = "edge") => {
+    setNotice("")
+    setPrompt({ invite: node, role })
+  }
   return (
     <Layout
       group="System"
@@ -91,6 +99,9 @@ function ClusterPage() {
       description="Manage cluster nodes and inspect their connection to the station. Updates every five seconds."
       actions={
         <>
+          <Link to="/console/fleet" className="text-sm font-medium text-link">
+            Fleet topology
+          </Link>
           <Button variant="outline" size="icon" aria-label="Refresh cluster" onClick={refresh}>
             <RefreshCw />
           </Button>
@@ -101,6 +112,11 @@ function ClusterPage() {
         </>
       }
     >
+      {notice && (
+        <p role="status" className="text-sm text-success break-all">
+          {notice}
+        </p>
+      )}
       {error ? (
         <ErrorFlash message={error} />
       ) : !data ? (
@@ -151,7 +167,13 @@ function ClusterPage() {
                 </div>
               )}
               {data.members.map((m) => (
-                <MemberRow key={m.id} member={m} network={data.network} open={setPrompt} />
+                <MemberRow
+                  key={m.id}
+                  member={m}
+                  network={data.network}
+                  open={setPrompt}
+                  remove={setRemoval}
+                />
               ))}
             </div>
           </section>
@@ -183,6 +205,7 @@ function ClusterPage() {
                       >
                         Invite
                       </Button>
+                      <RemoveButton node={p.node} network={data.network} open={setRemoval} />
                     </div>
                   )
                 })}
@@ -212,6 +235,21 @@ function ClusterPage() {
           </section>
         </>
       )}
+      {removal && (
+        <RemovalDialog
+          target={removal}
+          unavailable={!!error || !network}
+          close={() => setRemoval(null)}
+          done={() => {
+            setNotice(
+              removal.node +
+                (removal.record_only ? " invitation record removed." : " removed from the fleet."),
+            )
+            setRemoval(null)
+            void refresh()
+          }}
+        />
+      )}
       {prompt && (
         <MembershipDialog
           prompt={prompt}
@@ -238,7 +276,13 @@ function Connection({ connected }: { connected?: boolean }) {
   )
 }
 
+function canceled(m: Member) {
+  // Revision 1 is the invitation. A direct revocation at revision 2 predates any claim.
+  return m.phase === "revoked" && m.revision === 2
+}
+
 function membershipLabel(m: Member) {
+  if (canceled(m)) return "Invitation canceled"
   if (m.phase === "pending") return "Pending approval"
   if (m.phase === "active" && (!m.fresh || m.mode !== "active")) return "Approved"
   if (m.phase === "draining") {
@@ -252,7 +296,9 @@ function MemberRow({
   member: m,
   network,
   open,
+  remove,
 }: {
+  remove: (target: Removal) => void
   member: Member
   network: Overview["network"]
   open: (prompt: Prompt) => void
@@ -273,7 +319,10 @@ function MemberRow({
           >
             {membershipLabel(m)}
           </span>
-          <span className="text-xs capitalize text-muted-foreground">{m.role}</span>
+          <span className="text-xs capitalize text-muted-foreground">
+            {canceled(m) || m.phase === "expired" || m.phase === "invited" ? "Invited as " : ""}
+            {m.role}
+          </span>
           <Connection connected={connected} />
         </div>
         <div className="flex flex-wrap gap-2">
@@ -285,7 +334,7 @@ function MemberRow({
               className={action === "revoke" ? "text-destructive" : ""}
               onClick={() => open({ member: m, action })}
             >
-              {actions[action][0]}
+              {m.phase === "invited" ? "Cancel invitation" : actions[action][0]}
             </Button>
           ))}
           {!buttons.length && (
@@ -298,6 +347,7 @@ function MemberRow({
               Invite again
             </Button>
           )}
+          <RemoveButton node={m.node} member={m} network={network} open={remove} />
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground">
@@ -306,6 +356,12 @@ function MemberRow({
         )}
         {m.phase === "invited" ? (
           <span>Claim by {time(m.expires)}</span>
+        ) : canceled(m) ? (
+          <span>
+            {connected
+              ? "This peer connects independently. It never claimed the invitation."
+              : "This invitation was never claimed."}
+          </span>
         ) : m.phase === "revoked" ? (
           <span>
             {connected
@@ -336,6 +392,149 @@ function MemberRow({
   )
 }
 
+type Removal = {
+  node: string
+  member_id: number | null
+  revision: number | null
+  mounts: string[]
+  record_only: boolean
+  listeners: number | null
+}
+
+function RemoveButton({
+  node,
+  member,
+  network,
+  open,
+}: {
+  node: string
+  member?: Member
+  network: Overview["network"]
+  open: (target: Removal) => void
+}) {
+  const mounts = network?.mounts.filter((m) => m.owner === node).map((m) => m.mount) ?? []
+  const recordOnly =
+    !!network &&
+    !!member &&
+    (canceled(member) || member.phase === "expired" || member.phase === "invited") &&
+    !network.peers.some((p) => p.node === node) &&
+    !mounts.length
+  const label = recordOnly ? "Remove record" : "Remove node"
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="text-destructive"
+      disabled={!network || network.node === node}
+      aria-label={label + " " + node}
+      onClick={() =>
+        open({
+          node,
+          member_id: member?.id ?? null,
+          revision: member?.revision ?? null,
+          mounts,
+          record_only: recordOnly,
+          listeners: member?.fresh ? member.listeners : null,
+        })
+      }
+    >
+      {label}
+    </Button>
+  )
+}
+
+function RemovalDialog({
+  target,
+  unavailable,
+  close,
+  done,
+}: {
+  target: Removal
+  unavailable: boolean
+  close: () => void
+  done: () => void
+}) {
+  const { post } = useSession()
+  const [name, setName] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const { listeners, ...body } = target
+  const disabled = busy || unavailable || (!body.record_only && name !== body.node)
+  async function submit() {
+    if (disabled) return
+    setBusy(true)
+    setError("")
+    try {
+      await post("/api/cluster/remove", body)
+      done()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not remove this node.")
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close()
+      }}
+    >
+      <DialogContent
+        className="grid-cols-1"
+        showCloseButton={!busy}
+        title={body.record_only ? "Remove invitation record?" : "Remove node from fleet?"}
+        description={
+          body.record_only
+            ? "Discard the unused invitation and keep its activity history."
+            : "The gateway will disconnect this peer and stop retrying. Its agent will lose access. Rejoining requires a new invitation and approval."
+        }
+      >
+        <div className="rounded-lg bg-muted p-3 text-sm">
+          <p className="font-mono break-all select-all">{body.node}</p>
+          {!body.record_only && (
+            <>
+              <p className="mt-2">Local listeners · {listeners ?? "Unknown"}</p>
+              <p className="break-all">
+                Hosted mounts · {body.mounts.length ? body.mounts.join(", ") : "None observed"}
+              </p>
+            </>
+          )}
+        </div>
+        {!body.record_only && (
+          <>
+            <p className="text-sm text-warning">
+              Streams may stop or switch to a fallback. Drain traffic and move sources first if needed.
+            </p>
+            <p className="text-sm text-muted-foreground">
+              The host and its files stay in place. Retire the service and withdraw network access separately.
+            </p>
+            <label className="grid gap-2 text-sm font-medium">
+              Type the node name to confirm
+              <Input
+                autoComplete="off"
+                spellCheck={false}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {(error || unavailable) && (
+          <ErrorFlash message={error || "Refresh cluster data before continuing."} />
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="destructive" disabled={disabled} onClick={submit}>
+            {busy ? "Removing…" : body.record_only ? "Remove record" : "Remove node"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function MembershipDialog({
   prompt,
   close,
@@ -357,7 +556,8 @@ function MembershipDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [copy, setCopy] = useState("Copy token")
-  const label = change ? actions[change.action][0] : "Create invitation"
+  const cancelInvite = change?.member.phase === "invited"
+  const label = cancelInvite ? "Cancel invitation" : change ? actions[change.action][0] : "Create invitation"
   async function submit() {
     if (busy || unavailable || ticket) return
     setBusy(true)
@@ -388,12 +588,22 @@ function MembershipDialog({
       <DialogContent
         className="grid-cols-1"
         showCloseButton={!busy}
-        title={ticket ? "Invitation ready" : change ? label + " node?" : "Invite a node"}
+        title={
+          ticket
+            ? "Invitation ready"
+            : cancelInvite
+              ? "Cancel invitation?"
+              : change
+                ? label + " node?"
+                : "Invite a node"
+        }
         description={
           ticket
             ? "Share this single-use token privately. You can only see it once."
             : change
-              ? actions[change.action][1]
+              ? cancelInvite
+                ? "Invalidate the unused invitation. Any independent peer connection stays open."
+                : actions[change.action][1]
               : "Enter the exact Erlang node name. The node needs its own network access and distribution credentials."
         }
       >
@@ -451,7 +661,7 @@ function MembershipDialog({
                   <p className="text-sm">
                     <strong className="capitalize">{role}</strong> · {roles[role]}
                   </p>
-                  {role !== "edge" && change.action === "revoke" && (
+                  {!cancelInvite && role !== "edge" && change.action === "revoke" && (
                     <p className="text-sm text-warning">
                       Other nodes will lose access to this node’s sources.
                     </p>

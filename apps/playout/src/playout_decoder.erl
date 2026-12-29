@@ -68,7 +68,7 @@ handle_call(current, _From, S) -> {reply, maps:get(track, S), S};
 handle_call(_Request, _From, S) -> {reply, ok, S}.
 
 handle_cast(skip, S) ->
-    {stop, normal, S};
+    handle_info(skip, S);
 handle_cast(_Msg, S) -> {noreply, S}.
 
 %% ffmpeg's -re paces the output in real time, so data arrives at about
@@ -85,7 +85,11 @@ handle_info({Port, {exit_status, 0}}, #{port := Port} = S) ->
     {stop, normal, S};
 handle_info({Port, {exit_status, Status}}, #{port := Port} = S) ->
     {stop, {decoder_failed, {ffmpeg_exit, Status}}, S};
-handle_info(skip, S) ->
+handle_info(skip, #{encoder := Encoder} = S) ->
+    case playout_env:get(crossfade_ms, 0) of
+        0 -> ok;
+        _ -> gen_server:cast(Encoder, discard_tail)
+    end,
     {stop, normal, S};
 handle_info(_Info, S) ->
     {noreply, S}.

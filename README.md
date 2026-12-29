@@ -25,6 +25,12 @@ Use **System → Cluster** at `/console/cluster` to inspect connections and
 [manage origins, listener edges and hybrid nodes](deploy/README.md#managed-cluster-nodes).
 Enrollment is optional. Existing peers remain visible without an agent.
 
+Use [Fleet, Operations and Routing](deploy/FLEET.md) for node profiles,
+audio monitoring, incident history, regional edges, live DJ windows and
+standby selection. The public [availability view](deploy/FLEET.md#monitoring)
+reports observed checks. See the [verification record](docs/superpowers/plans/2026-12-30-fleet.md)
+for local evidence and the remaining live rehearsals.
+
 See [console setup](deploy/README.md#console-storage-and-accounts) for the
 DJ desk, observer access, authenticator codes and history. The
 [programming guide](deploy/README.md#programming) covers optional daily and
@@ -338,15 +344,20 @@ served, with the same stats and admin API, on every node.
 
 ```xml
 <cluster>
-    <node>b.radio.example.com</node>
-    <node>c.radio.example.com</node>
+    <node>station@b</node>
+    <node>station@c</node>
 </cluster>
 ```
 
 Each node needs a distinct, resolvable Erlang name and a distribution
 interface reachable by its peers. Nodes must share the Erlang cookie.
 Follow the [second-node guide](deploy/README.md#a-second-node) to configure
-the release. A node without `<cluster>` behaves as a single server.
+the release. A node without `<cluster>` initiates no peer connections.
+
+Operators can invite, approve, drain and remove nodes under **System →
+Cluster** in Station Console. [Removing a node](deploy/README.md#removing-a-node)
+disconnects it from the gateway and stops reconnect attempts. Retiring
+the host and withdrawing network access are separate steps.
 
 Shared across the cluster: the mount list (a listener, a fallback chain or an
 admin call on any node finds a mount wherever its source connected); each

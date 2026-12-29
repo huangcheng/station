@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { Layout, Loading, ErrorFlash } from "@/components/shell"
+import { useSession } from "@/session"
 import { useStationQuery } from "@/hooks/use-station-query"
 
 interface Snapshot {
@@ -13,6 +14,7 @@ interface Snapshot {
 export const Route = createFileRoute("/_app/console_/network")({ component: NetworkPage })
 
 function NetworkPage() {
+  const { observer, dj } = useSession()
   const { data, error } = useStationQuery<Snapshot>("/api/network", {
     intervalMs: 5000,
     pauseWhenHidden: true,
@@ -81,7 +83,14 @@ function NetworkPage() {
             )}
           </section>
           <section>
-            <h2 className="mb-3 text-lg font-semibold">Peers</h2>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">Peers</h2>
+              {!observer && !dj && (
+                <Link to="/console/cluster" className="text-sm font-medium text-link hover:underline">
+                  Manage cluster
+                </Link>
+              )}
+            </div>
             {!data.peers.length && <p>No peers configured or connected.</p>}
             {data.peers.map((p) => (
               <p className="flex flex-wrap justify-between gap-3 border-b py-3" key={p.node}>

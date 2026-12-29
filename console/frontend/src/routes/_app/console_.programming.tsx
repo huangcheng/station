@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
+import { WeekEditor } from "@/components/week-editor"
 import { Button } from "@/components/ui/button"
 import { Layout, ErrorFlash } from "@/components/shell"
 import { useStationQuery } from "@/hooks/use-station-query"
@@ -71,18 +72,17 @@ function Programming() {
             <p>Configure persistent console storage to enable programming.</p>
           ) : (
             <>
-              <p className="text-sm text-muted-foreground">
-                Use an existing playlist and local start times. Set “enabled” to true to run. Add “weekly”
-                with day keys such as “sat” to replace that day’s slots. Set “public” to true to share labels
-                and recent titles.
-              </p>
-              <textarea
-                aria-label="Schedule JSON"
-                spellCheck={false}
-                className="min-h-80 w-full rounded-lg border bg-background p-4 font-mono text-sm"
-                value={text}
-                onChange={(e) => setDraft(e.target.value)}
-              />
+              <WeekEditor text={text} update={setDraft} />
+              <details>
+                <summary className="mb-2 cursor-pointer text-sm">Advanced schedule JSON</summary>
+                <textarea
+                  aria-label="Schedule JSON"
+                  spellCheck={false}
+                  className="min-h-80 w-full rounded-lg border bg-background p-4 font-mono text-sm"
+                  value={text}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+              </details>
               <div className="flex items-center gap-3">
                 <Button disabled={busy} onClick={save}>
                   Save schedule

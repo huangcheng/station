@@ -52,3 +52,11 @@ album_boundary_test() ->
     [?assertEqual([B, C, A], playout_order:shuffle_albums([A, C, B], A))
      || _ <- lists:seq(1, 20)],
     ?assertEqual([B, C], playout_order:shuffle_albums([C, B], C)).
+
+artist_boundary_test() ->
+    Previous = #{album => "a", artist => "Band"},
+    Same = #{album => "b", artist => "BAND"},
+    Other = #{album => "c", artist => "Other"},
+    [?assertEqual([Other, Same], playout_order:shuffle_albums([Same, Other], Previous))
+     || _ <- lists:seq(1, 20)],
+    ?assertEqual([Same], playout_order:shuffle_albums([Same], Previous)).

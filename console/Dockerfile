@@ -27,6 +27,7 @@ COPY console/frontend/ ./
 RUN npm run build
 
 FROM ${PYTHON_IMAGE} AS service
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && apt-get clean && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY --from=uv /uv /uvx /bin/
 COPY console/backend/pyproject.toml console/backend/uv.lock ./

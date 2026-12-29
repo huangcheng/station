@@ -32,7 +32,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     try {
       const j = await r.json()
       code = j.error ?? code
-      message = j.message ?? j.detail ?? message
+      if (Array.isArray(j.detail)) {
+        message = j.detail
+          .map((d: { loc?: string[]; msg: string }) =>
+            [d.loc?.slice(1).join("."), d.msg].filter(Boolean).join(" · "),
+          )
+          .join(". ")
+      } else message = j.message ?? j.detail ?? message
     } catch {}
     throw new ApiError(r.status, code, message)
   }

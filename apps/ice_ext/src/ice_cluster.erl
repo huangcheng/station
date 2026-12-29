@@ -13,6 +13,7 @@
 -behaviour(gen_server).
 
 -export([start_link/0, peers/0, notify/1, mounts/0, configured_nodes/0, set_nodes/1]).
+-export([set_removed/2, sync_removed/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -48,7 +49,8 @@ peers() ->
 configured_nodes() ->
     case ets:info(?NODES) of
         undefined -> [];
-        _ -> lists:sort([N || {N} <- ets:tab2list(?NODES)])
+        _ -> lists:sort([N || {N} <- ets:tab2list(?NODES),
+                             ice_peer_policy:allowed(unicode:characters_to_binary(N))])
     end.
 
 -spec set_nodes([string()]) -> ok.
@@ -69,7 +71,16 @@ mounts() ->
 
 %% ------------------------------------------------------------------
 
+-spec set_removed(binary(), boolean()) -> ok | {error, term()}.
+set_removed(Name, Remove) ->
+    gen_server:call(?SERVER, {set_removed, Name, Remove}).
+
+-spec sync_removed(term()) -> ok | {error, term()}.
+sync_removed(Names) ->
+    gen_server:call(?SERVER, {sync_removed, Names}).
+
 init([]) ->
+    ok = ice_peer_policy:load(),
     %% This node's <cluster> peers, as parse_cluster/1 stored them.
     Nodes = case ets:info(?NODES) of
                 undefined -> [];
@@ -88,8 +99,9 @@ init([]) ->
     %% exchange mounts, so neither side can be left out of date.
     {_PgRef, Existing} = pg:monitor(?SCOPE, ?GROUP),
     ok = net_kernel:monitor_nodes(true),
+    [erlang:disconnect_node(N) || N <- nodes(), not ice_peer_policy:allowed(N)],
     case ice_edge:connected() of
-        true -> [exchange(P) || P <- lists:delete(self(), Existing)];
+        true -> [exchange(P) || P <- lists:delete(self(), Existing), ice_peer_policy:allowed(node(P))];
         false -> [erlang:disconnect_node(N) || N <- nodes()]
     end,
     ok = ice_hooks:register(ice_cluster_hooks,
@@ -98,6 +110,10 @@ init([]) ->
     self() ! connect,
     {ok, #{nodes => Nodes}}.
 
+handle_call({set_removed, Name, Remove}, _, S) ->
+    {reply, ice_peer_policy:update(Name, Remove), S};
+handle_call({sync_removed, Names}, _, S) ->
+    {reply, ice_peer_policy:sync(Names), S};
 handle_call(_Request, _From, S) ->
     {reply, ok, S}.
 
@@ -115,20 +131,26 @@ handle_info(Msg, S) ->
             {noreply, S}
     end.
 
+dispatch({nodeup, Node}, S) ->
+    case ice_peer_policy:allowed(Node) of
+        true -> joined(Node, S);
+        false -> erlang:disconnect_node(Node), {noreply, S}
+    end;
 dispatch(connect, S) ->
     {noreply, connect_missing(S)};
 %% A peer's ice_cluster joined the group (or left): exchange mounts so a
 %% lost announcement is repaired from either side.
 dispatch({_PgRef, join, _Group, Pids}, S) ->
-    [exchange(P) || P <- Pids, P =/= self()],
+    [exchange(P) || P <- Pids, P =/= self(), ice_peer_policy:allowed(node(P))],
     {noreply, S};
 dispatch({_PgRef, leave, _Group, _Pids}, S) ->
     {noreply, S};
 dispatch({ask_mounts, Node, Tries}, S) ->
-    ask_mounts(Node, Tries),
+    ice_peer_policy:allowed(Node) andalso ask_mounts(Node, Tries),
     {noreply, S};
 dispatch({retry, Name}, S) ->
-    case lists:member(Name, [node() | erlang:nodes()]) of
+    case lists:member(Name, [node() | erlang:nodes()]) orelse
+         not lists:member(atom_to_list(Name), configured_nodes()) of
         false ->
             case net_kernel:connect_node(Name) of
                 true -> ok;
@@ -137,23 +159,13 @@ dispatch({retry, Name}, S) ->
         true -> ok
     end,
     {noreply, S};
-%% monitor_nodes/1 delivers 2-tuples; the 3-tuple form needs the
-%% node_type option, which is not used here.
-dispatch({nodeup, Node}, S) ->
-    ice_log:info("cluster: node up ~s", [Node]),
-    %% This node did not see the peer's mounts come up: ask it for them.
-    %% Asking is the late joiner's job, because nodeup arrives before pg
-    %% has converged and the peer's ice_cluster pid may not be in peers().
-    ask_mounts(Node, ?ASK_TRIES),
-    [ice_hooks:stats_changed(N, [listeners]) || {N, P} <- mounts(), node(P) =:= node()],
-    {noreply, S};
 %% A peer asks for this node's mounts (it just connected): answer it
 %% directly, as if each mount had just announced itself to that peer, and
 %% ask each mount to publish its counters so the asker has numbers too.
 dispatch({mounts_request, From}, S) ->
     %% Any connected node may ask, not only a configured peer: the
     %% cluster is a mesh, and a node may reach this one through another.
-    case lists:member(node(From), erlang:nodes()) of
+    case ice_peer_policy:allowed(node(From)) andalso lists:member(node(From), erlang:nodes()) of
         true ->
             [From ! {mount_up, N, P, Props, Settings}
              || {N, P} <- mounts(), node(P) =:= node(),
@@ -165,8 +177,8 @@ dispatch({mounts_request, From}, S) ->
     end,
     {noreply, S};
 %% Peers send their mount announcements here; the registry is the owner.
-dispatch({mount_up, _, _, _, _} = Msg, S) ->
-    gen_server:cast(ice_cluster_registry, Msg),
+dispatch({mount_up, _, Pid, _, _} = Msg, S) ->
+    ice_peer_policy:allowed(node(Pid)) andalso gen_server:cast(ice_cluster_registry, Msg),
     {noreply, S};
 dispatch({mount_down, _, _} = Msg, S) ->
     gen_server:cast(ice_cluster_registry, Msg),
@@ -184,6 +196,17 @@ dispatch({nodedown, Node}, S) ->
     end,
     {noreply, S};
 dispatch(_Info, S) ->
+    {noreply, S}.
+
+%% monitor_nodes/1 delivers 2-tuples; the 3-tuple form needs the
+%% node_type option, which is not used here.
+joined(Node, S) ->
+    ice_log:info("cluster: node up ~s", [Node]),
+    %% This node did not see the peer's mounts come up: ask it for them.
+    %% Asking is the late joiner's job, because nodeup arrives before pg
+    %% has converged and the peer's ice_cluster pid may not be in peers().
+    ask_mounts(Node, ?ASK_TRIES),
+    [ice_hooks:stats_changed(N, [listeners]) || {N, P} <- mounts(), node(P) =:= node()],
     {noreply, S}.
 
 terminate(_Reason, _S) ->
@@ -218,7 +241,7 @@ ask_mounts(Node, Tries) ->
 -spec notify(term()) -> ok.
 notify(Msg) ->
     Nodes = lists:usort([node(P) || P <- peers()] ++ erlang:nodes()),
-    [erlang:send({?SERVER, N}, Msg) || N <- Nodes, N =/= node()],
+    [erlang:send({?SERVER, N}, Msg) || N <- Nodes, N =/= node(), ice_peer_policy:allowed(N)],
     ok.
 
 %% A local mount's portable settings; the mount answers, and a mount that

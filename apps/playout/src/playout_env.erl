@@ -17,6 +17,8 @@
                {"PLAYOUT_ADMIN_PASSWORD", admin_password, string},
                {"PLAYOUT_BITRATE", bitrate, integer},
                {"PLAYOUT_ORDER", order, atom},
+               {"PLAYOUT_CROSSFADE_MS", crossfade_ms, integer},
+               {"PLAYOUT_NORMALIZE", normalize, integer},
                {"PLAYOUT_SCAN_MS", scan_ms, integer},
                {"PLAYOUT_NAME", name, string},
                {"PLAYOUT_API_PORT", api_port, integer}]).
@@ -32,7 +34,20 @@ import() ->
 %% dir and password must be set; order must be sorted or shuffle.
 -spec validate() -> ok | {error, term()}.
 validate() ->
-    Checks = [fun() -> case get(dir) of undefined -> {error, dir_not_set}; _ -> ok end end,
+    Checks = [fun() ->
+                      Fade = get(crossfade_ms, 0),
+                      case is_integer(Fade) andalso Fade >= 0 andalso Fade =< 2000 of
+                          true -> ok;
+                          false -> {error, invalid_crossfade}
+                      end
+              end,
+              fun() -> case get(normalize, 0) of
+                           0 -> ok;
+                           1 -> ok;
+                           _ -> {error, invalid_normalize}
+                       end
+              end,
+              fun() -> case get(dir) of undefined -> {error, dir_not_set}; _ -> ok end end,
               fun() -> case get(password) of undefined -> {error, password_not_set}; _ -> ok end end,
               fun() -> case lists:member(get(order), [sorted, shuffle]) of true -> ok; false -> {error, {bad_order, get(order)}} end end],
     case [E || {error, E} <- [F() || F <- Checks]] of

@@ -54,6 +54,8 @@ async function run() {
           if (++calls === 1) return route.abort("failed")
           return route.fulfill({ body: tone, contentType: "audio/mpeg" })
         }
+        if (p === "/api/channels") return route.fulfill({json:[]})
+        if (p === "/radio-sw.js" || p === "/radio.webmanifest") return route.fulfill({path:path.join(dist,p)})
         if (p === "/api/radio/city")
           return route.fulfill({
             json: {
@@ -74,12 +76,16 @@ async function run() {
       await page.getByRole("button", { name: "Listen", exact: true }).click()
       await page.waitForFunction(() => window.streams.some((a) => !a.paused && a.currentTime > 0.3))
       assert.equal(calls, 2)
+      await page.getByLabel("Sleep timer").selectOption("15")
+      await page.getByLabel("Sleep timer").selectOption("0")
       await page.getByText("Open 3D studio").click()
       await page
         .getByText(/Resume motion|3D unavailable/)
         .first()
         .waitFor({ timeout: 30000 })
       if (await page.locator(".radio-canvas canvas").count()) {
+        await page.getByLabel("Studio finish").selectOption("Clay")
+        await page.getByLabel("Studio lighting").selectOption("Night")
         await page.locator(".radio-canvas").focus()
         await page.keyboard.press("ArrowRight")
         await page

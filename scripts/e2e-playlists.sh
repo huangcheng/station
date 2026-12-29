@@ -215,7 +215,10 @@ sleep 1
 STATION_ADMIN_PASSWORD="$PASS" python3 "$ROOT/scripts/station-schedule.py" "$WORK/schedule.json" --port "$API_PORT" --apply
 wait "$LISTEN_PIDS" || true
 LISTEN_PIDS=""
-python3 "$ROOT/scripts/check-tone.py" "$WORK/slot.mp3" 880
+python3 "$ROOT/scripts/check-tone.py" "$WORK/slot.mp3" 440 880
+if [[ "${PLAYOUT_CROSSFADE_MS:-0}" -ge 500 ]]; then
+    python3 "$ROOT/scripts/check-overlap.py" "$WORK/slot.mp3"
+fi
 [[ "$(api PUT /playlists/ost '{"name":"ost","order":"sorted","entries":[{"type":"genre","value":"Soundtrack"}]}')" == "200" ]] || die "restore soundtrack"
 
 say "4. GET /playlists lists both, each with tracks"

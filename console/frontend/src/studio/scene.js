@@ -1088,6 +1088,7 @@ export function createStudio(container, actions) {
     sign.material.emissiveIntensity = value ? 2.55 : 0.64
     spill.intensity = value ? 1.9 : 0
     drawNetwork(channel)
+    showCover(channel?.artwork)
     if (paused) draw()
   }
 
@@ -1325,6 +1326,38 @@ export function createStudio(container, actions) {
     [-8.765, 3.5, 2.1],
   )
   art.rotation.y = Math.PI / 2
+  const rooms = {
+    Walnut: ["#1d3741", "#b59b7e", "#486960", "#b9aa88"],
+    Indigo: ["#23274e", "#826670", "#344b88", "#c9c1e8"],
+    Clay: ["#6b3a31", "#daa57a", "#852e21", "#edc696"],
+  }
+  function setRoom(room) {
+    const colors = rooms[room] ?? rooms.Walnut
+    ;[mats.plaster, mats.wood, mats.fabric, mats.linen].forEach((m,i) => m.color.set(colors[i]))
+    draw()
+  }
+  let coverUrl
+  function showCover(url) {
+    if (url === coverUrl) return
+    coverUrl = url
+    if (art.material.map !== artMap) {
+      textures.delete(art.material.map)
+      art.material.map.dispose()
+      art.material.map = artMap
+    }
+    if (!url || !url.startsWith("/api/artwork/")) return
+    const image = new Image()
+    image.onload = () => {
+      if (disposed || url !== coverUrl) return
+      art.material.map = canvasTexture(512, 640, (ctx, w, h) => {
+        ctx.drawImage(artMap.image, 0, 0, w, h)
+        const size = Math.min(image.width, image.height)
+        ctx.drawImage(image, (image.width-size)/2, (image.height-size)/2, size, size, 24, 30, 464, 464)
+      })
+      draw()
+    }
+    image.src = url
+  }
   box(0.08, 2.03, 1.65, mats.wood, scene, [-8.82, 3.5, 2.1])
   const chair = new THREE.Group()
   chair.position.set(-5.3, 0, 0.8)
@@ -1830,5 +1863,5 @@ export function createStudio(container, actions) {
     if (!document.hidden && !paused) updateClock()
   }, 1000)
   renderer.domElement.addEventListener("webglcontextlost", actions.unavailable, { once: true })
-  return { updateBroadcast, setPaused, resetCamera, focusDesk, changeLighting, dispose }
+  return { updateBroadcast, setRoom, setPaused, resetCamera, focusDesk, changeLighting, dispose }
 }

@@ -1,0 +1,14 @@
+{
+    "name": "Station FM",
+    "short_name": "Station",
+    "id": "/",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "theme_color": "#122c2c",
+    "background_color": "#122c2c",
+    "icons": [
+        {"src":"/assets/station-icon.png","sizes":"512x512","type":"image/png"},
+        {"src":"/favicon.svg","sizes":"any","type":"image/svg+xml"}
+    ]
+}

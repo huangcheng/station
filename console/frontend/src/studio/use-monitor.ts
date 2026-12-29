@@ -36,7 +36,7 @@ function connect(mount: string, volume: number, update: (status: MonitorState) =
   audio.src = window.location.origin + mount
   // Attach meters only when a running context is available. Audio can play
   // natively when Web Audio is unavailable or suspended.
-  if (window.AudioContext) {
+  if (window.AudioContext && !mount.startsWith("/api/tune/")) {
     try {
       context = new AudioContext()
     } catch {
@@ -139,7 +139,21 @@ export function useMonitor(mount: string | null, radio = false) {
     function start() {
       if (target.current !== path) return
       setStatus("connecting")
-      active.current = connect(path, gain.current, (state) => {
+      let source = path
+      if (radio && /^\/~[a-z0-9-]+$/.test(path)) {
+        const params = new URLSearchParams()
+        if (failures) params.set("gateway", "true")
+        else {
+          try {
+            const region = localStorage.getItem("radio-region")
+            if (region) params.set("region", region)
+          } catch {
+            /* Automatic selection */
+          }
+        }
+        source = "/api/tune/" + path.slice(2) + (params.size ? "?" + params : "")
+      }
+      active.current = connect(source, gain.current, (state) => {
         if (state === "listening") failures = 0
         if (radio && state === "error" && failures < 4) {
           setStatus("retrying")
@@ -172,5 +186,5 @@ export function useMonitor(mount: string | null, radio = false) {
     if (listening) stop()
     else if (mount) tune(mount)
   }
-  return { listening, notice, status, toggle, level, volume, setVolume, tune }
+  return { listening, notice, status, toggle, level, volume, setVolume, tune, stop }
 }

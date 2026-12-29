@@ -8,6 +8,10 @@ labels, with no promised dates. Work can span milestones. For example, the
 server already supports cross-node listening, while v0.4 focuses on what
 happens when that connection breaks.
 
+The [fleet implementation record](docs/superpowers/plans/2026-12-30-fleet.md)
+tracks the six work areas across these milestones. It separates reproducible
+local tests from production verification.
+
 ## v0.1 — Reliable single-node broadcasting
 
 **Goal:** A first-time operator can get from a clean checkout to audible

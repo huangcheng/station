@@ -33,15 +33,25 @@ pcm_args() ->
 
 -spec open_decoder(file:filename()) -> {ok, port()} | {error, term()}.
 open_decoder(Path) ->
-    %% -re paces the file in real time; the port is read on a 50 ms tick.
-    open(["-re", "-i", Path, "-map", "0:a:0"] ++ pcm_args() ++ ["pipe:1"]).
+    %% -re paces the file in real time.
+    %% Read the overlap ahead. Otherwise each join would consume an
+    %% extra fade interval of wall time, eventually starving listeners.
+    Burst = case playout_env:get(crossfade_ms, 0) of
+                0 -> [];
+                Ms -> ["-readrate_initial_burst", float_to_list(Ms / 1000, [{decimals, 3}])]
+            end,
+    open(["-re"] ++ Burst ++ ["-i", Path, "-map", "0:a:0"] ++ pcm_args() ++ ["pipe:1"]).
 
 -spec open_encoder(non_neg_integer()) -> {ok, port()} | {error, term()}.
 open_encoder(BitrateKbps) ->
     %% Raw input has nothing to probe; keep the encoder from buffering
     %% seconds before the first packet on a quiet stream.
+    Normalize = case playout_env:get(normalize, 0) of
+                    1 -> ["-af", "dynaudnorm=f=100:g=5:p=0.9:m=8"];
+                    _ -> []
+                end,
     open(["-probesize", "32", "-analyzeduration", "0"] ++ pcm_args() ++
-         ["-i", "pipe:0", "-map", "0:a:0", "-flush_packets", "1"] ++
+         ["-i", "pipe:0", "-map", "0:a:0", "-flush_packets", "1"] ++ Normalize ++
          ["-f", "mp3", "-c:a", "libmp3lame", "-b:a", integer_to_list(BitrateKbps) ++ "k",
           "-reservoir", "0", "-write_xing", "0", "-id3v2_version", "0", "pipe:1"]).
 
@@ -62,10 +72,13 @@ open(Args) ->
 -spec close(port() | undefined) -> ok.
 close(undefined) -> ok;
 close(Port) ->
-    try port_close(Port) catch _:_ -> ok end,
-    receive
-        {Port, closed} -> ok
-    after 1000 -> ok
+    %% port_close/1 is synchronous. A {Port, closed} acknowledgement
+    %% belongs to the message-based close protocol. Waiting for it here
+    %% would delay the next decoder even after a normal FFmpeg exit.
+    try port_close(Port) of
+        true -> ok
+    catch
+        error:badarg -> ok  %% Already closed after exit_status.
     end.
 
 %% The tags the library index selects on, read with one short ffprobe per

@@ -19,3 +19,10 @@ createRoot(document.getElementById('root')!).render(
     <RouterProvider router={router} />
   </StrictMode>,
 )
+
+if (import.meta.env.PROD && "serviceWorker" in navigator &&
+    (location.pathname === "/" || location.pathname.startsWith("/listen/"))) {
+  void navigator.serviceWorker.register("/radio-sw.js").catch(() => {
+    // Streaming also works in browsers without service worker storage.
+  })
+}

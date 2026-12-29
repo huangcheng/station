@@ -7,7 +7,7 @@ export const Route = createRootRoute({
     const publicRadio = useMatches({
       select: (matches) => {
         const pathname = matches.at(-1)?.pathname
-        return pathname === "/" || pathname?.startsWith("/listen/")
+        return pathname === "/" || pathname === "/availability" || pathname?.startsWith("/listen/")
       },
     })
     return (

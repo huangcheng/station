@@ -1,0 +1,211 @@
+// Browser fixture for production bundles. Uses generated audio and in-memory responses.
+const { chromium } = require(process.argv[2] || "playwright")
+const { execFileSync } = require("node:child_process")
+const assert = require("node:assert/strict")
+const path = require("node:path")
+const dist = path.resolve(__dirname, "../console/frontend/dist")
+const tone = execFileSync("ffmpeg", [
+  "-v",
+  "error",
+  "-f",
+  "lavfi",
+  "-i",
+  "sine=frequency=440:duration=30",
+  "-f",
+  "mp3",
+  "pipe:1",
+])
+const now = Math.floor(Date.now() / 1000)
+const node = "edge@radio"
+const network = {
+  node: "station@radio",
+  uptime: 5400,
+  version: "0.1",
+  memory_bytes: 45000000,
+  peers: [{ node, connected: true, configured: true }],
+  mounts: [{ mount: "/city", owner: node, listeners: 2 }],
+}
+const fleet = {
+  network,
+  profiles: {
+    [node]: { label: "East", region: "East", description: "", capacity: 100, maintenance_until: 0 },
+  },
+  members: {
+    [node]: {
+      role: "hybrid",
+      phase: "active",
+      mode: "active",
+      listeners: 2,
+      seen: now,
+      metrics: {
+        rtt_ms: 35,
+        peers: [network.node],
+        cpu: 14,
+        memory_bytes: 21000000,
+        tx_bps: 192000,
+        rx_bps: 120000,
+        version: "0.1",
+        uptime: 3865,
+      },
+    },
+  },
+  at: now,
+}
+const rules = {
+  available: true,
+  online: true,
+  known: ["/city", "/night"],
+  rules: [
+    {
+      name: "fm",
+      label: "City FM",
+      primary: "/city",
+      standby: "/night",
+      enabled: true,
+      revision: 1,
+      selected: "/city",
+      reason: "Primary",
+    },
+  ],
+}
+async function run() {
+  const browser = await chromium.launch()
+  const served = []
+  // Chromium follows the redirect directly, outside the Playwright route.
+  const streams = require("node:http").createServer((req, res) => {
+    if (!["/city", "/night"].includes(req.url)) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    served.push(req.url)
+    res.writeHead(200, { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" })
+    res.end(tone)
+  })
+  await new Promise((resolve) => streams.listen(0, "127.0.0.1", resolve))
+  const origin = "http://127.0.0.1:" + streams.address().port
+  try {
+    for (const width of [390, 1280]) {
+      const page = await browser.newPage({
+        viewport: { width, height: 900 },
+        serviceWorkers: "block",
+        reducedMotion: "reduce",
+      })
+      const errors = [],
+        requests = []
+      served.length = 0
+      let chosen = "/city"
+      page.on("pageerror", (e) => errors.push(e.message))
+      page.on("requestfailed", (r) => console.log(r.url(), r.failure()?.errorText))
+      page.setDefaultTimeout(9000)
+      await page.route("**/*", async (r) => {
+        const url = new URL(r.request().url())
+        const p = url.pathname
+        const data = {
+          "/api/session": { authenticated: true, role: "operator" },
+          "/api/fleet": fleet,
+          "/api/fleet/history": Array.from({ length: 40 }, (_, i) => ({
+            at: now - i * 5,
+            rtt_ms: 18 + (i % 7),
+          })),
+          "/api/routes": rules,
+          "/api/schedule": { available: true, schedule: null, status: "Disabled" },
+          "/api/changes": [],
+          "/api/operations": {
+            enabled: true,
+            checks: [{ subject: "Gateway", issue: null, at: now }],
+            incidents: [],
+            switches: [],
+            average: 1.5,
+            bytes_sent: 123456789,
+            peak: 3,
+            samples: 90,
+            failures: 2,
+            threshold: -55,
+            interval: 30,
+          },
+          "/api/regions/fm": [{ region: "East", origin: "https://edge.radio.example.com" }],
+          "/api/channels": [
+            { name: "fm", label: "City FM", mount: chosen, regions: ["East"], artwork: "/api/artwork/fm" },
+          ],
+          "/status-json.xsl": {
+            icestats: {
+              source: [
+                { mount: "/city", title: "First tone" },
+                { mount: "/night", title: "Second tone" },
+              ],
+            },
+          },
+        }
+        if (data[p]) return r.fulfill({ json: data[p], headers: { "Access-Control-Allow-Origin": "*" } })
+        if (p === "/api/tune/fm") {
+          requests.push(url.search)
+          return r.fulfill({ status: 307, headers: { location: chosen, "cache-control": "no-store" } })
+        }
+        if (p === "/city" || p === "/night") return r.continue()
+        if (p === "/api/artwork/fm") return r.fulfill({ path: path.join(dist, "assets/station-icon.png") })
+        if (p.startsWith("/api/")) errors.push(p)
+        return r.fulfill({
+          path: path.join(
+            dist,
+            p.startsWith("/assets/") || p === "/favicon.svg" || p === "/radio.webmanifest" ? p : "index.html",
+          ),
+        })
+      })
+      async function fit(name) {
+        await page.evaluate(() => document.fonts.ready)
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, name)
+        if (process.env.STATION_SCREENSHOTS)
+          await page.screenshot({
+            path: path.join(process.env.STATION_SCREENSHOTS, name + width + ".png"),
+            fullPage: true,
+          })
+      }
+      for (const [slug, text] of [
+        ["fleet", "Topology"],
+        ["operations", "Current checks"],
+        ["routing", "City FM"],
+        ["programming", "Add time slot"],
+      ]) {
+        await page.goto(origin + "/console/" + slug)
+        await page.getByText(text, { exact: true }).first().waitFor()
+        if (slug === "fleet") await page.getByRole("button", { name: /East/ }).click()
+        if (slug === "routing") await page.getByRole("button", { name: "Edit" }).click()
+        await fit(slug)
+      }
+      await page.goto(origin + "/listen/~fm")
+      await page.getByText("Compare regional servers").click()
+      await page.getByText(/Selected for next listen/).waitFor()
+      assert.equal(await page.getByLabel("Region on next listen").inputValue(), "East")
+      await page.getByRole("button", { name: "Listen", exact: true }).click()
+      await page
+        .getByText("Listening", { exact: true })
+        .first()
+        .waitFor()
+        .catch(async (e) => {
+          console.log(requests, await page.locator(".radio-panel").innerText())
+          throw e
+        })
+      await page.locator(".radio-cover").evaluate((img) => img.decode())
+      await fit("channel")
+      assert.deepEqual(requests, ["?region=East"])
+      chosen = "/night"
+      await page.getByRole("heading", { name: "Second tone" }).waitFor()
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem("radio-history"))[0] === "Second tone")
+      await page.getByText("Listening", { exact: true }).first().waitFor()
+      assert.equal(requests.length, 2)
+      assert.deepEqual(served, ["/city", "/night"])
+      await page.getByText("Stop", { exact: true }).click()
+      assert.deepEqual(errors, [])
+      console.log(width, "px · fleet, operations, routing, schedule and player handoff passed")
+      await page.close()
+    }
+  } finally {
+    await browser.close()
+    streams.close()
+  }
+}
+run().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

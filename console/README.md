@@ -7,7 +7,9 @@ separate opt-in import directory accepts WAV files. Station Radio is at
 `/`. Use `/console` for the operator workspace, `/console/programming` for
 the schedule and audit history, and `/console/network` for monitoring.
 Operators can invite and approve cluster nodes, inspect connectivity,
-drain or resume traffic and revoke grants at `/console/cluster`.
+drain or resume traffic, revoke grants and remove managed or unmanaged
+peers at `/console/cluster`. Removing a peer keeps the activity log.
+Canceling an unused invitation leaves independent connections intact.
 See [managed cluster nodes](../deploy/README.md#managed-cluster-nodes)
 for agent enrollment, network requirements and lease expiry.
 See [deployment settings](../deploy/README.md#console-storage-and-accounts).
@@ -16,6 +18,20 @@ See [deployment settings](../deploy/README.md#console-storage-and-accounts).
   operator in, and calls the station's API on the browser's behalf.
   Every request is traced with OpenTelemetry.
 - `frontend/` — a React single-page app in the janus design system.
+
+## Fleet operations
+
+| Page | Operator workflow |
+| --- | --- |
+| `/console/fleet` | Inspect gateway links and reports, set display names, regions, capacity and maintenance windows |
+| `/console/cluster` | Enroll, approve, drain, revoke or remove nodes |
+| `/console/operations` | Inspect listener demand, probes, notifications, incidents and channel changes |
+| `/console/routing` | Publish named channels with primary and standby sources and a live override |
+| `/console/programming` | Edit daily slots, weekday replacements and public guide labels |
+| `/availability` | Share aggregate public health over seven days without requiring a session |
+
+Read the [fleet runbook](../deploy/FLEET.md) before enabling checks,
+notifications or public edge routing.
 
 ## Run it
 

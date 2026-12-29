@@ -69,6 +69,15 @@ def exercise(c):
         assert member()["role"] == "hybrid"
         wait_for(lambda: any(m["owner"] == "b@localhost" and m["mount"] == "/album"
                              for m in status()["network"]["mounts"]))
+        metrics = c.get("/api/fleet").raise_for_status().json()["members"]["b@localhost"]["metrics"]
+        assert metrics["memory_bytes"] > 0 and metrics["uptime"] >= 0 and metrics["version"]
+        assert metrics["rtt_ms"] is not None and "/album" in metrics["mounts"]
+        assert "/album" in c.get("/api/routes").raise_for_status().json()["known"]
+        c.put("/api/routes", json=dict(name="fm", label="FM", primary="/album", standby="/playout",
+                                       enabled=True, revision=0)).raise_for_status()
+        def destination():
+            return c.get("/api/tune/fm").headers.get("location")
+        assert destination() == "/album"
         change("drain")
         wait_for(lambda: member()["mode"] == "draining")
         with httpx.stream("GET", "http://127.0.0.1:18002/playout") as refused:
@@ -104,6 +113,51 @@ def exercise(c):
         assert edge["edge"]["mode"] == "isolated"
         assert not any(p["connected"] for p in edge["peers"])
         assert member()["phase"] == "revoked"
+        wait_for(lambda: destination() == "/playout")
+        removed = member()
+        c.post("/api/cluster/remove", json={
+            "node": removed["node"], "member_id": removed["id"],
+            "revision": removed["revision"], "mounts": [], "record_only": False,
+        }).raise_for_status()
+        assert status()["members"] == []
+        assert status()["network"]["removed"] == ["b@localhost"]
+        assert status()["network"]["peers"] == []
+        assert status()["events"][0]["action"] == "remove"
+        # A fresh invitation cannot re-enable a peer before operator approval.
+        ticket = c.post("/api/cluster/invite", json={"node": "b@localhost", "role": "hybrid"}).raise_for_status().json()
+        assert status()["network"]["removed"] == ["b@localhost"]
+
+    # Enroll again, then remove a live origin directly. Pause renewal so
+    # the gateway must disconnect it before the agent sees a rejected grant.
+    command = [agent, url, "--port", "18022", "--state", work / "rejoined.json"]
+    subprocess.run([sys.executable, *command, "--claim-only"], env=env, check=True, timeout=15,
+                   input=(ticket["token"] + "\n").encode())
+    with process(command, env=env):
+        wait_for(lambda: member()["mode"] == "isolated")
+        assert status()["network"]["removed"] == ["b@localhost"]
+        change("approve")
+        wait_for(lambda: any(m["owner"] == "b@localhost" and m["mount"] == "/album"
+                             for m in status()["network"]["mounts"]))
+        assert status()["network"]["removed"] == []
+        wait_for(lambda: destination() == "/album")
+        active = member()
+    assert active["phase"] == "active" and active["id"] != removed["id"]
+    c.post("/api/cluster/remove", json={
+        "node": active["node"], "member_id": active["id"], "revision": active["revision"],
+        "mounts": ["/album"], "record_only": False,
+    }).raise_for_status()
+    # Outlast a five-second retry while the other node still holds its lease.
+    time.sleep(6)
+    gateway = status()
+    wait_for(lambda: destination() == "/playout")
+    assert gateway["members"] == [] and gateway["network"]["removed"] == ["b@localhost"]
+    assert not gateway["network"]["peers"]
+    assert not any(m["owner"] == "b@localhost" for m in gateway["network"]["mounts"])
+    edge = httpx.get("http://127.0.0.1:18022/network",
+                     headers={"Authorization": "Bearer " + password}).raise_for_status().json()
+    assert edge["edge"]["mode"] == "active"
+    assert not any(p["connected"] for p in edge["peers"])
+    assert any(m["mount"] == "/album" for m in edge["mounts"])
     print("Console, HTTPS agent and two releases completed the membership lifecycle")
 
 

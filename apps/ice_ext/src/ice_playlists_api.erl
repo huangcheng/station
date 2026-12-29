@@ -130,14 +130,24 @@ authorised(#{headers := Headers}) ->
     end.
 
 dispatch(#{method := <<"GET">>}, {[<<"network">>], _}) -> {200, ice_network_status:snapshot()};
+dispatch(#{method := <<"PUT">>, body := Body}, {[<<"network">>, <<"membership">>], _}) ->
+    case decode(Body) of
+        {ok, #{<<"node">> := Name, <<"removed">> := Flag}} when is_boolean(Flag) ->
+            case ice_cluster:set_removed(Name, Flag) of
+                ok -> {200, #{node => Name, removed => Flag}};
+                {error, invalid_node} -> {400, err(bad_request, <<"Invalid or local node">>)};
+                {error, _} -> {500, err(storage, <<"Cannot save peer policy">>)}
+            end;
+        _ -> {400, err(bad_request, <<"Expected node and removed flag">>)}
+    end;
 dispatch(#{method := <<"PUT">>, body := Body}, {[<<"network">>, <<"lease">>], _}) ->
     case {ice_edge:status(), decode(Body)} of
         {null, _} -> {409, err(unmanaged, <<"Managed edge mode is off">>)};
         {#{role := origin}, {ok, #{<<"mode">> := <<"draining">>}}} ->
             {409, err(origin, <<"An origin has no local listeners to drain">>)};
-        {_, {ok, #{<<"mode">> := <<"active">>}}} -> {200, ice_edge:grant(active)};
-        {_, {ok, #{<<"mode">> := <<"draining">>}}} -> {200, ice_edge:grant(draining)};
-        {_, {ok, #{<<"mode">> := <<"isolated">>}}} -> {200, ice_edge:grant(isolated)};
+        {_, {ok, #{<<"mode">> := <<"active">>} = Lease}} -> grant(active, Lease);
+        {_, {ok, #{<<"mode">> := <<"draining">>} = Lease}} -> grant(draining, Lease);
+        {_, {ok, #{<<"mode">> := <<"isolated">>} = Lease}} -> grant(isolated, Lease);
         _ -> {400, err(bad_request, <<"Invalid lease mode">>)}
     end;
 dispatch(Req, {[<<"playlists">>], _}) -> playlists(Req);
@@ -161,6 +171,13 @@ dispatch(#{method := <<"GET">>}, {[<<"logs">>], Query}) -> logs(Query);
 dispatch(#{method := <<"GET">>}, {[<<"audit">>], Query}) -> audit_trail(Query);
 dispatch(_Req, {[<<"library">>, What], Query}) -> library(What, Query);
 dispatch(_Req, {_Path, _}) -> {404, err(not_found, <<"no such route">>)}.
+
+grant(Mode, #{<<"removed">> := Names}) ->
+    case ice_cluster:sync_removed(Names) of
+        ok -> {200, ice_edge:grant(Mode)};
+        {error, _} -> {409, err(policy, <<"Could not apply fleet policy">>)}
+    end;
+grant(Mode, _) -> {200, ice_edge:grant(Mode)}.
 
 playlists(#{method := <<"GET">>}) ->
     {200, [present(P) || P <- ice_playlists_store:list()]};

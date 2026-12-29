@@ -3,6 +3,9 @@ import type { Playlist } from "@/lib/types"
 export type SceneChannel = Pick<Playlist, "mount" | "name" | "status"> & {
   now: { title: string } | null
   listeners: number | null
+  artwork?: string
+  source?: string | null
+  regions?: string[]
 }
 
 export interface StudioScene {
@@ -11,6 +14,7 @@ export interface StudioScene {
   focusDesk(): void
   resetCamera(): void
   changeLighting(mode: string): void
+  setRoom(room: string): void
   dispose(): void
 }
 

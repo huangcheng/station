@@ -1,6 +1,9 @@
 import { Link, useLocation } from "@tanstack/react-router"
 import {
   CalendarClock,
+  Waypoints,
+  RadioTower,
+  BellRing,
   Network,
   ServerCog,
   Activity,
@@ -41,6 +44,9 @@ const NAV: readonly {
     | "/console"
     | "/console/programming"
     | "/console/network"
+    | "/console/fleet"
+    | "/console/operations"
+    | "/console/routing"
     | "/console/cluster"
     | "/playlists"
     | "/library"
@@ -52,9 +58,12 @@ const NAV: readonly {
   { group: "Overview", name: "Status", icon: Activity, path: "/console", hash: STATUS_HASH },
   { group: "Configure", name: "Playlists", icon: ListMusic, path: "/playlists" },
   { group: "Configure", name: "Programming", icon: CalendarClock, path: "/console/programming" },
+  { group: "Configure", name: "Routing", icon: RadioTower, path: "/console/routing" },
   { group: "Configure", name: "Library", icon: Library, path: "/library" },
   { group: "Observe", name: "Network", icon: Network, path: "/console/network" },
+  { group: "Observe", name: "Operations", icon: BellRing, path: "/console/operations" },
   { group: "Observe", name: "Logs", icon: ScrollText, path: "/logs" },
+  { group: "System", name: "Fleet", icon: Waypoints, path: "/console/fleet" },
   { group: "System", name: "Cluster", icon: ServerCog, path: "/console/cluster" },
   { group: "System", name: "Maintenance", icon: Wrench, path: "/maintenance" },
 ]

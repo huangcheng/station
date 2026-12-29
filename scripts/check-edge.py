@@ -5,11 +5,14 @@ import sys
 import time
 
 
-def request(mode=None, token=sys.argv[2]):
+def request(mode=None, token=sys.argv[2], removed=None):
+    lease = {"mode": mode}
+    if removed is not None:
+        lease["removed"] = removed
     conn = http.client.HTTPConnection("127.0.0.1", 18022, timeout=3)
     try:
         conn.request("PUT" if mode else "GET", "/network/lease" if mode else "/network",
-                     json.dumps({"mode": mode}) if mode else None, {"Authorization": "Bearer " + token})
+                     json.dumps(lease) if mode else None, {"Authorization": "Bearer " + token})
         result = conn.getresponse()
         if result.status != 200:
             return result.status
@@ -62,6 +65,13 @@ with stream() as resumed:
     wait_for(lambda s: s["edge"]["listeners"] == 0)
 assert request("active")["mode"] == "active"
 wait_for(lambda s: any(p["connected"] for p in s["peers"]))
+# A managed node must drop an already active peer when the fleet changes.
+assert request("active", removed=["b@localhost"]) == 409
+assert request("active", removed=["a@localhost"])["mode"] == "active"
+wait_for(lambda s: s["removed"] == ["a@localhost"] and not s["peers"] and
+         not any(m["owner"] == "a@localhost" for m in s["mounts"]))
+assert request("active", removed=[])["mode"] == "active"
+wait_for(lambda s: not s["removed"] and any(p["connected"] for p in s["peers"]))
 time.sleep(21)
 wait_for(isolated)
 print("Managed edge connected, drained, resumed, disconnected and expired")

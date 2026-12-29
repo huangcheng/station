@@ -14,6 +14,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python3 scripts/test-schedule.py
       - run: python3 scripts/test-render-program.py
+      - run: python3 scripts/test-fleet-tools.py
       - run: rebar3 eunit
       - run: rebar3 xref
       - run: rebar3 as core release
@@ -22,6 +23,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: STATION_TEST_AGENT=1 scripts/e2e-cluster.sh
       - run: scripts/e2e-playlists.sh
+      - name: Decode live playlist overlap when supported by FFmpeg
+        run: |
+          if ffmpeg -hide_banner -h full 2>&1 | grep -F -- '-readrate_initial_burst' >/dev/null; then
+            PLAYOUT_CROSSFADE_MS=500 PLAYOUT_NORMALIZE=1 scripts/e2e-playlists.sh
+          else
+            echo "::notice::Installed FFmpeg lacks readrate_initial_burst. Skipping live overlap."
+          fi
       - run: scripts/test-upgrade.sh
       - run: scripts/build-release.sh
       - working-directory: _build/releases
@@ -43,6 +51,7 @@ jobs:
         with:
           node-version: '24'
       - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci --prefix console/frontend
       - run: scripts/test-console.sh
       - working-directory: console/frontend/dist

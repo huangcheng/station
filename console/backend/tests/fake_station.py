@@ -79,6 +79,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
+        if self.path == "/network/membership":
+            change = self._body()
+            self.server.membership_changes.append(change)
+            return self._reply(self.server.membership_status, change)
         if self.path == "/library/roots":
             import os
             body = self._body()
@@ -102,7 +106,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._reply(401, {"error": "unauthorized", "message": "no token"})
         if self.path == "/network":
-            return self._reply(200, {"node": "test", "peers": [], "mounts": [], "memory_bytes": 128})
+            return self._reply(self.server.network_status, self.server.network)
         if self.path == "/playlists":
             return self._reply(200, _Handler.playlists)
         if self.path.startswith("/playlists/"):
@@ -136,6 +140,9 @@ class FakeStation:
 
     def __init__(self):
         self._server = HTTPServer(("127.0.0.1", 0), _Handler)
+        self._server.network = self.network = {"node": "test", "peers": [], "mounts": [], "memory_bytes": 128}
+        self._server.membership_changes = self.membership_changes = []
+        self._server.membership_status = self._server.network_status = 200
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
@@ -150,6 +157,10 @@ class FakeStation:
     def on_request(self, hook: Callable):
         """Call `hook(headers, path)` for every request the fake receives."""
         _Handler.on_request = hook
+
+    def set_cluster_status(self, network=200, membership=200):
+        self._server.network_status = network
+        self._server.membership_status = membership
 
     def set_playlists(self, playlists: list[dict]):
         _Handler.playlists = playlists

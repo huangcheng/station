@@ -159,6 +159,9 @@ station.example.com {
 	handle /console/*     { reverse_proxy console:8200 }
 	handle /console       { reverse_proxy console:8200 }
 	handle /listen/*      { reverse_proxy console:8200 }
+	handle /availability  { reverse_proxy console:8200 }
+	handle /radio.webmanifest { reverse_proxy console:8200 }
+	handle /radio-sw.js   { reverse_proxy console:8200 }
 	handle /login         { reverse_proxy console:8200 }
 	handle /playlists     { reverse_proxy console:8200 }
 	handle /playlists/*   { reverse_proxy console:8200 }
@@ -272,6 +275,9 @@ source or a configured fallback file.
 
 ### Managed cluster nodes
 
+The [fleet runbook](FLEET.md) covers one-command agent setup, monitoring,
+programming, routing, standby preparation and deployment tools.
+
 Operators use **System → Cluster** at `/console/cluster`. Existing peers
 remain unmanaged. The new supervisor requires a fresh release install.
 Keep the Console gateway independent of the grant it issues.
@@ -321,6 +327,33 @@ the cooperating node on the next check. After 20 seconds without renewals
 the node disconnects peers and closes local listener sockets, including
 during a Console outage. Local playout can continue in isolation. Remote
 listeners need a separately configured fallback to stay connected.
+
+#### Removing a node
+
+In **System → Cluster**, use **Cancel invitation** to invalidate an
+unclaimed ticket. **Remove record** clears an invitation with no known
+peer. An unclaimed invitation can coexist with an independently configured
+peer. Canceling that invitation leaves its connection open.
+
+1. Reroute traffic, drain local listeners where possible and move any
+   sources that must stay on air. Review the node's hosted mounts.
+2. Choose **Remove node** under **Node membership** or **Unmanaged peers**
+   and type the exact node name. Console checks the current membership
+   revision and mount list again. A changed list requires a new review.
+3. Verify the peer disappears from **Network** and check **Recent activity**.
+   The gateway disconnects it and stops dialing that name. Console deletes
+   the grant and distributes the exclusion on managed agents' next check.
+   Update the gateway, Console, managed releases and agent scripts together.
+   Keep the Console database and the station playlists directory persistent.
+   The latter stores exclusions in `station-removed.json`.
+4. For permanent retirement, stop the remote service and agent, remove
+   bootstrap entries on all hosts and withdraw transport access as described
+   below. A peer can still initiate distribution handshakes while it has
+   transport credentials. Unmanaged peers do not receive fleet policy.
+   Console preserves host files, media and activity history.
+
+To readmit a removed name, send a new invitation, enroll with a fresh
+agent state file and approve the request. Only approval lifts the exclusion.
 
 ### Distribution over public IPs
 

@@ -3,12 +3,16 @@
 Checked items describe code in this branch. Open items require implementation
 or release evidence. Keep the [release goals](../../../ROADMAP.md) and their
 existing numbers stable. Preserve the standalone Icecast core throughout.
+See the [fleet verification record](2026-12-30-fleet.md) for the latest
+local scenarios and the remaining deployment rehearsals.
 
 ## 1. Public radio · v0.3
 
 - [x] Serve a signed-out player at `/` and direct links at `/listen/<channel>`.
   Poll public metadata, persist favorites and volume locally, show recent
-  titles in the current tab and retry audio errors with a bounded delay.
+  titles from browser storage and retry audio errors with a bounded delay.
+- [x] Add a sleep timer, channel art, selectable studio finishes, an
+  installable player and optional region comparison.
 - [x] Add media session actions and an opt-in guide with sampled recent titles.
   Exercise Chromium retry, view switching, guide, playback and disconnect.
 - [ ] Exercise physical mobile devices, background audio, slow connections,
@@ -25,8 +29,11 @@ existing numbers stable. Preserve the standalone Icecast core throughout.
 - [x] Exercise the management API with generated audio and decode the changed
   selection on the original connection. Render offline programs with
   loudness normalization, station ID segments and crossfades.
+- [x] Edit the week visually, avoid adjacent artists when possible at
+  shuffled album boundaries and enable opt-in live normalization and
+  crossfading. Give a connected DJ priority during a scheduled window.
 - [ ] Verify listener output at midnight, after restart and during a failed
-  scan. Add artist cooldown, in-stream transitions and live DJ takeover.
+  scan. Measure the gap when a DJ window opens or closes.
 
 ## 3. Distributed broadcasting · v0.4
 
@@ -37,8 +44,9 @@ existing numbers stable. Preserve the standalone Icecast core throughout.
   [two isolated hosts](../../../deploy/README.md#test-across-two-hosts).
 - [ ] Exercise source loss, partition and abrupt node death separately.
   Record audio gaps, metadata, listener counts and stale owners on each node.
-- [ ] Define standby source ownership and failback before enabling automatic
-  promotion. Demonstrate that only one source wins after a split. Evaluate
+- [x] Route new connections between distinct primary and standby mounts
+  at a single gateway. Verify fallback and failback after reapproval.
+- [ ] Demonstrate that only one source wins after a split. Evaluate
   regional routing with measured latency and an unavailable region.
   Forwarding audio currently provides no durable replica of a lost source.
 
@@ -48,16 +56,20 @@ existing numbers stable. Preserve the standalone Icecast core throughout.
   in-tab observations on Network. Keep missing counts distinct from zero.
 - [x] Persist up to 24 hours of network observations and summarize known counts.
   Detect silence and stalled playback separately on an active local monitor.
-- [ ] Expose per-node traffic, disconnects and
-  fallback events. Compare totals against known test listeners across nodes.
-- [ ] Monitor audio continuously without an open browser. Trigger and clear a
-  notification once per simulated incident and verify retention limits.
+- [x] Show host traffic, heartbeat history, maintenance and route changes.
+- [ ] Compare disconnects and fallback events against actual sockets.
+  Check totals against known test listeners across nodes.
+- [x] Run recurring audio checks without an open browser. Trigger and clear
+  a notification once per simulated incident and verify retention limits.
+- [ ] Confirm delivery through real notification providers.
 
 ## 5. Media library · v0.6
 
 - [x] Flag matching artist and title pairs for manual review in the library.
 - [x] Stage and validate PCM WAV uploads, fingerprint imported samples,
   report free space and reject truncated and duplicate files.
+- [x] Stage a verified library on a shared volume and mirror portable
+  playlist selectors after local preview on an authorized standby.
 - [ ] Compare existing files across formats. Exercise metadata edits, artwork,
   bulk removal, crash cleanup and restoration with generated media.
 - [ ] Validate storage capacity reporting and remote storage outages without
@@ -77,6 +89,8 @@ existing numbers stable. Preserve the standalone Icecast core throughout.
 - [x] Define CI checks and separate station and console artifacts per revision.
 - [x] Generate and check CI manifests. Rehearse SQLite backup and restore in
   tests. Exercise live upgrade, downgrade and reinstall on disposable releases.
+- [x] Generate a systemd agent unit, rehearse certificate replacement with
+  temporary files and test sequential rollout with simulated rollback.
 - [ ] Run hosted CI from a clean checkout and verify downloaded checksums. Install the
   same artifacts in staging, check the shared-host routes and restore a backup.
   Rehearse upgrade and rollback while measuring listener interruption.

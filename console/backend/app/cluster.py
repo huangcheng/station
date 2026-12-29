@@ -1,5 +1,6 @@
 """Operator membership decisions and short-lived grants to managed nodes."""
 import hashlib
+import re
 import secrets
 import time
 from typing import Literal
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .auth import require_session
+from . import fleet
 
 operator = APIRouter(prefix="/api/cluster", dependencies=[Depends(require_session)])
 agent = APIRouter(prefix="/api/edge")
@@ -28,8 +30,23 @@ class Node(BaseModel):
 
 
 class Report(Node):
+    metrics: fleet.Metrics | None = None
     mode: str = Field(pattern="^(active|draining|isolated)$")
     listeners: int = Field(ge=0, le=2147483647)
+
+
+class Removal(Node):
+    member_id: int | None
+    revision: int | None
+    mounts: list[str]
+    record_only: bool
+
+
+async def serialized(request: Request):
+    # The single Console worker must not allow a new claim or role change
+    # between checking a revision and receiving the gateway acknowledgement.
+    async with request.app.state.membership_lock:
+        yield
 
 
 class Action(BaseModel):
@@ -67,7 +84,7 @@ async def snapshot(request):
         return None
 
 
-@operator.get("")
+@operator.get("", dependencies=[Depends(serialized)])
 async def overview(request: Request, response: Response):
     observation = await snapshot(request)
     now = int(time.time())
@@ -86,7 +103,7 @@ async def overview(request: Request, response: Response):
             "persistent": request.app.state.settings.database != ":memory:"}
 
 
-@operator.post("/invite", status_code=201)
+@operator.post("/invite", status_code=201, dependencies=[Depends(serialized)])
 async def invite(body: Node, request: Request, response: Response):
     network = await snapshot(request)
     if network is None:
@@ -109,7 +126,7 @@ async def invite(body: Node, request: Request, response: Response):
     return {"node": body.node, "role": body.role, "token": token, "expires": now + INVITE_SECONDS}
 
 
-@agent.post("/claim")
+@agent.post("/claim", dependencies=[Depends(serialized)])
 def claim(body: Node, request: Request, response: Response, authorization: str = Header(default="")):
     now = int(time.time())
     credential = secrets.token_urlsafe(48)
@@ -132,15 +149,64 @@ def heartbeat(body: Report, request: Request, response: Response, authorization:
     with request.app.state.store.transaction() as db:
         row = db.execute("""UPDATE membership SET seen=?,mode=?,listeners=?
                           WHERE node=? AND role=? AND credential=? AND phase IN ('pending','active','draining')
-                          RETURNING phase""", (now, body.mode, body.listeners, body.node, body.role, key)).fetchone()
+                          RETURNING phase,id""", (now, body.mode, body.listeners, body.node, body.role, key)).fetchone()
         if not row:
             raise HTTPException(401, "Node access unavailable")
+        fleet.record(db, row["id"], body.metrics, now)
+        removed = [r[0] for r in db.execute("SELECT node FROM removed_nodes WHERE node!=? ORDER BY node",
+                                             (body.node,))]
     response.headers["Cache-Control"] = "no-store"
-    return {"mode": "isolated" if row[0] == "pending" else row[0]}
+    return {"mode": "isolated" if row[0] == "pending" else row[0], "removed": removed}
 
 
-@operator.post("/{member_id}/{action}")
-def change(member_id: int, action: str, body: Action, request: Request):
+async def update_gateway(request, name, removed):
+    policy = {"node": name, "removed": removed}
+    try:
+        response = await request.app.state.station.send("PUT", "/network/membership", json=policy)
+        response.raise_for_status()
+        if response.json() == policy:
+            return
+    except (httpx.HTTPError, ValueError):
+        pass
+    raise HTTPException(502, "Gateway did not confirm the change. Check its version and storage, then retry.")
+
+
+@operator.post("/remove", dependencies=[Depends(serialized)])
+async def remove(body: Removal, request: Request):
+    network = await snapshot(request)
+    if network is None:
+        raise HTTPException(503, "Cannot verify the gateway and affected mounts")
+    if body.node == network["node"]:
+        raise HTTPException(409, "The local gateway cannot remove itself")
+    peer = next((p for p in network["peers"] if p["node"] == body.node), None)
+    mounts = sorted(m["mount"] for m in network["mounts"] if m["owner"] == body.node)
+    with request.app.state.store.transaction() as db:
+        row = db.execute("SELECT id,revision,phase FROM membership WHERE node=?", (body.node,)).fetchone()
+        expected = (row["id"], row["revision"]) if row else (None, None)
+        if not row and not peer:
+            raise HTTPException(404, "Node is no longer in this fleet")
+        if (body.member_id, body.revision) != expected or sorted(body.mounts) != mounts:
+            raise HTTPException(409, "Membership or mount ownership changed. Review this node again.")
+
+    # A never-connected invitation has no distribution configuration to remove.
+    claimed = row and (row["phase"] in ("pending", "active", "draining") or
+                       (row["phase"] == "revoked" and row["revision"] > 2))
+    exclude = bool(claimed or peer or mounts)
+    if body.record_only == exclude:
+        raise HTTPException(409, "Peer status changed. Review this node again.")
+    if exclude:
+        await update_gateway(request, body.node, True)
+    with request.app.state.store.transaction() as db:
+        db.execute("DELETE FROM membership WHERE node=?", (body.node,))
+        db.execute("DELETE FROM profiles WHERE node=?", (body.node,))
+        if exclude:
+            db.execute("INSERT OR IGNORE INTO removed_nodes VALUES(?)", (body.node,))
+        event(db, body.node, "remove" if exclude else "forget", request.state.actor, int(time.time()))
+    return {"node": body.node, "removed": True}
+
+
+@operator.post("/{member_id}/{action}", dependencies=[Depends(serialized)])
+async def change(member_id: int, action: str, body: Action, request: Request):
     if action not in TRANSITIONS:
         raise HTTPException(404, "Unknown action")
     allowed, phase = TRANSITIONS[action]
@@ -152,8 +218,46 @@ def change(member_id: int, action: str, body: Action, request: Request):
             raise HTTPException(409, "Membership changed. Refresh and review this node again.")
         if row["role"] == "origin" and action == "drain":
             raise HTTPException(409, "An origin has no local listeners to drain")
+        restore = action == "approve" and db.execute(
+            "SELECT 1 FROM removed_nodes WHERE node=?", (row["node"],)).fetchone()
+    if restore:
+        await update_gateway(request, row["node"], False)
+    with request.app.state.store.transaction() as db:
+        if restore:
+            db.execute("DELETE FROM removed_nodes WHERE node=?", (row["node"],))
         if phase == "revoked":
             db.execute("UPDATE membership SET credential=NULL,ticket=NULL WHERE id=?", (member_id,))
         db.execute("UPDATE membership SET phase=?,revision=revision+1 WHERE id=?", (phase, member_id))
-        event(db, row["node"], action, request.state.actor, now)
+        verb = "cancel" if action == "revoke" and row["phase"] == "invited" else action
+        event(db, row["node"], verb, request.state.actor, now)
     return {"node": row["node"], "phase": phase}
+
+
+@agent.post("/playlist")
+async def mirror_playlist(body: Node, request: Request, response: Response, authorization: str = Header(default="")):
+    """Only an approved, explicitly assigned secondary can read the portable selection."""
+    state = request.app.state
+    key = bearer(authorization)
+
+    def permitted():
+        with state.store.transaction() as db:
+            return db.execute("""SELECT 1 FROM membership WHERE node=? AND role=? AND credential=?
+                AND phase IN ('active','draining') AND seen>?""",
+                              (body.node, body.role, key, time.time()-FRESH_SECONDS)).fetchone()
+
+    name = state.settings.mirrors.get(body.node)
+    if (body.role == "edge" or not permitted() or not name
+            or not re.fullmatch(r"[a-z0-9-]{1,32}", name)):
+        raise HTTPException(403, "No playlist assignment")
+    try:
+        playlist = (await state.station.get("/playlists/" + name)).raise_for_status().json()
+        entries = [{"type": e["type"], "value": e["value"]} for e in playlist["entries"]]
+        order = playlist["order"]
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        raise HTTPException(502, "Primary playlist unavailable")
+    if not entries or any(e["type"] not in ("artist", "album", "genre") for e in entries):
+        raise HTTPException(409, "Playlist requires portable album, genre or artist selectors")
+    if not permitted():
+        raise HTTPException(403, "Assignment expired")
+    response.headers["Cache-Control"] = "no-store"
+    return {"source": name, "order": order, "entries": entries}

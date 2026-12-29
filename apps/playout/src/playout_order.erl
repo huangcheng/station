@@ -25,14 +25,34 @@ shuffle_albums(Tracks) ->
 -spec shuffle_albums([map()], map() | undefined) -> [map()].
 shuffle_albums(Tracks, Previous) ->
     Groups = shuffle_list(albums(sort(Tracks))),
-    case Groups of
+    Ordered = case Groups of
         [[First | _] = Group, _ | _] when is_map(Previous) ->
             case album(First) =:= album(Previous) of
-                true -> lists:append(tl(Groups) ++ [Group]);
-                false -> lists:append(Groups)
+                true -> tl(Groups) ++ [Group];
+                false -> Groups
             end;
-        _ -> lists:append(Groups)
+        _ -> Groups
+    end,
+    space_artists(Ordered, Previous, []).
+
+%% Keep whole albums, preferring a new artist when another album is available.
+space_artists([], _, Acc) -> lists:append(lists:reverse(Acc));
+space_artists([Group | Tail] = Groups, Previous, Acc) ->
+    Artist = artist(Previous),
+    Same = fun([Track | _]) -> Artist =/= undefined andalso artist(Track) =:= Artist end,
+    case lists:splitwith(Same, Groups) of
+        {_, []} -> lists:append(lists:reverse(Acc, Groups));
+        {[], _} -> space_artists(Tail, lists:last(Group), [Group | Acc]);
+        {Before, [Next | After]} ->
+            %% Preserve the no-repeat rule at the pass boundary.
+            case Acc =:= [] andalso album(hd(Next)) =:= album(Previous) of
+                true -> space_artists(Tail, lists:last(Group), [Group | Acc]);
+                false -> space_artists(Before ++ After, lists:last(Next), [Next | Acc])
+            end
     end.
+
+artist(#{artist := A}) when is_list(A), A =/= [] -> string:casefold(A);
+artist(_) -> undefined.
 
 %% {AlbumKey, NameKey}: a total order on tracks.
 -spec key(map()) -> {[term()], [term()]}.

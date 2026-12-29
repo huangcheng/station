@@ -5,18 +5,21 @@ import threading
 import time
 from contextlib import contextmanager
 
+from .schema import SCHEMA
+
 
 class State:
     def __init__(self, path=":memory:"):
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
+        self.db.executescript(SCHEMA + """
             CREATE TABLE IF NOT EXISTS membership (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, node TEXT UNIQUE NOT NULL, phase TEXT NOT NULL,
                 ticket TEXT UNIQUE, credential TEXT UNIQUE, expires INTEGER, revision INTEGER DEFAULT 1,
                 seen INTEGER, mode TEXT, listeners INTEGER, role TEXT NOT NULL DEFAULT 'edge'
             );
+            CREATE TABLE IF NOT EXISTS removed_nodes (node TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS membership_events (
                 id INTEGER PRIMARY KEY, node TEXT, action TEXT, actor TEXT, at INTEGER
             );
