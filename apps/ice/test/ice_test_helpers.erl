@@ -4,7 +4,7 @@
 
 -export([with_station/2, with_station_on/3, restart_station/1, free_port/0, port/0, logdir/0, tmpdir/0, tmpfile/1, config_path/0, write_config/1,
          render/1, basic/2, await/3]).
--export([ensure_distribution/0]).
+-export([ensure_distribution/0, notify_probe/1]).
 -export([connect/0, recv_all/2, b64/1, source/2, listen/1, shoutcast_source/1, request/2, request_full/2,
          start_auth_server/1, last_auth_post/1, await_auth_post/2, stop_auth_server/1, get_body/1,
          self_signed_cert/0, port/1, send_audio/2]).
@@ -469,6 +469,13 @@ await(F, Expected, Tries) ->
 %% nodistribution, and every test that needed distribution was cancelled.
 %% So the start is serialised through a named process, and a caller that
 %% finds another already starting waits for it instead of failing.
+%% A process that parks on a peer and forwards the first message it gets to
+%% a pid on the origin. Exported so a peer can spawn it by MFA: a closure
+%% from a test module is not in the peer's code.
+-spec notify_probe(pid()) -> ok.
+notify_probe(Test) ->
+    receive M -> Test ! {probe_got, M} end.
+
 -spec ensure_distribution() -> ok | no_return().
 ensure_distribution() ->
     case net_kernel:longnames() of

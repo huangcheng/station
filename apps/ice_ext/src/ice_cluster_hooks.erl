@@ -42,14 +42,15 @@ config_loaded() ->
 %% announced itself to them.
 -spec mount_up(binary(), pid(), #{binary() => binary()}, #{atom() => term()}) -> ok.
 mount_up(Mount, Pid, Props, Settings) ->
-    lists:foreach(fun(P) -> P ! {mount_up, Mount, Pid, Props, Settings} end, ice_cluster:peers()),
-    ok.
+    %% By node name, so a peer that is connected but has not yet joined the
+    %% pg scope still hears it: an announcement lost in that window was
+    %% lost for good.
+    ice_cluster:notify({mount_up, Mount, Pid, Props, Settings}).
 
 %% A mount on this node is gone: tell every peer.
 -spec mount_down(binary(), pid()) -> ok.
 mount_down(Mount, Pid) ->
-    lists:foreach(fun(P) -> P ! {mount_down, Mount, Pid} end, ice_cluster:peers()),
-    ok.
+    ice_cluster:notify({mount_down, Mount, Pid}).
 
 %% A mount the core does not have may live on a peer.
 -spec whereis_mount(binary(), pid() | undefined) -> pid() | undefined | default.

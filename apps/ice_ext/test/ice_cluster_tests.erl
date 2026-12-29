@@ -30,7 +30,9 @@ cluster_test_() ->
       {timeout, 20, {"remote home with no fallback lets the listener try its own",
                      fun remote_home_with_no_fallback_lets_listener_try_its_own/0}},
       {timeout, 20, {"replicated settings expire after the grace period",
-                     fun replicated_settings_expire_after_grace/0}}]}.
+                     fun replicated_settings_expire_after_grace/0}},
+      {timeout, 20, {"a mount announced before the peer joins the scope still reaches it",
+                     fun mount_announced_reaches_a_connected_node_outside_the_scope/0}}]}.
 
 start() ->
     %% Start distribution only if it is not already up, and never stop it
@@ -295,3 +297,27 @@ xml_tag(_, _) -> undefined.
 
 value(Bin) ->
     hd(binary:split(Bin, [<<"<">>, <<",">>, <<"}">>], [global])).
+
+%%% A peer can be connected before its ice_cluster joins the pg scope: a
+%%% mount announced in that window was sent to the scope's members alone,
+%%% which did not include it, and lost for good. The announcement goes to
+%%% every connected node's ice_cluster by name now. A connected node with a
+%%% registered ice_cluster and no place in the scope stands in for the
+%%% window: a mount announced here must reach it.
+mount_announced_reaches_a_connected_node_outside_the_scope() ->
+    Self = self(),
+    {ok, _Peer, Node} = peer:start(#{name => "zz_notify_probe", host => "localhost",
+                                     args => lists:append([["-pa", D] || D <- ice_test_helpers:code_path()])}),
+    try
+        Holder = spawn(Node, ice_test_helpers, notify_probe, [Self]),
+        true = rpc:call(Node, erlang, register, [ice_cluster, Holder]),
+        %% it joined no scope: the scope's members do not include it
+        ?assertNot(lists:member(Node, [node(P) || P <- ice_cluster:peers()])),
+        ok = ice_cluster_hooks:mount_up(<<"/live">>, self(), #{}, #{}),
+        receive
+            {probe_got, {mount_up, <<"/live">>, _, _, _}} -> ok
+        after 2000 -> error(mount_announced_did_not_reach_a_connected_node_outside_the_scope)
+        end
+    after
+        catch peer:stop(Node)
+    end.

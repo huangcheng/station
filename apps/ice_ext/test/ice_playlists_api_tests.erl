@@ -415,7 +415,9 @@ req(Port, Method, Path, Body, Auth) ->
     {Status, Json}.
 
 read_response(S) ->
-    {ok, Head} = gen_tcp:recv(S, 0, 5000),
+    %% Generous: in a full run another module may be booting a peer node,
+    %% and a tight five seconds saw a timeout instead of the answer.
+    {ok, Head} = gen_tcp:recv(S, 0, 15000),
     %% recv may deliver head and body together: the head ends at CRLFCRLF.
     {HeadPart, BodyStart} = case binary:split(Head, <<"\r\n\r\n">>) of
         [H, B] -> {H, B};
