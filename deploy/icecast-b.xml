@@ -52,6 +52,11 @@
         <port>9101</port>
         <bind>0.0.0.0</bind>
         <dir>/var/lib/station/playlists</dir>
+        <!-- This must match station-b's PLAYOUT_DIR in docker-compose.yml:
+             both say which album this node's own playout streams. The roots
+             are seeded from here only on a fresh playlists volume: once the
+             row is in Mnesia, the stored roots win, and changing them is
+             PUT /library/roots. -->
         <library>
             <root>/var/lib/radio/music/olivia-lin</root>
         </library>
