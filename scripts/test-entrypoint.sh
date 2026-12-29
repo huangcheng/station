@@ -51,4 +51,10 @@ mkdir -p "$tmp/home-unset"
 out=$(env -u STATION_CLUSTER_COOKIE HOME="$tmp/home-unset" "$entry" sh -c 'ls -A "$HOME" | grep -c erlang.cookie || true')
 [[ $out == 0 ]] || fail "a cookie was written with none configured"
 
+# 7. The epmd address: from the runtime environment, not baked at build time.
+out=$(STATION_EPMD_ADDRESS=0.0.0.0 HOME="$tmp/home-unset" "$entry" sh -c 'echo "$ERL_EPMD_ADDRESS"')
+[[ $out == 0.0.0.0 ]] || fail "epmd address is not the runtime one: $out"
+out=$(env -u STATION_EPMD_ADDRESS HOME="$tmp/home-unset" "$entry" sh -c 'echo "$ERL_EPMD_ADDRESS"')
+[[ $out == 127.0.0.1 ]] || fail "epmd address default is not the loopback: $out"
+
 echo "entrypoint: all green"

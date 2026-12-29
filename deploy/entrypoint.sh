@@ -10,6 +10,13 @@
 #                            one, as it always has.
 set -eu
 
+# The address epmd listens on, from the runtime environment. A Dockerfile ENV
+# cannot carry it: its ${...} is substituted at build time, when the setting
+# is unset, so the default was frozen into the image and epmd kept listening
+# on the loopback whatever compose asked for. Unset, loopback only.
+: "${ERL_EPMD_ADDRESS=${STATION_EPMD_ADDRESS:-127.0.0.1}}"
+export ERL_EPMD_ADDRESS
+
 if [ -n "${STATION_CLUSTER_COOKIE:-}" ]; then
     # Written to a temp file and renamed into place: a rename over the old
     # cookie is atomic and needs no permission on it, so a read-only cookie
