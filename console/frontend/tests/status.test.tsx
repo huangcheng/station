@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event"
 import { screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { StatusPage } from "../src/routes/_app/index"
@@ -25,6 +26,7 @@ describe("the status page", () => {
   it("shows every playlist with what is on air", async () => {
     serve(playing)
     renderPage(<StatusPage />)
+    await userEvent.click(await screen.findByRole("link", { name: "Status" }))
     await waitFor(() => expect(screen.getByText("ost")).toBeTruthy())
     expect(screen.getByText("Album A - 03")).toBeTruthy()
     // the listeners, in the table and in the strip above it
@@ -35,6 +37,7 @@ describe("the status page", () => {
   it("shows an error state when the station cannot be reached, not a blank", async () => {
     serve({ error: "station_unreachable", message: "the station cannot be reached" }, 502)
     renderPage(<StatusPage />)
+    await userEvent.click(await screen.findByRole("link", { name: "Status" }))
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy())
     expect(screen.getAllByText(/cannot be reached/i).length).toBeGreaterThan(0)
   })

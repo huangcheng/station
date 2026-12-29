@@ -19,7 +19,7 @@ const TEXT_TONE: Record<string, string> = {
  * fault is findable while scrolling rather than only at its badge. */
 export function LogTable({ lines }: { lines: LogLine[] }) {
   return (
-    <Table flush>
+    <Table flush className="records messages">
       <TableHeader>
         <TableRow>
           <TableHead className="w-0">Time</TableHead>

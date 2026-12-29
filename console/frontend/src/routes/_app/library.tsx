@@ -80,7 +80,7 @@ export function LibraryPage() {
     <Layout
       title="Library"
       group="Configure"
-      description="The folders the station scans, and the tracks in them. A folder is mounted or unmounted here, without a restart."
+      description="Manage scanned folders and search the tracks available for broadcast."
     >
       {error && <ErrorFlash message={error} />}
 
@@ -95,7 +95,7 @@ export function LibraryPage() {
             <ul className="flex flex-col gap-2">
               {roots.map((r) => (
                 <li key={r} className="flex items-center gap-2">
-                  <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{r}</code>
+                  <code className="min-w-0 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{r}</code>
                   <Button variant="ghost" size="sm" aria-label={`Unmount ${r}`} disabled={pending} onClick={() => void setRootsOn(roots.filter((x) => x !== r))}>
                     <X className="size-4" aria-hidden /> Unmount
                   </Button>
@@ -107,11 +107,11 @@ export function LibraryPage() {
             className="flex items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (newRoot.trim()) void setRootsOn([...(roots ?? []), newRoot.trim()])
+              if (roots && newRoot.trim() && !roots.includes(newRoot.trim())) void setRootsOn([...roots, newRoot.trim()])
             }}
           >
             <Input className="max-w-md font-mono text-xs" aria-label="Folder to mount" placeholder="/srv/music/album" value={newRoot} onChange={(e) => setNewRoot(e.target.value)} />
-            <Button type="submit" variant="outline" disabled={pending || !newRoot.trim()}>
+            <Button type="submit" variant="outline" disabled={pending || !roots || !newRoot.trim() || roots.includes(newRoot.trim())}>
               <FolderPlus className="size-4" aria-hidden /> Mount
             </Button>
           </form>
@@ -121,13 +121,14 @@ export function LibraryPage() {
 
       <div className="flex items-center gap-3">
         <Input className="max-w-sm" aria-label="Search tracks" placeholder="Search by title, artist, album" value={q} onChange={(e) => setQ(e.target.value)} />
-        <span className="font-mono text-xs text-muted-foreground">{shown.length} of {tracks?.length ?? 0} tracks</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{tracks && `${shown.length} of ${tracks.length} tracks`}</span>
       </div>
 
       {!error && tracks === null && <Loading />}
       {tracks && tracks.length === 0 && <p className="text-sm text-muted-foreground">The library is empty: mount a folder above.</p>}
+      {tracks && tracks.length > 0 && !shown.length && <div role="status" className="rounded-xl border bg-card p-6 text-sm">No matching tracks. <Button variant="outline" size="sm" onClick={() => setQ("")}>Clear search</Button></div>}
       {shown.length > 0 && (
-        <Table flush>
+        <Table flush className="records tracks">
           <TableHeader>
             <TableRow>
               <TableHead>Title</TableHead>
@@ -141,9 +142,9 @@ export function LibraryPage() {
             {shown.map((t) => (
               <TableRow key={t.ref}>
                 <TableCell className="font-medium" title={t.ref}>{t.title ?? base(t.ref)}</TableCell>
-                <TableCell>{t.artist ?? "—"}</TableCell>
-                <TableCell>{t.album ?? "—"}</TableCell>
-                <TableCell>{t.genre ?? "—"}</TableCell>
+                <TableCell data-label="Artist">{t.artist ?? "—"}</TableCell>
+                <TableCell data-label="Album">{t.album ?? "—"}</TableCell>
+                <TableCell data-label="Genre">{t.genre ?? "—"}</TableCell>
                 <TableCell className="w-0">
                   <DeleteDialog file={t.ref} pending={pending} onConfirm={() => void removeTrack(t.ref)}>
                     <Button variant="ghost" size="sm" aria-label={`Delete ${base(t.ref)}`}>

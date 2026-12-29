@@ -75,13 +75,13 @@ export function MaintenancePage() {
   )
 
   return (
-    <Layout title="Maintenance" group="System" description="What the station could not play, what is in its trash, and what it has changed.">
+    <Layout title="Maintenance" group="System" description="Review playback failures, restore deleted files and check recent changes.">
       {error && <ErrorFlash message={error} />}
       {problems === null && !error && <Loading />}
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-[15px]">Could not play</CardTitle>
+          <CardTitle className="text-[15px]">Could not play {problems && <small className="ml-2 text-muted-foreground">{problems.length}</small>}</CardTitle>
         </CardHeader>
         <CardContent>
           {problems && problems.length === 0 && (
@@ -91,7 +91,7 @@ export function MaintenancePage() {
             </p>
           )}
           {problems && problems.length > 0 && (
-            <Table flush>
+            <Table flush className="records files">
               <TableHeader>
                 <TableRow>
                   <TableHead>File</TableHead>
@@ -103,8 +103,8 @@ export function MaintenancePage() {
                 {problems.map((p) => (
                   <TableRow key={p.ref}>
                     <TableCell>{ref(p.ref)}</TableCell>
-                    <TableCell><Badge variant="destructive">{p.reason}</Badge></TableCell>
-                    <TableCell className="text-right text-muted-foreground">{when(p.at)}</TableCell>
+                    <TableCell data-label="Reason"><Badge variant="destructive">{p.reason}</Badge></TableCell>
+                    <TableCell data-label="When" className="text-right text-muted-foreground">{when(p.at)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -114,7 +114,7 @@ export function MaintenancePage() {
       </Card>
 
       <Card>
-        <CardHeader className="flex-row items-center justify-between pb-2">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between pb-2">
           <CardTitle className="text-[15px]">Trash</CardTitle>
           {trash && trash.length > 0 && (
             <AlertDialog>
@@ -139,7 +139,7 @@ export function MaintenancePage() {
         <CardContent>
           {trash && trash.length === 0 && <p className="text-sm text-muted-foreground">The trash is empty. A deleted file stays here for 30 days.</p>}
           {trash && trash.length > 0 && (
-            <Table flush>
+            <Table flush className="records files">
               <TableHeader>
                 <TableRow>
                   <TableHead>File</TableHead>
@@ -151,7 +151,7 @@ export function MaintenancePage() {
                 {trash.map((t) => (
                   <TableRow key={t.id}>
                     <TableCell>{ref(t.ref)}</TableCell>
-                    <TableCell className="text-right text-muted-foreground">{when(t.at)}</TableCell>
+                    <TableCell data-label="Deleted" className="text-right text-muted-foreground">{when(t.at)}</TableCell>
                     <TableCell className="w-0">
                       <Button variant="outline" size="sm" disabled={pending} onClick={() => void restore(t.id)}>Restore</Button>
                     </TableCell>
@@ -170,7 +170,7 @@ export function MaintenancePage() {
         <CardContent>
           {audit && audit.length === 0 && <p className="text-sm text-muted-foreground">The station has changed nothing yet.</p>}
           {audit && audit.length > 0 && (
-            <Table flush>
+            <Table flush className="records files">
               <TableHeader>
                 <TableRow>
                   <TableHead className="text-right">When</TableHead>
@@ -181,9 +181,9 @@ export function MaintenancePage() {
               <TableBody>
                 {audit.map((a, i) => (
                   <TableRow key={i}>
-                    <TableCell className="text-right text-muted-foreground">{when(a.at)}</TableCell>
-                    <TableCell><Badge variant="secondary">{base(a.action)}</Badge></TableCell>
-                    <TableCell>{ref(a.target)}</TableCell>
+                    <TableCell data-label="When" className="text-right text-muted-foreground">{when(a.at)}</TableCell>
+                    <TableCell data-label="Action"><Badge variant="secondary">{base(a.action)}</Badge></TableCell>
+                    <TableCell data-label="Target">{ref(a.target)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
