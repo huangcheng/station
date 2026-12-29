@@ -12,7 +12,7 @@
 
 -behaviour(gen_server).
 
--export([start_link/0, peers/0, mounts/0, configured_nodes/0, set_nodes/1]).
+-export([start_link/0, peers/0, notify/1, mounts/0, configured_nodes/0, set_nodes/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -define(SERVER, ?MODULE).
@@ -195,6 +195,17 @@ ask_mounts(Node, Tries) ->
             ice_log:warning("cluster: ~s came up but never joined the scope", [Node]),
             ok
     end.
+
+%% Tell every peer about something, by node name rather than by pg member.
+%% A peer is connected before its ice_cluster has joined the pg scope, and
+%% an announcement sent only to the scope's members was lost for good: the
+%% name is registered on the peer as soon as its ice_cluster starts, so a
+%% send to {ice_cluster, Node} reaches it in that window too.
+-spec notify(term()) -> ok.
+notify(Msg) ->
+    Nodes = lists:usort([node(P) || P <- peers()] ++ erlang:nodes()),
+    [erlang:send({?SERVER, N}, Msg) || N <- Nodes, N =/= node()],
+    ok.
 
 %% A local mount's portable settings; the mount answers, and a mount that
 %% dies in between is simply not replayed.
