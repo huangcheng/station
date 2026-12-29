@@ -27,6 +27,9 @@ shoutcast_bad_password_test() ->
         ?assertEqual(undefined, ice_mount:whereis_mount(<<"/sc">>))
     end).
 
+shoutcast_metadata_test_() ->
+    [{timeout, 15, {"shoutcast metadata update", fun shoutcast_metadata_test/0}}].
+
 shoutcast_metadata_test() ->
     ice_test_helpers:with_station([{listen_socket, [{port, 0}, {'shoutcast-mount', "/sc"}]}], fun() ->
         {ok, S} = ice_test_helpers:shoutcast_source(<<"/sc">>),
@@ -34,7 +37,10 @@ shoutcast_metadata_test() ->
         ok = gen_tcp:send(M, ["POST /admin.cgi?pass=hackme&mode=updinfo&song=New+Song HTTP/1.0\r\n",
                               "Host: x\r\nUser-Agent: DSP\r\n\r\n"]),
         ?assertMatch({ok, <<"HTTP/1.0 200 OK", _/binary>>}, gen_tcp:recv(M, 0, 2000)),
-        ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/sc">>}, <<"title">>) end, <<"New Song">>, 50),
+        %% the title is set by a message to the mount and a stats write; on a
+        %% loaded machine, as when another test boots a peer node, a one
+        %% second budget was too tight and this read undefined
+        ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/sc">>}, <<"title">>) end, <<"New Song">>, 250),
         gen_tcp:close(M),
         gen_tcp:close(S)
     end).
