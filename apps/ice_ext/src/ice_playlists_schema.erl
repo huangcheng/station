@@ -44,7 +44,8 @@ migrate(Dir) ->
     %% this directory was in use finds another node's schema, reads no
     %% tables, and the station comes up with every playlist mount down.
     %% Refuse here, by name, before anything reads a table.
-    case lists:member(node(), mnesia:system_info(db_nodes)) of
+    DbNodes = mnesia:system_info(db_nodes),
+    case lists:member(node(), DbNodes) of
         true ->
             case ensure_meta() of
         ok ->
@@ -65,9 +66,8 @@ migrate(Dir) ->
         false ->
             %% A schema with no nodes named is not this node's either, and
             %% must be refused rather than matched into a crash.
-            Others = mnesia:system_info(db_nodes),
             mnesia:stop(),
-            {error, {schema_node_mismatch, {Others, node()}}}
+            {error, {schema_node_mismatch, {DbNodes, node()}}}
     end.
 
 %% Stop Mnesia if it is running. is_running answers yes only once it is
