@@ -42,11 +42,20 @@ metadata_title_artist_test() ->
 iceresponse_shape_test() ->
     ice_test_helpers:with_station([{'source-password', "pw"}], fun() ->
         {ok, _} = ice_test_helpers:source(<<"/live">>, #{}),
+        Mount = ice_mount:whereis_mount(<<"/live">>),
+        ?assert(is_pid(Mount)),
+        Ref = monitor(process, Mount),
         {ok, R} = ice_test_helpers:request("GET /admin/killsource?mount=/live", [ice_test_helpers:basic("admin", "hackme")]),
         ?assertMatch(<<"HTTP/1.0 200", _/binary>>, R),
         ?assertNotEqual(nomatch, binary:match(R, <<"<iceresponse>">>)),
         ?assertNotEqual(nomatch, binary:match(R, <<"<return>1</return>">>)),
-        ?assertEqual(undefined, ice_mount:whereis_mount(<<"/live">>))
+        %% The registry consumes its own DOWN notification asynchronously.
+        receive
+            {'DOWN', Ref, process, Mount, shutdown} -> ok
+        after 2000 -> error(mount_still_alive)
+        end,
+        ok = ice_test_helpers:await(fun() -> ice_mount:whereis_mount(<<"/live">>) end,
+                                    undefined, 50)
     end).
 
 listclients_shape_test() ->

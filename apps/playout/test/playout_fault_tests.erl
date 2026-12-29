@@ -74,13 +74,11 @@ unreadable_zip_member_is_skipped() ->
         ok = playout_test_helpers:make_zip(filename:join(Dir, "a/album.zip"),
                                            [{"one.flac", "Artist", "One"}]),
         ok = playout_test_helpers:make_flac(filename:join(Dir, "b.flac"), "A", "Good"),
-        %% playout's zip cache is $TMPDIR/playout-cache; point TMPDIR at a
-        %% directory that cannot be written so extraction fails with eacces.
-        Bad = filename:join(playout_test_helpers:tmpdir("ro"), "ro"),
-        ok = file:make_dir(Bad),
-        ok = file:change_mode(Bad, 8#500),
+        %% A regular file blocks cache creation even when running as root.
+        Bad = playout_test_helpers:tmpdir("blocked-cache"),
+        ok = file:write_file(filename:join(Bad, "playout-cache"), <<>>),
         Old = os:getenv("TMPDIR"),
-        true = os:putenv("TMPDIR", filename:join(Bad, "nope")),
+        true = os:putenv("TMPDIR", Bad),
         try
             ok = playout_test_helpers:with_playout(Dir, fun() ->
                 ok = playout_test_helpers:await_title(<<"Good">>),
@@ -88,7 +86,10 @@ unreadable_zip_member_is_skipped() ->
                 ?assert(is_process_alive(whereis(playout_source)))
             end)
         after
-            os:putenv("TMPDIR", Old)
+            case Old of
+                false -> os:unsetenv("TMPDIR");
+                _ -> os:putenv("TMPDIR", Old)
+            end
         end
     end).
 

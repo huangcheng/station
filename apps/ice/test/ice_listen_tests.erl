@@ -27,7 +27,7 @@ listen_with_meta() ->
         ok = gen_tcp:send(Src, binary:copy(<<"x">>, 64)),
         %% 64 audio bytes framed: 16, zero meta byte, x4 = 68 bytes.
         {ok, Data} = gen_tcp:recv(L, 68, 3000),
-        Expected = list_to_binary([binary:copy(<<"x">>, 16), 0 || _ <- lists:seq(1, 4)]),
+        Expected = binary:copy(<<"xxxxxxxxxxxxxxxx", 0>>, 4),
         ?assertEqual(Expected, Data),
         ?assertEqual(1, ice_stats:get(listeners)),
         gen_tcp:close(L),
