@@ -46,6 +46,20 @@ status_page_test() ->
         ?assertNotEqual(nomatch, binary:match(Body, <<"icemaster@radio.example.com">>))
     end).
 
+status_mount_card_test() ->
+    ice_test_helpers:with_station([{'source-password', "pw"}], fun() ->
+        {ok, Empty} = ice_test_helpers:get_body("/status.xsl"),
+        ?assertNotEqual(nomatch, binary:match(Empty, <<"No streams are connected">>)),
+        {ok, _} = ice_test_helpers:source(<<"/live">>, #{<<"name">> => <<"A & B">>}),
+        {ok, Body} = ice_test_helpers:get_body("/status.xsl"),
+        ?assertEqual(nomatch, binary:match(Body, <<"No streams are connected">>)),
+        ?assertNotEqual(nomatch, binary:match(Body, <<">/live</h3>">>)),
+        ?assertNotEqual(nomatch, binary:match(Body, <<"href=\"/live\"">>)),
+        ?assertNotEqual(nomatch, binary:match(Body, <<"A &amp; B">>)),
+        ?assertNotEqual(nomatch, binary:match(Body, <<"0 listeners">>)),
+        ?assertEqual(nomatch, binary:match(Body, <<"<dt>Bitrate</dt>">>))
+    end).
+
 root_serves_status_test() ->
     ice_test_helpers:with_station([], fun() ->
         {ok, Body} = ice_test_helpers:get_body("/"),

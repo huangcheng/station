@@ -1,75 +1,109 @@
-/* The Icecast status page, at /status. The station ships no stylesheet
-   for it; this one keeps it readable and in keeping with the console:
-   dark ink, a chartreuse accent, Geist where the machine has it. */
+/* Public Icecast status. Playback links and disclosures work without scripts. */
 :root {
   color-scheme: light dark;
-  --bg: #f3f5f7;
-  --card: #ffffff;
-  --ink: #090c13;
-  --muted: #5b6470;
-  --accent: #c4f042;
-  --border: #e2e6ea;
+  --paper: #f5f2eb;
+  --surface: #fffefa;
+  --ink: #142c2c;
+  --muted: #556563;
+  --rule: #d9ded7;
+  --label: #ed9468;
+  --focus: #ac441b;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #090c13;
-    --card: #121826;
-    --ink: #f3f5f7;
-    --muted: #9aa5b1;
-    --border: #232b3a;
+    --paper: #091617;
+    --surface: #132627;
+    --ink: #fff6e8;
+    --muted: #b5c6bf;
+    --rule: #314747;
+    --focus: #ffb18b;
   }
 }
-body {
-  margin: 0;
-  padding: 2rem 1rem 4rem;
-  background: var(--bg);
+* { box-sizing: border-box; }
+body.status {
+  max-width: 72rem;
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+  background: var(--paper);
   color: var(--ink);
-  font-family: "Geist Variable", "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
+  font: .94rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
 }
-h1#header {
-  max-width: 52rem;
-  margin: 0 auto 1.5rem;
-  font-size: clamp(2.25rem, 3.4vw, 3rem);
-  font-weight: 600;
-  letter-spacing: -0.057em;
-  line-height: 1.03;
+h1, h2, h3, p, dl, dd { margin: 0; }
+header, .channel, .controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
 }
-h1#header::before {
+header {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 84% 105%, #ac5b37, transparent 55%),
+              linear-gradient(120deg, #102326, #294a47);
+  border-radius: 1.25rem;
+  color: #fff5e3;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+}
+header::before {
   content: "";
-  display: inline-block;
-  width: 1.25rem;
-  height: 2px;
-  margin-right: 0.75rem;
-  background: var(--accent);
-  vertical-align: 0.25em;
+  position: absolute;
+  inset: 15% 0 15% 42%;
+  z-index: -1;
+  background: linear-gradient(#ffad7a 0 0) 53% center / 3px 100% no-repeat,
+    repeating-linear-gradient(90deg,#fff9ebaa 0 1px, transparent 1px 60px) center / 100% 62% no-repeat,
+    repeating-linear-gradient(90deg,#fff9eb88 0 1px, transparent 1px 6px) center / 100% 25% no-repeat;
+  mask-image: linear-gradient(90deg, transparent, black 48%, transparent 85%);
 }
-.roundbox {
-  max-width: 52rem;
-  margin: 0 auto 1.5rem;
-  padding: 1.25rem 1.5rem;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+h1 { font: 400 clamp(1.6rem, 4.3vw, 3.4rem)/1.1 Georgia, serif; letter-spacing: -.035em; }
+a, summary { cursor: pointer; }
+a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1.2rem; border-radius: 2rem; font-weight: 600; text-decoration: none; font-size: .875rem; }
+header a { border: 1px solid #fff8; background: #102326aa; color: inherit; }
+header a:hover { background: #102326; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+header a:focus-visible { outline-color: white; }
+h2 { margin: 1.65rem 0 1rem; font-size: 1.15rem; font-weight: 600; }
+h2 span { margin-left: .25rem; font-size: .9rem; color: var(--muted); }
+.mounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; align-items: start; }
+.roundbox, .empty {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  padding: clamp(1rem, 2.4vw, 1.5rem);
+  box-shadow: 0 3px 8px #15282205;
 }
-.roundbox h2 {
-  margin: 0 0 0.75rem;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+.mount { font: 600 .95rem/1.4 ui-monospace, monospace; }
+.channel span, .controls span, small, dt, summary { font-size: .83rem; color: var(--muted); }
+.channel span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.record { display: flex; align-items: center; gap: 1rem; min-height: 7.75rem; padding-block: 1rem; }
+.record::before {
+  content: "";
+  flex: none;
+  width: clamp(3.4rem, 7vw, 5.25rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff6e1 3%, var(--label) 4% 29%, transparent 30%),
+    repeating-radial-gradient(circle, transparent 0 2px, #0004 2px 3px),
+    repeating-conic-gradient(from 40deg, #102124, #435656 45deg, #101c1f 85deg, #102124 180deg);
+  box-shadow: inset 0 0 0 3px #101c1f, 0 2px 4px #07171726;
 }
-.roundbox h3 {
-  margin: 1.25rem 0 0.5rem;
-  font-size: 14px;
-  font-weight: 600;
+.roundbox:nth-child(3n+2) { --label: #83baa9; }
+.roundbox:nth-child(3n) { --label: #e6c26f; }
+.record p { margin-top: .2rem; font: 500 clamp(1.27rem, 2vw, 1.65rem)/1.23 Georgia, serif; }
+.listen { gap: .6rem; background: #ffad7a; color: #28170d; }
+.listen::before { content: ""; border: .34rem solid transparent; border-left: .54rem solid; border-right: 0; }
+.listen:hover { background: #ff985e; }
+details { border-top: 1px solid var(--rule); margin-top: 1rem; }
+summary { padding: .8rem 0; margin-bottom: -.8rem; }
+summary:hover { color: var(--ink); }
+dl { display: grid; gap: .65rem; margin-top: 1rem; }
+details dl div { display: grid; grid-template-columns: 35% 1fr; gap: .7rem; }
+footer dl { display: flex; flex-wrap: wrap; gap: 1rem 3rem; }
+footer dd, details dd { font-size: .87rem; }
+@media (max-width: 42rem) {
+  header::before { display: none; }
+  header { flex-wrap: wrap; }
+  header a { padding-inline: .85rem; }
+  .record { min-height: 6.75rem; gap: .8rem; }
 }
-.roundbox p, .roundbox table {
-  margin: 0.4rem 0;
-  color: var(--muted);
-}
-.roundbox table { border-collapse: collapse; width: 100%; }
-.roundbox td { padding: 0.15rem 0.5rem 0.15rem 0; vertical-align: top; }
-.roundbox a { color: var(--ink); text-decoration-color: var(--accent); text-underline-offset: 3px; }
-.roundbox a:hover { text-decoration-thickness: 2px; }
-.streamicon { display: none; }
