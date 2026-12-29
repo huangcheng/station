@@ -1,15 +1,38 @@
-# station
+# Station
 
-An Icecast 2 streaming server in Erlang/OTP. It implements the Icecast 2.4
-documentation (<https://www.icecast.org/docs/icecast-trunk/>): source clients
-push `SOURCE`, `PUT` or Shoutcast into mountpoints, the server fans the stream
-out to listeners with ICY metadata, and the admin API, listener and source
-authentication, relaying, fallback, YP directory listing and the web status
-pages are all provided. Where the documentation is silent the Icecast 2.4.4
-source is followed.
+Station is a self-hosted internet radio server built with Erlang/OTP.
+Run one server or connect a source to one node and serve listeners from
+another. Existing Icecast clients use the same mount URLs in either setup.
 
-See `AGENTS.md` for the project's two principles and conventions, and
-`docs/design.md` for the design.
+The server accepts `SOURCE`, `PUT` and Shoutcast sources and delivers audio
+with ICY metadata. It supports authentication, relays, fallback mounts,
+YP directory listings, web status pages and the Icecast admin API. The
+[Icecast 2.4 documentation](https://www.icecast.org/docs/icecast-trunk/)
+and the Icecast 2.4.4 source define the wire behavior.
+
+[Run Station](#run) · [Connect a source](#connect-a-source) ·
+[Listen](#listen-and-inspect) · [Operator console](console/README.md) ·
+[Clustering](#cluster) · [Roadmap](ROADMAP.md)
+
+## Roadmap
+
+**Station Console** is the authenticated workspace for managing playlists,
+the library, logs and broadcasts. **Station Radio** is the planned public
+player for listeners, with an optional 3D broadcast studio. Listening and
+station administration have different permissions.
+
+| Milestone | Release goal |
+| --- | --- |
+| v0.1 | Get a single node on air in five minutes after installing prerequisites. |
+| v0.2 | Verify everyday operator workflows against a running station. |
+| v0.3 | Let visitors listen without signing in, with or without the 3D studio. |
+| v0.4 | Verify distributed playback and recovery through node loss and partitions. |
+| v0.5 | Show operators live node health, mount ownership and fallback events. |
+| v1.0 | Publish compatibility results, capacity measurements and tested recovery procedures. |
+
+The [full roadmap](ROADMAP.md) describes how to verify each goal. Some
+capabilities already exist, including [playlists](#playlists) and
+[cross-node listening](#cluster).
 
 ## Requirements
 
@@ -17,17 +40,22 @@ See `AGENTS.md` for the project's two principles and conventions, and
 - rebar3
 - `ffmpeg` only to try a real source
 
-No other dependencies.
+The Erlang server has no third-party package dependencies. The optional
+[console](console/README.md) has its own frontend and backend toolchains.
 
 ## Layout
 
-Three applications in one repository (`docs/adr/0001-core-and-extensions-are-separate-apps.md`):
+The [architecture decision](docs/adr/0001-core-and-extensions-are-separate-apps.md)
+explains how the server stays independent of Station features.
 
 - `apps/ice/` — the Icecast 2.4.4 server, and nothing else. Complete on its own.
-- `apps/ice_ext/` — station-only features, hooked into the core through `ice_hooks`.
-  Today the cluster. A release without it is a plain Icecast server.
+- `apps/ice_ext/` — clustering and playlist management, connected through `ice_hooks`.
 - `apps/playout/` — a source client that streams a music directory into the
   server. It touches the core nowhere: it opens a `SOURCE` connection.
+- `console/` — the React operator interface and its FastAPI service.
+
+See the [design](docs/design.md) and [project instructions](AGENTS.md)
+for implementation details and contribution guidelines.
 
 ## Build and test
 
@@ -300,12 +328,10 @@ served, with the same stats and admin API, on every node.
 </cluster>
 ```
 
-Each node lists its own peers. The node must be named (`-name`/`-sname`; the
-release's `vm.args` uses `-sname station@localhost`) and its distribution must
-be allowed to reach them: `vm.args` pins `inet_dist_use_interface` to the
-loopback address, so a multi-host cluster changes that line. Nodes must share
-the Erlang cookie. A node without `<cluster>` connects to nothing and behaves
-as a single server.
+Each node needs a distinct, resolvable Erlang name and a distribution
+interface reachable by its peers. Nodes must share the Erlang cookie.
+Follow the [second-node guide](deploy/README.md#a-second-node) to configure
+the release. A node without `<cluster>` behaves as a single server.
 
 Shared across the cluster: the mount list (a listener, a fallback chain or an
 admin call on any node finds a mount wherever its source connected); each
