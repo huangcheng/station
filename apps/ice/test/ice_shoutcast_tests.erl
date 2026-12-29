@@ -28,18 +28,19 @@ shoutcast_bad_password_test() ->
     end).
 
 shoutcast_metadata_test_() ->
-    [{timeout, 15, {"shoutcast metadata update", fun shoutcast_metadata_test/0}}].
+    [{timeout, 15, {"shoutcast metadata update", fun shoutcast_metadata/0}}].
 
-shoutcast_metadata_test() ->
+shoutcast_metadata() ->
     ice_test_helpers:with_station([{listen_socket, [{port, 0}, {'shoutcast-mount', "/sc"}]}], fun() ->
         {ok, S} = ice_test_helpers:shoutcast_source(<<"/sc">>),
+        %% The source's ICY 200 OK precedes its attach. A real DSP sends
+        %% metadata long after it connects; the test waits for the mount, or
+        %% its update races the attach and is rightly refused.
+        ice_test_helpers:await(fun() -> is_pid(ice_mount:whereis_mount(<<"/sc">>)) end, true, 250),
         {ok, M} = gen_tcp:connect({127, 0, 0, 1}, ice_test_helpers:port(), [binary, {active, false}], 2000),
         ok = gen_tcp:send(M, ["POST /admin.cgi?pass=hackme&mode=updinfo&song=New+Song HTTP/1.0\r\n",
                               "Host: x\r\nUser-Agent: DSP\r\n\r\n"]),
         ?assertMatch({ok, <<"HTTP/1.0 200 OK", _/binary>>}, gen_tcp:recv(M, 0, 2000)),
-        %% the title is set by a message to the mount and a stats write; on a
-        %% loaded machine, as when another test boots a peer node, a one
-        %% second budget was too tight and this read undefined
         ice_test_helpers:await(fun() -> ice_stats:get({source, <<"/sc">>}, <<"title">>) end, <<"New Song">>, 250),
         gen_tcp:close(M),
         gen_tcp:close(S)
@@ -121,3 +122,19 @@ ssl_with_empty_ciphers_test() ->
     {ok, Pid} = R,
     gen_server:stop(Pid),
     {ok, _} = ice_config:load(ice_test_helpers:write_config([])).
+
+%% A metadata update for a mount that is not on air is not a success. The
+%% Shoutcast route answered 200 whatever happened, so an update that raced
+%% the source's own attach was dropped with no word to the client.
+admin_cgi_without_a_mount_is_not_200_test() ->
+    ice_test_helpers:with_station([{listen_socket, [{port, 0}, {'shoutcast-mount', "/sc"}]}], fun() ->
+        {ok, M} = gen_tcp:connect({127, 0, 0, 1}, ice_test_helpers:port(), [binary, {active, false}], 2000),
+        ok = gen_tcp:send(M, ["POST /admin.cgi?pass=hackme&mode=updinfo&song=Early HTTP/1.0\r\n",
+                              "Host: x\r\nUser-Agent: DSP\r\n\r\n"]),
+        {ok, Reply} = gen_tcp:recv(M, 0, 2000),
+        %% admin.c: "Source does not exist", a 400
+        ?assertNotEqual(nomatch, binary:match(Reply, <<"400">>)),
+        ?assertNotEqual(nomatch, binary:match(Reply, <<"Source does not exist">>)),
+        ?assertEqual(nomatch, binary:match(Reply, <<"200 OK">>)),
+        gen_tcp:close(M)
+    end).
