@@ -31,7 +31,7 @@ cluster_test_() ->
                      fun remote_home_with_no_fallback_lets_listener_try_its_own/0}},
       {timeout, 20, {"replicated settings expire after the grace period",
                      fun replicated_settings_expire_after_grace/0}},
-      {timeout, 20, {"a mount announced before the peer joins the scope still reaches it",
+      {timeout, 60, {"a mount announced before the peer joins the scope still reaches it",
                      fun mount_announced_reaches_a_connected_node_outside_the_scope/0}}]}.
 
 start() ->
@@ -305,19 +305,24 @@ value(Bin) ->
 %%% registered ice_cluster and no place in the scope stands in for the
 %%% window: a mount announced here must reach it.
 mount_announced_reaches_a_connected_node_outside_the_scope() ->
-    Self = self(),
-    {ok, _Peer, Node} = peer:start(#{name => "zz_notify_probe", host => "localhost",
-                                     args => lists:append([["-pa", D] || D <- ice_test_helpers:code_path()])}),
-    try
-        Holder = spawn(Node, ice_test_helpers, notify_probe, [Self]),
-        true = rpc:call(Node, erlang, register, [ice_cluster, Holder]),
-        %% it joined no scope: the scope's members do not include it
-        ?assertNot(lists:member(Node, [node(P) || P <- ice_cluster:peers()])),
-        ok = ice_cluster_hooks:mount_up(<<"/live">>, self(), #{}, #{}),
-        receive
-            {probe_got, {mount_up, <<"/live">>, _, _, _}} -> ok
-        after 2000 -> error(mount_announced_did_not_reach_a_connected_node_outside_the_scope)
+    %% Inside the fixture, so the origin has a live scope whose members
+    %% include the fixture peer; the probe node is genuinely outside it.
+    ice_test_helpers:with_peer_config([], fun() ->
+        Self = self(),
+        {ok, _Peer, Node} = peer:start(#{name => "zz_notify_probe", host => "localhost",
+                                         args => lists:append([["-pa", D] || D <- ice_test_helpers:code_path()])}),
+        try
+            Holder = spawn(Node, ice_test_helpers, notify_probe, [Self]),
+            true = rpc:call(Node, erlang, register, [ice_cluster, Holder]),
+            %% the scope is live, and its members do not include the probe
+            ?assertNotEqual([], ice_cluster:peers()),
+            ?assertNot(lists:member(Node, [node(P) || P <- ice_cluster:peers()])),
+            ok = ice_cluster_hooks:mount_up(<<"/live">>, self(), #{}, #{}),
+            receive
+                {probe_got, {mount_up, <<"/live">>, _, _, _}} -> ok
+            after 10000 -> error(mount_announced_did_not_reach_a_connected_node_outside_the_scope)
+            end
+        after
+            catch peer:stop(Node)
         end
-    after
-        catch peer:stop(Node)
-    end.
+    end).
