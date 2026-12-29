@@ -57,6 +57,26 @@ use what OTP is good at, not simulate a single-threaded C server.
   Erlang messages (`{audio, Bytes}`, `{mount_down, M}`); nothing assumes a
   local pid.
 
+## Product direction and roadmap
+
+- [ROADMAP.md](ROADMAP.md) defines release goals and the evidence needed
+  for each. Keep the [README summary](README.md#roadmap) aligned when
+  milestones change. Put implementation steps in `docs/superpowers/plans/`.
+- Preserve single-node operation and the standalone Icecast core at every
+  milestone. Roadmap targets do not override the two governing principles.
+- **Station Radio** is the planned public listener experience. Keep basic
+  playback independent of WebGL, operator sessions and location permission.
+  Load the 3D studio on demand and respect reduced motion.
+- **Station Console** is the authenticated operator experience. Keep
+  credentials and privileged calls in the backend. Distinguish local
+  monitoring from actions that change a broadcast for everyone.
+- Use observed station data for listener counts, signal levels and topology.
+  Label simulated data in prototypes. Preserve the distinction between
+  unavailable data and a measured zero.
+- When reporting a milestone complete, link reproducible evidence. For
+  distributed recovery, verify what a listener receives during failure
+  and after reconnection. Document the limits of fallback and replication.
+
 ## Toolchain
 
 - Erlang/OTP **27 or newer**. Nothing newer than 27 may be used.
@@ -72,6 +92,10 @@ use what OTP is good at, not simulate a single-threaded C server.
 | `rebar3 xref` | No undefined or deprecated calls |
 | `rebar3 as prod release` | Release builds: the core and the extensions |
 | `rebar3 as core release` | The core alone builds and is a complete Icecast server |
+| `scripts/e2e-cluster.sh` | Cross-node audio, statistics and fallback in two release processes |
+| `scripts/e2e-playlists.sh` | Playlist management and streaming through real mounts |
+| `scripts/test-console.sh` | Console backend tests, frontend tests and production build |
+| `scripts/e2e-console.sh` | Console authentication and API behavior against a running station |
 
 ## Layout
 
@@ -84,6 +108,10 @@ apps/ice/                the core: Icecast 2.4.4, and nothing else
   config/icecast.xml     the sample config, Icecast-shaped
 apps/ice_ext/            station-only features; depends on ice, never the reverse
   src/ice_cluster*.erl   the cluster (see docs/adr/0001-...)
+apps/playout/            source client for directories and playlists
+console/backend/         authenticated FastAPI service
+console/frontend/        React operator interface
+ROADMAP.md               release goals and verification criteria
 docs/design.md           the design
 docs/superpowers/plans/  implementation plans, one file per plan
 ```
