@@ -82,7 +82,7 @@ export function PlaylistEditor() {
     <Layout
       title={isNew ? "New playlist" : name}
       group="Configure"
-      description={isNew ? "A name, an order, and the selectors that pick its tracks." : "Change what plays, or in what order."}
+      description={isNew ? "Name the playlist, choose a playback order and preview your selection." : "Change what plays, or in what order."}
       actions={
         existing && (
           <AlertDialog>
@@ -109,7 +109,7 @@ export function PlaylistEditor() {
       {!draft && !error && <Loading />}
       {draft && (
         <form
-          className="grid flex-1 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start"
+          className="grid min-w-0 flex-1 grid-cols-1 gap-6 rounded-xl border bg-card p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start"
           onSubmit={(e) => {
             e.preventDefault()
             void save()
@@ -208,7 +208,7 @@ export function PlaylistEditor() {
             </ul>
           )}
 
-          <div className="flex items-center gap-3 lg:col-start-1">
+          <div className="flex flex-wrap items-center gap-3 lg:col-start-1">
             <Button type="submit" disabled={busy || nothingToPlay}>
               {isNew ? "Create" : "Save"}
             </Button>

@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Link } from "@tanstack/react-router"
 import { Check, Copy, Headphones, SkipForward } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -51,12 +52,13 @@ export function NowPlayingCard({
 }) {
   const p = playlist
   return (
-    <Card>
+    <Card className="min-w-0 py-0">
       <CardContent className="flex flex-col gap-4 p-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             <StateBadge status={p.status} />
-            <span className="truncate text-xs font-medium">{p.name}</span>
+            <Link to="/playlists/$name" params={{ name: p.name }} title="Edit playlist"
+              className="truncate text-sm font-medium text-link underline-offset-4 hover:underline">{p.name}</Link>
             <span className="truncate font-mono text-xs text-muted-foreground">{p.mount}</span>
           </div>
           <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -93,10 +95,10 @@ export function NowPlayingCard({
               variant="outline"
               size="sm"
               aria-label={`Skip on ${p.name}`}
-              disabled={skipping === p.name}
+              disabled={!!skipping}
               onClick={() => onSkip(p.name)}
             >
-              <SkipForward className="size-3.5" aria-hidden /> Skip
+              <SkipForward className="size-3.5" aria-hidden /> {skipping === p.name ? "Skipping…" : "Skip for everyone"}
             </Button>
           )}
         </div>

@@ -1,39 +1,20 @@
-/** The console's shell: the sidebar, the utility header, and the page
- * introduction, in the janus layout. Deep-ink navigation, chartreuse
- * selected state, one h1 per page in the content column. */
-
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
-import { Link, useLocation } from "@tanstack/react-router"
-import { Moon, Radio, Sun } from "lucide-react"
-
-import { useSession } from "@/session"
+import { Moon, Sun } from "lucide-react"
+import { AppSidebar, type NavGroup } from "@/components/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Alert } from "@/components/ui/alert"
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarTrigger,
-} from "@/components/ui/sidebar"
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 
 // ---------- theme ----------
 
 type Theme = "light" | "dark"
 
 const THEME_COLORS: Record<Theme, string> = {
-  light: "#f3f5f7",
-  dark: "#090c13",
+  light: "#f6f3ed",
+  dark: "#0c191a",
 }
 
 const ThemeContext = createContext<{ theme: Theme; toggle: () => void } | null>(null)
@@ -84,80 +65,6 @@ export function ThemeToggle() {
   )
 }
 
-// ---------- navigation ----------
-
-export type NavGroup = "Overview" | "Configure" | "Observe" | "System"
-
-const NAV: { group: NavGroup; name: string; path: string }[] = [
-  { group: "Overview", name: "Status", path: "/" },
-  { group: "Configure", name: "Playlists", path: "/playlists" },
-  { group: "Configure", name: "Library", path: "/library" },
-  { group: "Observe", name: "Logs", path: "/logs" },
-  { group: "System", name: "Maintenance", path: "/maintenance" },
-]
-
-function BrandMark() {
-  return (
-    <div className="flex items-center gap-3">
-      <span className="grid size-9 place-items-center rounded-[10px] bg-sidebar-primary text-sidebar-primary-foreground ring-1 ring-sidebar-border shadow-sm">
-        <Radio className="size-4.5" aria-hidden />
-      </span>
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[18px] leading-none font-semibold tracking-tight">Station</span>
-        <span className="text-[11px] leading-none tracking-wide text-sidebar-foreground/55">console</span>
-      </div>
-    </div>
-  )
-}
-
-function AppSidebar() {
-  const pathname = useLocation({ select: (s) => s.pathname })
-  const { logout } = useSession()
-  const groups = useMemo(() => [...new Set(NAV.map((n) => n.group))], [])
-
-  // The guard under _app does the navigating once the session is gone,
-  // and remembers the page the operator was on. Navigating here as well
-  // would race it and record the sign-in page as the place to return to.
-  const signOut = () => logout()
-
-  return (
-    <Sidebar className="border-sidebar-border">
-      <SidebarHeader className="border-b border-sidebar-border px-5 py-5">
-        <BrandMark />
-      </SidebarHeader>
-      <SidebarContent className="gap-2 py-4">
-        {groups.map((group) => (
-          <SidebarGroup key={group} className="px-3 py-1">
-            <SidebarGroupLabel className="h-6 px-2 text-[11px] font-medium tracking-wide text-sidebar-foreground/55 uppercase">
-              {group}
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {NAV.filter((n) => n.group === group).map((n) => (
-                  <SidebarMenuItem key={n.path}>
-                    <SidebarMenuButton asChild isActive={pathname === n.path}>
-                      <Link to={n.path}>{n.name}</Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        ))}
-      </SidebarContent>
-      <SidebarGroup className="mt-auto px-3 pb-4">
-        <SidebarGroupContent>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton onClick={signOut}>Sign out</SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroupContent>
-      </SidebarGroup>
-    </Sidebar>
-  )
-}
-
 // ---------- the page frame ----------
 
 export function Layout({
@@ -186,7 +93,7 @@ export function Layout({
         <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 bg-background/95 px-4 py-2.5 backdrop-blur-md md:px-8">
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="hidden data-[orientation=vertical]:h-4 sm:block" />
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+          <div className="hidden min-w-0 flex-1 items-center gap-2 sm:flex text-xs text-muted-foreground">
             <span>Station</span>
             <span aria-hidden className="text-border">
               /
@@ -208,7 +115,7 @@ export function Layout({
           className="mx-auto flex w-full max-w-[1100px] min-w-0 scroll-mt-24 flex-none flex-col gap-6 p-4 pb-12 md:px-8 md:py-7 md:pb-16"
         >
           <section className="flex flex-col gap-1.5" aria-labelledby="page-title">
-            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">
+            <h1 id="page-title" className="break-words font-serif text-3xl leading-tight tracking-tight sm:text-4xl">
               {title}
             </h1>
             {description && <p className="max-w-[70ch] text-[13px] leading-6 text-muted-foreground">{description}</p>}

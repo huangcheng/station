@@ -10,21 +10,21 @@
 :root {
   color-scheme: light;
   --radius: 0.75rem;
-  --background: oklch(0.975 0.004 220);
-  --foreground: oklch(0.235 0.025 265);
-  --card: oklch(0.997 0.002 220);
-  --card-foreground: oklch(0.235 0.025 265);
+  --background: #f6f3ed;
+  --foreground: #192e2e;
+  --card: #fffefa;
+  --card-foreground: #192e2e;
   --popover: oklch(0.997 0.002 220);
   --popover-foreground: oklch(0.235 0.025 265);
-  --primary: oklch(0.89 0.18 120);
-  --primary-foreground: oklch(0.22 0.035 265);
-  --link: oklch(0.45 0.13 120);
+  --primary: #ffac79;
+  --primary-foreground: #291911;
+  --link: #92401e;
   --control-border: oklch(0.45 0.13 120);
   --secondary: oklch(0.925 0.012 265);
   --secondary-foreground: oklch(0.35 0.025 265);
-  --muted: oklch(0.945 0.006 220);
+  --muted: #edece5;
   --muted-foreground: oklch(0.43 0.02 265);
-  --accent: oklch(0.91 0.035 265);
+  --accent: #eee9de;
   --accent-foreground: oklch(0.30 0.04 265);
   /* Darkened from oklch(0.577 0.245) so the ONE destructive color clears AA on
      every surface it appears on: solid button label (5.61:1), plain danger
@@ -35,12 +35,12 @@
   --destructive-foreground: oklch(0.985 0.004 258);
   --success: oklch(0.48 0.115 168);
   --warning: oklch(0.46 0.13 70);
-  --border: oklch(0.865 0.015 265);
+  --border: #dadbd2;
   /* Input borders are a WCAG 1.4.11 boundary, not decoration: a form field
      has to be findable without relying on its shadow, so this is deliberately
      darker than --border (3.3:1 against --card vs 1.4:1 for card edges). */
   --input: oklch(0.64 0.012 258);
-  --ring: oklch(0.58 0.13 120);
+  --ring: #b84d18;
   --chart-1: oklch(0.58 0.14 120);
   --chart-2: oklch(0.50 0.08 265);
   --chart-3: oklch(0.60 0.13 70);
@@ -57,13 +57,13 @@
      token always resolves even if a future call site forgets dark:. */
   --field-fill: transparent;
   --field-fill-hover: transparent;
-  --sidebar: oklch(0.205 0.025 265);
+  --sidebar: #102224;
   --sidebar-foreground: oklch(0.94 0.01 265);
-  --sidebar-primary: oklch(0.89 0.18 120);
+  --sidebar-primary: #ffac79;
   --sidebar-primary-foreground: oklch(0.22 0.035 265);
-  --sidebar-accent: oklch(0.28 0.035 265);
+  --sidebar-accent: #233a3a;
   --sidebar-accent-foreground: oklch(0.98 0.01 120);
-  --sidebar-border: oklch(0.34 0.025 265);
+  --sidebar-border: #344948;
   --sidebar-ring: oklch(0.75 0.15 120);
   --sidebar-warning: oklch(0.79 0.12 80);
   --sidebar-success: oklch(0.72 0.12 168);
@@ -71,21 +71,21 @@
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0.015 265);
-  --foreground: oklch(0.94 0.01 265);
-  --card: oklch(0.225 0.02 265);
-  --card-foreground: oklch(0.94 0.01 265);
+  --background: #0c191a;
+  --foreground: #fff6e8;
+  --card: #142729;
+  --card-foreground: #fff6e8;
   --popover: oklch(0.215 0.02 265);
   --popover-foreground: oklch(0.94 0.01 265);
-  --primary: oklch(0.82 0.17 120);
-  --primary-foreground: oklch(0.18 0.025 265);
-  --link: oklch(0.82 0.17 120);
+  --primary: #ffac79;
+  --primary-foreground: #291911;
+  --link: #ffb48b;
   --control-border: oklch(0.94 0.01 265);
   --secondary: oklch(0.265 0.02 265);
   --secondary-foreground: oklch(0.90 0.01 265);
-  --muted: oklch(0.255 0.018 265);
+  --muted: #213638;
   --muted-foreground: oklch(0.74 0.015 265);
-  --accent: oklch(0.285 0.025 265);
+  --accent: #284143;
   --accent-foreground: oklch(0.92 0.01 120);
   --destructive: oklch(0.70 0.18 24);
   /* Dark destructive is a LIGHT red, so its button label is near-black — the
@@ -95,7 +95,7 @@
   --destructive-foreground: oklch(0.18 0.02 258);
   --success: oklch(0.72 0.12 168);
   --warning: oklch(0.79 0.12 80);
-  --border: oklch(1 0.005 258 / 12%);
+  --border: #35494a;
   /* Same 1.4.11 reasoning as the light theme: this is the input's border
      color, raised to ~3.2:1 against --card. Historically the primitives also
      derived the dark field FILL from this token (bg-input/30 over the old
@@ -108,19 +108,19 @@
      brighten every dark field. */
   --field-fill: oklch(1 0.005 258 / 4.2%);
   --field-fill-hover: oklch(1 0.005 258 / 7%);
-  --ring: oklch(0.75 0.15 120);
+  --ring: #ffac79;
   --chart-1: oklch(0.78 0.15 120);
   --chart-2: oklch(0.70 0.08 265);
   --chart-3: oklch(0.77 0.16 70);
   --chart-4: oklch(0.72 0.12 310);
   --chart-5: oklch(0.68 0.16 25);
-  --sidebar: oklch(0.19 0.025 265);
+  --sidebar: #091718;
   --sidebar-foreground: oklch(0.94 0.01 265);
-  --sidebar-primary: oklch(0.82 0.17 120);
+  --sidebar-primary: #ffac79;
   --sidebar-primary-foreground: oklch(0.18 0.025 265);
-  --sidebar-accent: oklch(0.26 0.03 265);
+  --sidebar-accent: #233a3a;
   --sidebar-accent-foreground: oklch(0.96 0.01 120);
-  --sidebar-border: oklch(0.34 0.025 265);
+  --sidebar-border: #344948;
   --sidebar-ring: oklch(0.75 0.15 120);
   --sidebar-warning: oklch(0.79 0.12 80);
   --sidebar-success: oklch(0.72 0.12 168);
@@ -287,4 +287,68 @@ number-flow-react::part(suffix) {
   font-size: 0.6em;
   font-weight: 500;
   color: var(--muted-foreground);
+}
+
+.studio-cover {
+  background: radial-gradient(ellipse at 100% 10%, #a35d3f, transparent 52%),
+    linear-gradient(155deg, #254344, #091719 80%);
+}
+.dial {
+  height: 64px;
+  background:
+    linear-gradient(#ffac79 0 0) 38% 0 / 3px 100% no-repeat,
+    repeating-linear-gradient(90deg, #fff8eccc 0 1px, transparent 1px 60px) left center / 100% 65% no-repeat,
+    repeating-linear-gradient(90deg, #fff8ec88 0 1px, transparent 1px 6px) left center / 100% 24% no-repeat;
+}
+#main-content > [data-slot="table-container"] {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+#main-content thead { background: var(--muted); }
+#main-content th { font-size: .75rem; font-weight: 550; }
+#main-content td { vertical-align: middle; }
+#main-content [data-slot="card"], #main-content fieldset { min-width: 0; }
+#main-content h1 { overflow-wrap: anywhere; }
+#main-content [data-slot="card-title"] { font-size: 1rem; }
+@media (max-width: 640px) {
+  #main-content td, #main-content th { padding-inline: .75rem; }
+  #main-content input { font-size: 1rem; }
+  #main-content button { min-height: 2.5rem; }
+}
+
+[data-slot="table-container"] { container-type: inline-size; }
+@container (max-width: 620px) {
+  #main-content .records, .records tbody { display: block; }
+  .records thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .records tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 1rem;
+    gap: .4rem .75rem;
+  }
+  #main-content .records td {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: left;
+  }
+  .records td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted-foreground);
+    font-size: .75rem;
+    padding-right: .45rem;
+  }
+  .channels tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .channels td:first-child, .channels td:nth-child(2) { grid-column: span 2; }
+  .channels td:first-child, .tracks td:first-child { font-size: 1rem; font-weight: 600; }
+  .channels td:nth-child(5) { grid-area: 1 / 3 / 3 / 4; justify-self: end; }
+  .channels td[data-label]::before { display: block; margin-top: .25rem; }
+  .tracks td, .files td, .messages td:last-child { grid-column: 1 / -1; }
+  .tracks td:first-child { grid-column: 1; }
+  .tracks td:last-child { grid-area: 1 / 2; }
+  .files tbody tr { padding-inline: 0; }
 }

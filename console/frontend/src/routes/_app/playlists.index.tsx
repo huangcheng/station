@@ -1,34 +1,31 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Plus } from "lucide-react"
 
+import { Input } from "@/components/ui/input"
 import { StateBadge } from "@/components/state-badge"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
-import { useSession } from "@/session"
-import { ApiError } from "@/api"
+import { useStationQuery } from "@/hooks/use-station-query"
 import type { Playlist } from "@/lib/types"
 
 export const Route = createFileRoute("/_app/playlists/")({ component: PlaylistsPage })
 
 /** Configure › Playlists: what plays, on which mount. */
 export function PlaylistsPage() {
-  const { get } = useSession()
-  const [playlists, setPlaylists] = useState<Playlist[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    void get<Playlist[]>("/api/playlists").then(setPlaylists, (e) =>
-      setError(e instanceof ApiError ? e.message : "The station cannot be reached."),
-    )
-  }, [get])
+  const { data: playlists, error } = useStationQuery<Playlist[]>("/api/playlists")
+  const [search, setSearch] = useState("")
+  const query = search.trim().toLowerCase()
+  const matches = playlists?.filter(({ name, mount }) =>
+    name.toLowerCase().includes(query) || mount.toLowerCase().includes(query),
+  ) ?? []
 
   return (
     <Layout
       title="Playlists"
       group="Configure"
-      description="What plays, and on which mount. A playlist picks tracks from the library; each one has a mount of its own."
+      description="Select a playlist to edit its tracks and playback order."
       actions={
         <Button asChild>
           <Link to="/playlists/$name" params={{ name: "new" }}>
@@ -49,7 +46,20 @@ export function PlaylistsPage() {
         </p>
       )}
       {playlists && playlists.length > 0 && (
-        <Table flush>
+        <div className="flex flex-wrap items-center gap-3">
+          <Input className="max-w-sm" type="search" aria-label="Search playlists" placeholder="Search by playlist or mount"
+            value={search} onChange={(event) => setSearch(event.target.value)} />
+          <span role="status" className="text-xs text-muted-foreground tabular-nums">
+            {matches.length} of {playlists.length} playlists
+          </span>
+          {search && <Button variant="outline" size="sm" onClick={() => setSearch("")}>Clear search</Button>}
+        </div>
+      )}
+      {playlists && playlists.length > 0 && !matches.length && (
+        <p className="rounded-xl border bg-card p-6 text-sm">No playlists match your search.</p>
+      )}
+      {matches.length > 0 && (
+        <Table flush className="records channels">
           <TableHeader>
             <TableRow>
               <TableHead>Playlist</TableHead>
@@ -61,7 +71,7 @@ export function PlaylistsPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {playlists.map((p) => (
+            {matches.map((p) => (
               <TableRow key={p.name}>
                 <TableCell>
                   <Link to="/playlists/$name" params={{ name: p.name }} className="font-medium text-link underline-offset-4 hover:underline">
@@ -69,12 +79,12 @@ export function PlaylistsPage() {
                   </Link>
                 </TableCell>
                 <TableCell className="font-mono text-xs">{p.mount}</TableCell>
-                <TableCell className="text-muted-foreground">{p.order}</TableCell>
-                <TableCell className="text-right tabular-nums">{p.tracks}</TableCell>
+                <TableCell data-label="Order" className="text-muted-foreground">{p.order}</TableCell>
+                <TableCell data-label="Tracks" className="text-right tabular-nums">{p.tracks}</TableCell>
                 <TableCell>
                   <StateBadge status={p.status} />
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{p.listeners}</TableCell>
+                <TableCell data-label="Listeners" className="text-right tabular-nums">{p.listeners}</TableCell>
               </TableRow>
             ))}
           </TableBody>
