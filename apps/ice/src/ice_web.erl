@@ -255,19 +255,44 @@ page(Socket, Body) ->
 status_html() ->
     Xml = iolist_to_binary(ice_stats:icestats()),
     Sources = ice_stats:sources(),
-    Mounts = [["<h3 class=\"mount\">Mount Point /", escape(S), "</h3>\n"
-               "<div class=\"mountdisplay\">\n"
-               "  <dl class=\"streams\">",
-               [["<dt>", K, "</dt><dd>", V, "</dd>\n"] || {K, V} <- mount_rows(S)],
-               "  </dl>\n</div>\n"] || S <- Sources],
-    ["<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Icecast Streaming Media Server</title>\n"
-     "<link rel=\"stylesheet\" type=\"text/css\" href=\"/style.css\" />\n</head>\n<body>\n"
-     "<h1 id=\"header\">Icecast2 Status</h1>\n",
-     "<div class=\"roundbox\">\n<h2>Admin</h2>\n<p>Location: ", escape(ice_config:get(location)),
-     "<br />Admin: ", escape(ice_config:get(admin)),
-     "<br />Server ID: ", escape(ice_config:get(server_id)), "</p>\n</div>\n",
-     "<div class=\"roundbox\">\n<h2>Mounts</h2>\n", Mounts, "</div>\n",
-     "<!-- raw stats: ", integer_to_binary(byte_size(Xml)), " bytes -->\n</body>\n</html>\n"].
+    Mounts = case Sources of
+                 [] -> "<p class='empty'>No streams are connected. Check back soon.</p>";
+                 _ -> [mount_card(S) || S <- lists:sort(Sources)]
+             end,
+    ["<!DOCTYPE html>
+<html lang='en'><head><meta charset='utf-8'>"
+     "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+     "<title>Icecast2 Status</title><link rel='stylesheet' href='/style.css'></head>"
+     "<body class='status'><header><h1 id='header'>Icecast2 Status</h1>"
+     "<a href=''>Refresh</a></header>"
+     "<main><h2>Streams <span>", integer_to_binary(length(Sources)), "</span></h2>"
+     "<div class='mounts'>", Mounts, "</div></main>"
+     "<footer><h2>Server details</h2><dl>",
+     status_row("Location", ice_config:get(location)),
+     status_row("Admin", ice_config:get(admin)),
+     status_row("Server ID", ice_config:get(server_id)),
+     "</dl></footer><!-- raw stats: ", integer_to_binary(byte_size(Xml)), " bytes -->"
+     "</body></html>"].
+
+mount_card(Mount) ->
+    Rows = mount_rows(Mount),
+    Title = case proplists:get_value("Currently Playing", Rows) of
+                <<>> -> "Track title unavailable";
+                T -> T
+            end,
+    Count = proplists:get_value("Listeners", Rows),
+    Label = case Count of <<"1">> -> " listener"; _ -> " listeners" end,
+    Path = escape(Mount),
+    ["<article class='roundbox'><div class='channel'>"
+     "<h3 class='mount'>", Path, "</h3><span>", Count, Label, "</span></div>"
+     "<div class='record'><div><small>Currently playing</small>"
+     "<p>", Title, "</p></div></div>"
+     "<div class='controls'><a class='listen' href=\"", Path, "\" aria-label=\"Listen to ",
+     Path, "\">Listen</a><span>", proplists:get_value("Content Type", Rows), "</span></div>"
+     "<details><summary>Stream details</summary><dl>",
+     [detail_row(K, V) || {K, V} <- Rows, V =/= <<>>,
+                          K =/= "Listeners", K =/= "Currently Playing", K =/= "Listen"],
+     "</dl></details></article>"].
 
 mount_rows(Mount) ->
     G = fun(K, D) -> case ice_stats:get({source, Mount}, K) of undefined -> D; V -> V end end,
@@ -278,7 +303,14 @@ mount_rows(Mount) ->
      {"Bitrate", escape(G(<<"ice-bitrate">>, <<>>))},
      {"Currently Playing", escape(G(<<"title">>, <<>>))},
      {"Listeners", integer_to_binary(ice_stats:get({listeners, Mount}))},
-     {"Listen", ["<a href=\"", Mount, "\">", Mount, "</a>"]}].
+     {"Listen", ["<a href=\"", escape(Mount), "\">", escape(Mount), "</a>"]}].
+
+status_row(_, undefined) -> [];
+status_row(_, <<>>) -> [];
+status_row(Key, Value) when is_integer(Value) -> status_row(Key, integer_to_binary(Value));
+status_row(Key, Value) -> detail_row(Key, escape(Value)).
+
+detail_row(Key, Value) -> ["<div><dt>", Key, "</dt><dd>", Value, "</dd></div>"].
 
 auth_form() ->
     ["<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Icecast Streaming Media Server</title>\n"
