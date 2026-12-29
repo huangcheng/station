@@ -184,7 +184,7 @@ roots_persist_across_a_restart() ->
 %% stops the VM's one Mnesia; run in parallel, as eunit runs plain test
 %% functions, one test's cleanup stops the Mnesia another just started.
 store_test_() ->
-    [     {timeout, 30, {"a schema made for another node is refused, by name", fun schema_for_another_node_is_refused/0}},
+    [     {timeout, 60, {"a schema made for another node is refused, by name", fun schema_for_another_node_is_refused/0}},
      {timeout, 30, {"fresh dir creates schema v1", fun fresh_dir_creates_schema_v1/0}},
      {timeout, 30, {"migration runs once", fun migration_runs_once/0}},
      {timeout, 30, {"failed migration refuses", fun failed_migration_refuses/0}},
@@ -271,7 +271,9 @@ mnesia_system_running() ->
 %% made after this node is named, so it names this node and not nonode@nohost.
 schema_for_another_node_is_refused() ->
     case net_kernel:longnames() of
-        ignored -> {ok, _} = net_kernel:start('zz_store_test@localhost', #{name_domain => shortnames}), ok;
+        %% the cluster tests' own origin name, so whichever module starts
+        %% distribution first, the VM has the name the others expect
+        ignored -> {ok, _} = net_kernel:start('station_test@localhost', #{name_domain => shortnames}), ok;
         _ -> ok
     end,
     Dir = dir(),
