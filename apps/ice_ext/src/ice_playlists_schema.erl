@@ -40,7 +40,13 @@ migrate(Dir) ->
         {error, {_Node, {already_exists, _}}} -> ok
     end,
     ok = mnesia:start(),
-    case ensure_meta() of
+    %% A schema names the node it was made for. A node that was renamed while
+    %% this directory was in use finds another node's schema, reads no
+    %% tables, and the station comes up with every playlist mount down.
+    %% Refuse here, by name, before anything reads a table.
+    case mnesia:system_info(db_nodes) -- [node()] of
+        [] ->
+            case ensure_meta() of
         ok ->
             case run_pending() of
                 ok ->
@@ -55,6 +61,10 @@ migrate(Dir) ->
                 Error -> mnesia:stop(), Error
             end;
         Error -> mnesia:stop(), Error
+        end;
+        [Other | _] ->
+            mnesia:stop(),
+            {error, {schema_node_mismatch, {Other, node()}}}
     end.
 
 %% Stop Mnesia if it is running. is_running answers yes only once it is

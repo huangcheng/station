@@ -184,7 +184,8 @@ roots_persist_across_a_restart() ->
 %% stops the VM's one Mnesia; run in parallel, as eunit runs plain test
 %% functions, one test's cleanup stops the Mnesia another just started.
 store_test_() ->
-    [     {timeout, 30, {"fresh dir creates schema v1", fun fresh_dir_creates_schema_v1/0}},
+    [     {timeout, 30, {"a schema made for another node is refused, by name", fun schema_for_another_node_is_refused/0}},
+     {timeout, 30, {"fresh dir creates schema v1", fun fresh_dir_creates_schema_v1/0}},
      {timeout, 30, {"migration runs once", fun migration_runs_once/0}},
      {timeout, 30, {"failed migration refuses", fun failed_migration_refuses/0}},
      {timeout, 30, {"second migration applies once", fun second_migration_applies_once/0}},
@@ -260,3 +261,40 @@ uninject_migration() -> ice_playlists_schema:uninject_migrations().
 
 mnesia_system_running() ->
     mnesia:system_info(is_running).
+
+%% A directory whose schema was made for another node is refused, by name.
+%% Mnesia records the node in the schema. A node renamed while the directory
+%% is in use must refuse it, with both names in the reason, rather than come
+%% up with no tables and take every playlist mount down. A node cannot change
+%% its own name, so this node makes the schema and a peer, started with
+%% peer:start/1 as the distribution tests do, migrates onto it. The schema is
+%% made after this node is named, so it names this node and not nonode@nohost.
+schema_for_another_node_is_refused() ->
+    case net_kernel:longnames() of
+        ignored -> {ok, _} = net_kernel:start('zz_store_test@localhost', #{name_domain => shortnames}), ok;
+        _ -> ok
+    end,
+    Dir = dir(),
+    ok = filelib:ensure_dir(filename:join(Dir, "x")),
+    ?assertEqual(ok, ice_playlists_schema:migrate(Dir)),
+    %% the schema names this node, whatever earlier tests left running
+    ?assertEqual([node()], mnesia:system_info(db_nodes)),
+    %% Stop Mnesia without the module's stop/0: that deletes the schema from
+    %% disc, and the peer would find no schema, make a fresh one naming
+    %% itself, and rightly answer ok. The schema must stay for the peer to
+    %% find it belonging to another node.
+    stopped = mnesia:stop(),
+    {ok, _Peer, Node} = peer:start(#{name => "zz_schema_reader", host => "localhost",
+                                    args => lists:append([["-pa", D] || D <- ice_test_helpers:code_path()])}),
+    try
+        case rpc:call(Node, ice_playlists_schema, migrate, [Dir]) of
+            {error, {schema_node_mismatch, {Maker, Reader}}} ->
+                ?assertEqual(node(), Maker),
+                ?assertEqual(Node, Reader);
+            Other -> error({expected_a_refusal, Other})
+        end,
+        rpc:call(Node, mnesia, stop, [])
+    after
+        catch peer:stop(Node),
+        file:del_dir_r(Dir)
+    end.
