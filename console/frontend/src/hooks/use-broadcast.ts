@@ -1,21 +1,54 @@
 import { useState } from "react"
 import { ApiError } from "@/api"
 import type { Playlist } from "@/lib/types"
+import type { SceneChannel } from "@/studio/scene"
+import { usePublicStreams } from "./use-public-streams"
 import { useSession } from "@/session"
 import { useStationQuery } from "./use-station-query"
 
 export const BROADCAST_REFRESH_MS = 5000
 
-/** The studio and overview share one poll and one pending broadcast action. */
+export type BroadcastChannel = SceneChannel & { playlist?: Playlist }
+
+/** Deduplicate by mount, never by display name. A live source can occupy
+ * a stopped playlist's path without being controlled by that playlist. */
+function broadcasts(playlists: Playlist[], streams: SceneChannel[]) {
+  const mounts = new Map<string, BroadcastChannel>()
+  for (const playlist of playlists) {
+    if (playlist.status === "playing") mounts.set(playlist.mount, { ...playlist, playlist })
+  }
+  for (const stream of streams) {
+    if (!mounts.has(stream.mount)) mounts.set(stream.mount, stream)
+  }
+  for (const playlist of playlists) {
+    if (!mounts.has(playlist.mount)) mounts.set(playlist.mount, { ...playlist, playlist })
+  }
+  return Array.from(mounts.values())
+}
+
 export function useBroadcast() {
   const { post } = useSession()
-  const { data: playlists, error, refresh } = useStationQuery<Playlist[]>("/api/playlists", {
+  const {
+    data: playlists,
+    error,
+    refresh,
+  } = useStationQuery<Playlist[]>("/api/playlists", {
     intervalMs: BROADCAST_REFRESH_MS,
   })
+  const { channels: streams, offline } = usePublicStreams(BROADCAST_REFRESH_MS)
+  const channels = broadcasts(error ? [] : (playlists ?? []), offline ? [] : (streams ?? []))
+  const loading = (!playlists && !error) || (!streams && !offline)
+  const warning = error
+    ? "Local playlists unavailable. Public streams are listen-only."
+    : offline
+      ? "Public stream list unavailable. Showing local playlists only."
+      : null
   const [skipping, setSkipping] = useState<string | null>(null)
   const [skipError, setSkipError] = useState<string | null>(null)
 
-  const onSkip = async (name: string) => {
+  const onSkip = async (playlist: Playlist) => {
+    if (error || skipping || playlist.status !== "playing" || !playlists?.includes(playlist)) return
+    const name = playlist.name
     setSkipError(null)
     setSkipping(name)
     try {
@@ -28,7 +61,16 @@ export function useBroadcast() {
     }
   }
 
-  return { playlists, error, skipError, skipping, onSkip }
+  return {
+    channels,
+    loading,
+    playlistCount: error ? null : playlists?.length,
+    error: channels.length ? null : error,
+    warning,
+    skipError,
+    skipping,
+    onSkip,
+  }
 }
 
 export type Broadcast = ReturnType<typeof useBroadcast>

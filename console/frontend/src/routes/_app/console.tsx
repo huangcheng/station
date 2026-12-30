@@ -18,9 +18,21 @@ export function StatusPage() {
   return showStatus ? <Overview {...broadcast} /> : <Studio {...broadcast} />
 }
 
-function Overview({ playlists, error, skipError, skipping, onSkip }: Broadcast) {
-  const onAir = playlists?.filter((p) => p.status === "playing").length ?? 0
-  const listeners = playlists?.reduce((n, p) => n + p.listeners, 0) ?? 0
+function Overview({
+  channels,
+  loading,
+  playlistCount,
+  error,
+  warning,
+  skipError,
+  skipping,
+  onSkip,
+}: Broadcast) {
+  const live = channels.filter((channel) => channel.status === "playing")
+  const listeners = live.reduce<number | null>(
+    (sum, channel) => (sum == null || channel.listeners == null ? null : sum + channel.listeners),
+    0,
+  )
 
   return (
     <Layout
@@ -36,8 +48,13 @@ function Overview({ playlists, error, skipError, skipping, onSkip }: Broadcast) 
     >
       {skipError && !error && <ErrorFlash message={skipError} title="Could not skip track" />}
       {error && <ErrorFlash message={error} title="The station cannot be reached" />}
-      {!error && playlists === null && <Loading />}
-      {playlists && playlists.length === 0 && !error && (
+      {warning && !error && (
+        <p role="status" className="text-sm text-warning">
+          {warning}
+        </p>
+      )}
+      {!error && loading && !channels.length && <Loading />}
+      {!channels.length && !loading && !error && (
         <p className="text-sm text-muted-foreground">
           No playlists yet.{" "}
           <Link className="text-link underline" to="/playlists/$name" params={{ name: "new" }}>
@@ -45,18 +62,18 @@ function Overview({ playlists, error, skipError, skipping, onSkip }: Broadcast) 
           </Link>
         </p>
       )}
-      {!error && playlists && playlists.length > 0 && (
+      {channels.length > 0 && (
         <>
           <Metrics
             items={[
-              ["On air", onAir],
-              ["Listening", listeners],
-              ["Playlists", playlists.length],
+              ["On air", loading || warning ? "—" : live.length],
+              ["Listening", loading || warning ? "—" : (listeners ?? "—")],
+              ["Local playlists", playlistCount ?? "—"],
             ]}
           />
-          <section aria-label="Playlist broadcasts" className="console-panel console-strips divide-y">
-            {playlists.map((p) => (
-              <NowPlayingCard key={p.name} playlist={p} onSkip={onSkip} skipping={skipping} />
+          <section aria-label="Broadcasts" className="console-panel console-strips divide-y">
+            {channels.map((p) => (
+              <NowPlayingCard key={p.mount} channel={p} onSkip={onSkip} skipping={skipping} />
             ))}
           </section>
         </>

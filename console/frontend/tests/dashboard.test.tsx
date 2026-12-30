@@ -25,6 +25,7 @@ function visit(role: string) {
         { at: 90, listeners: null },
         { at: 60, listeners: 0 },
       ])
+    if (path === "/status-json.xsl") return Response.json({ icestats: { source: null } })
     if (path === "/api/playlists") return Response.json([])
     throw new Error(path)
   })

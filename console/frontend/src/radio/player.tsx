@@ -4,7 +4,7 @@ import { Heart, Headphones, Square, Volume2 } from "lucide-react"
 import { useMonitor } from "@/studio/use-monitor"
 import { useStudioScene } from "@/studio/use-studio-scene"
 import type { SceneChannel } from "@/studio/scene"
-import { channelsFromStatus } from "./channels"
+import { usePublicStreams } from "@/hooks/use-public-streams"
 import "./player.css"
 
 type Published = { name: string; label: string; mount: string | null; regions?: string[]; artwork?: string }
@@ -34,35 +34,7 @@ function useDirectory() {
       clearTimeout(timeout)
     }
   }, [])
-  const [channels, setChannels] = useState<SceneChannel[] | null>(null)
-  const [offline, setOffline] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function load() {
-      try {
-        const response = await fetch("/status-json.xsl", {
-          credentials: "omit",
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-        })
-        if (!response.ok) throw new Error()
-        const result = channelsFromStatus(await response.json())
-        if (controller.signal.aborted) return
-        setChannels(result)
-        setOffline(false)
-      } catch {
-        if (controller.signal.aborted) return
-        setOffline(true)
-      }
-      timer = setTimeout(load, 10000)
-    }
-    void load()
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [])
+  const { channels, offline } = usePublicStreams()
   const routed = published.map((c) => {
     const source = channels?.find((item) => item.mount === c.mount)
     return {

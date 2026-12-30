@@ -268,9 +268,21 @@ send_audio(Mount, Bytes) ->
 listen(Mount) ->
     {ok, S} = connect(),
     ok = gen_tcp:send(S, ["GET ", Mount, " HTTP/1.1\r\nHost: x\r\n\r\n"]),
+    %% The first read can include the intro and burst. Leave every byte
+    %% after the blank line in the socket for the listener assertions.
+    ok = inet:setopts(S, [{packet, line}]),
     case gen_tcp:recv(S, 0, 2000) of
-        {ok, <<"HTTP/1.0 200 OK", _/binary>>} -> {ok, S};
+        {ok, <<"HTTP/1.0 200 OK\r\n">>} -> finish_listener_head(S);
         {ok, Bad} -> gen_tcp:close(S), {error, {source_rejected, Bad}};
+        Other -> gen_tcp:close(S), Other
+    end.
+
+finish_listener_head(S) ->
+    case gen_tcp:recv(S, 0, 2000) of
+        {ok, <<"\r\n">>} ->
+            ok = inet:setopts(S, [{packet, raw}]),
+            {ok, S};
+        {ok, _} -> finish_listener_head(S);
         Other -> gen_tcp:close(S), Other
     end.
 
