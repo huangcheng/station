@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { useState } from "react"
+import { Plus, ArrowUpRight } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -50,6 +51,11 @@ function Routing() {
   const [busy, setBusy] = useState(false)
   const [message, notify] = useState("")
   const rule = draft ?? empty
+  const editor = useRef<HTMLFormElement>(null)
+  const editing = draft !== null
+  useEffect(() => {
+    if (editing) editor.current?.focus()
+  }, [editing])
   async function save() {
     if (
       !window.confirm(
@@ -75,16 +81,15 @@ function Routing() {
     <Layout
       title="Routing"
       group="Configure"
-      description="Publish channels with automatic standby and time-limited live takeovers."
       actions={
         <Button
           onClick={() => {
             edit(empty)
             notify("")
           }}
-          disabled={!data?.available || busy}
+          disabled={!data?.available || busy || editing}
         >
-          New channel
+          <Plus /> New channel
         </Button>
       }
     >
@@ -97,52 +102,65 @@ function Routing() {
       ) : (
         <>
           {!data.online && <ErrorFlash message="Gateway unavailable. Last known selections may be stale." />}
-          <section className="grid gap-3 sm:grid-cols-2">
-            {data.rules.map((item) => (
-              <article key={item.name} className="rounded-2xl border bg-card p-5">
-                <div className="flex flex-wrap justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-lg font-semibold break-all">{item.label}</h2>
-                    <p className="mt-1 text-sm break-all text-muted-foreground">
-                      {item.reason} · {item.selected ?? "Off air"}
-                    </p>
+          {data.rules.length > 0 && (
+            <section className="console-panel console-rows">
+              {data.rules.map((item) => (
+                <article key={item.name}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-lg font-semibold break-all">{item.label}</h2>
+                      <p className="mt-1 text-sm break-all text-muted-foreground">
+                        {item.reason} · {item.selected ?? "Off air"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      {item.enabled && (
+                        <Link
+                          className="inline-flex items-center gap-1 text-sm text-link"
+                          to="/listen/$channel"
+                          params={{ channel: "~" + item.name }}
+                        >
+                          Open player <ArrowUpRight size={14} />
+                        </Link>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || editing}
+                        onClick={() => {
+                          edit(item)
+                          notify("")
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    </div>
                   </div>
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => {
-                      edit(item)
-                      notify("")
-                    }}
-                  >
-                    Edit
-                  </Button>
-                </div>
-                <p className="mt-4 font-mono text-sm break-all">
-                  {item.primary} → {item.standby ?? "No standby"}
-                </p>
-                {item.live && (
-                  <p className="mt-2 text-xs break-all">
-                    {item.live} · {new Date(item.starts * 1000).toLocaleString()} –{" "}
-                    {new Date(item.ends * 1000).toLocaleString()}
-                  </p>
-                )}
-                {item.enabled && (
-                  <Link
-                    className="mt-3 inline-block text-sm text-link"
-                    to="/listen/$channel"
-                    params={{ channel: "~" + item.name }}
-                  >
-                    Open player ↗
-                  </Link>
-                )}
-              </article>
-            ))}
-          </section>
+                  <dl className="route-sources">
+                    {(["primary", "standby", "live"] as const).map((key) => (
+                      <div
+                        key={key}
+                        data-selected={data.online && !!item[key] && item.selected === item[key]}
+                      >
+                        <dt>{key === "live" ? "Live DJ" : key}</dt>
+                        <dd>{item[key] || "—"}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {item.live && (
+                    <p className="mt-2 text-xs break-all">
+                      {item.live} · {new Date(item.starts * 1000).toLocaleString()} –{" "}
+                      {new Date(item.ends * 1000).toLocaleString()}
+                    </p>
+                  )}
+                </article>
+              ))}
+            </section>
+          )}
           {!data.rules.length && !draft && (
-            <div className="studio-cover rounded-2xl p-7 text-white">
-              <h2 className="font-serif text-2xl">Keep a second source ready</h2>
-              <p className="my-3 max-w-xl text-sm">
+            <div className="console-panel">
+              <h2>No channels yet</h2>
+              <p className="mt-2 max-w-xl text-sm text-muted-foreground">
                 Give a public channel one stable address. When the primary disappears, the player can
                 reconnect to an independent standby.
               </p>
@@ -150,7 +168,10 @@ function Routing() {
           )}
           {draft && (
             <form
-              className="grid gap-4 rounded-2xl border bg-card p-5 text-sm sm:grid-cols-2"
+              ref={editor}
+              tabIndex={-1}
+              aria-label="Channel settings"
+              className="console-panel grid gap-4 text-sm sm:grid-cols-2"
               onSubmit={(e) => {
                 e.preventDefault()
                 void save()
@@ -249,7 +270,7 @@ function Routing() {
               </div>
             </form>
           )}
-          <p role="status" className="text-sm">
+          <p role="status" className="text-sm empty:hidden">
             {message}
           </p>
           <p className="text-sm text-muted-foreground">

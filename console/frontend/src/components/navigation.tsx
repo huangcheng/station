@@ -1,4 +1,7 @@
-import { Link, useLocation } from "@tanstack/react-router"
+import { useEffect, useState } from "react"
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
+import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog"
+import { Link, useLocation, useNavigate } from "@tanstack/react-router"
 import {
   CalendarClock,
   Waypoints,
@@ -11,6 +14,8 @@ import {
   ListMusic,
   LogOut,
   Menu,
+  Search,
+  ArrowUpRight,
   Radio,
   ScrollText,
   Wrench,
@@ -20,6 +25,7 @@ import { useSession } from "@/session"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import {
+  useSidebar,
   Sidebar,
   SidebarContent,
   SidebarGroup,
@@ -77,7 +83,7 @@ export function StudioMenu({ className }: { className: string }) {
       <SheetTrigger className={className} aria-label="Open console menu">
         <Menu size={18} />
       </SheetTrigger>
-      <SheetContent className="gap-5 px-5 py-8">
+      <SheetContent className="station-console gap-5 overflow-y-auto px-5 py-8">
         <SheetTitle>Station Console</SheetTitle>
         <nav className="grid gap-1">
           {NAV.map(({ name, path, hash, icon: Icon }) => (
@@ -101,21 +107,88 @@ export function StudioMenu({ className }: { className: string }) {
   )
 }
 
-function BrandMark() {
+export function BrandMark() {
   return (
-    <div className="flex items-center gap-3">
-      <img src="/favicon.svg" alt="" className="size-9" />
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[18px] leading-none font-semibold tracking-tight">Station</span>
-        <span className="text-[11px] leading-none tracking-wide text-sidebar-foreground/55">console</span>
-      </div>
+    <div className="flex items-center gap-2.5">
+      <img src="/favicon.svg" alt="" className="size-8" />
+      <span className="text-xl leading-none font-semibold tracking-[-.05em]">
+        Station <span className="font-normal opacity-70">Console</span>
+      </span>
     </div>
+  )
+}
+
+export function PageFinder() {
+  const { observer, dj } = useSession()
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  const allowed = !observer && !dj
+  useEffect(() => {
+    if (!allowed) return
+    function shortcut(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k" || e.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      e.preventDefault()
+      setOpen(true)
+    }
+    window.addEventListener("keydown", shortcut)
+    return () => window.removeEventListener("keydown", shortcut)
+  }, [allowed])
+  if (!allowed) return null
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Find a page"
+          aria-keyshortcuts="Control+k Meta+k"
+          className="text-muted-foreground"
+        >
+          <Search />
+          <span className="hidden sm:inline">Go to page</span>
+          <kbd className="hidden rounded border px-1 text-[11px] sm:inline">
+            {/Mac/.test(navigator.platform) ? "⌘" : "Ctrl+"}K
+          </kbd>
+        </Button>
+      </DialogTrigger>
+      <DialogContent title="Go to page" className="gap-3 p-4">
+        <Command label="Console pages">
+          <CommandInput placeholder="Find a page…" />
+          <CommandList>
+            <CommandEmpty>No matching pages</CommandEmpty>
+            {NAV.map(({ path, hash, name, group, icon: Icon }) => (
+              <CommandItem
+                key={path}
+                value={name}
+                onSelect={() => {
+                  setOpen(false)
+                  void navigate({ to: path, hash })
+                }}
+              >
+                <Icon /> {name}
+                <span className="ml-auto text-xs text-muted-foreground">{group}</span>
+              </CommandItem>
+            ))}
+            <CommandItem
+              onSelect={() => {
+                setOpen(false)
+                void navigate({ to: "/console", hash: "" })
+              }}
+            >
+              <Radio /> Broadcast studio
+            </CommandItem>
+          </CommandList>
+        </Command>
+      </DialogContent>
+    </Dialog>
   )
 }
 
 export function AppSidebar() {
   const pathname = useLocation({ select: (s) => s.pathname })
   const { logout, observer } = useSession()
+  const { setOpenMobile } = useSidebar()
 
   // The guard under _app does the navigating once the session is gone,
   // and remembers the page the operator was on. Navigating here as well
@@ -124,7 +197,7 @@ export function AppSidebar() {
 
   return (
     <Sidebar className="border-sidebar-border">
-      <SidebarHeader className="border-b border-sidebar-border px-5 py-5">
+      <SidebarHeader className="h-16 justify-center px-5">
         {observer ? (
           <BrandMark />
         ) : (
@@ -133,21 +206,21 @@ export function AppSidebar() {
           </Link>
         )}
       </SidebarHeader>
-      <SidebarContent className="gap-2 py-4">
+      <SidebarContent className="gap-2 pb-4">
         {!observer && (
           <Link
             to="/console"
-            className="mx-4 flex items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent px-3 py-3 text-sm font-medium hover:text-sidebar-primary"
+            className="mx-3 flex items-center gap-2.5 rounded-md border border-sidebar-border px-3 py-2.5 text-sm font-medium hover:bg-sidebar-accent"
           >
-            <Radio size={17} />
-            Broadcast studio
+            <Radio size={17} className="text-sidebar-primary" />
+            Broadcast studio <ArrowUpRight size={15} className="ml-auto opacity-60" />
           </Link>
         )}
         {groups
           .filter((group) => !observer || group === "Observe")
           .map((group) => (
             <SidebarGroup key={group} className="px-3 py-1">
-              <SidebarGroupLabel className="h-6 px-2 text-[11px] font-medium tracking-wide text-sidebar-foreground/55 uppercase">
+              <SidebarGroupLabel className="h-7 px-3 font-mono text-[10px] font-medium tracking-[.12em] text-sidebar-foreground/65 uppercase">
                 {group}
               </SidebarGroupLabel>
               <SidebarGroupContent>
@@ -162,7 +235,7 @@ export function AppSidebar() {
                             (n.path === "/playlists" && pathname.startsWith("/playlists/"))
                           }
                         >
-                          <Link to={n.path} hash={n.hash}>
+                          <Link to={n.path} hash={n.hash} onClick={() => setOpenMobile(false)}>
                             <n.icon aria-hidden />
                             {n.name}
                           </Link>
@@ -175,7 +248,7 @@ export function AppSidebar() {
             </SidebarGroup>
           ))}
       </SidebarContent>
-      <SidebarGroup className="mt-auto px-3 pb-4">
+      <SidebarGroup className="mt-auto border-t border-sidebar-border px-3 py-3">
         <SidebarGroupContent>
           <SidebarMenu>
             <SidebarMenuItem>

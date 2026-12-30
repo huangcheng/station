@@ -1,12 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router"
-import { Moon, Sun } from "lucide-react"
+import { BrandMark } from "@/components/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useSession } from "@/session"
-import { cn } from "@/lib/utils"
-import { ThemeProvider, useTheme } from "@/components/shell"
+import { ThemeProvider, ThemeToggle } from "@/components/shell"
 
 function Search(search: Record<string, unknown>): { next?: string } {
   const next = search.next
@@ -22,8 +21,6 @@ export const Route = createFileRoute("/login")({
   ),
 })
 
-/** Sign-in, in janus's split composition: a deep-ink brand panel beside
- * a short working form. One field: the admin password. */
 export function LoginPage() {
   const { login, state, observer } = useSession()
   const nav = useNavigate()
@@ -35,7 +32,6 @@ export function LoginPage() {
   const [password, setPassword] = useState("")
   const [refused, setRefused] = useState(false)
   const [unreachable, setUnreachable] = useState(false)
-  const { theme, toggle } = useTheme()
 
   // Already signed in and visiting /login: go on in. Its own effect, so
   // it does not race the navigation a successful submit makes.
@@ -43,7 +39,7 @@ export function LoginPage() {
     if (state !== "signed-in" || refused) return
     const [path, hash] = (next ?? "/console").split("#")
     const target =
-      /^\/(console(\/(network|cluster|programming|dj))?|library|logs|maintenance|playlists(\/[a-z0-9-]+)?)$/.test(
+      /^\/(console(\/(network|cluster|programming|routing|fleet|operations|dj))?|library|logs|maintenance|playlists(\/[a-z0-9-]+)?)$/.test(
         path,
       )
         ? path
@@ -64,43 +60,35 @@ export function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-svh lg:grid-cols-[1.1fr_1fr]">
-      <section className="studio-cover relative hidden flex-col justify-between overflow-hidden bg-sidebar p-10 text-sidebar-foreground lg:flex">
-        <div className="flex items-center gap-3">
-          <img src="/favicon.svg" alt="" className="size-11" />
-          <div className="flex flex-col gap-1">
-            <span className="text-[21px] leading-none font-semibold tracking-[-0.045em]">Station</span>
-            <span className="font-mono text-xs tracking-[0.12em] text-sidebar-foreground/55 uppercase">
-              console
-            </span>
+    <main className="station-console grid min-h-svh place-items-center px-5 py-10">
+      <title>Sign in · Station Console</title>
+      <section className="w-full max-w-[410px] overflow-hidden rounded-xl border bg-card">
+        <header className="relative flex h-28 items-center justify-between overflow-hidden bg-sidebar px-6 text-sidebar-foreground">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 210 112"
+            className="absolute right-0 h-full max-w-[33%]"
+            preserveAspectRatio="xMinYMid slice"
+          >
+            {Array.from({ length: 16 }, (_, i) => (
+              <circle
+                key={i}
+                cx="153"
+                cy="55"
+                r={10 + i * 8}
+                fill="none"
+                stroke={i === 7 ? "#ff985f" : "#506560"}
+                strokeWidth={i === 7 ? 3 : 1}
+              />
+            ))}
+          </svg>
+          <BrandMark />
+          <div className="relative rounded-lg bg-sidebar hover:text-foreground">
+            <ThemeToggle />
           </div>
-        </div>
-        <div>
-          <div className="dial" aria-hidden />
-          <h1 className="mt-8 font-serif text-6xl tracking-tight">Station FM</h1>
-          <p className="mt-3 text-sidebar-foreground/80">Broadcast studio &amp; channel management</p>
-        </div>
-        <span className="text-xs uppercase tracking-widest text-sidebar-foreground/75">Operator access</span>
-      </section>
-
-      <section className="flex flex-col justify-center gap-6 p-6 sm:p-10">
-        <div className="flex items-center justify-between lg:justify-end">
-          <div className="flex items-center gap-3 lg:hidden">
-            <img src="/favicon.svg" alt="" className="size-9" />
-            <span className="text-lg font-semibold tracking-[-0.04em]">Station</span>
-          </div>
-          <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
-            {theme === "light" ? <Moon className="size-4" /> : <Sun className="size-4" />}
-          </Button>
-        </div>
-        <form
-          onSubmit={submit}
-          className="mx-auto flex w-full max-w-sm flex-col gap-5 rounded-2xl border bg-card p-6 shadow-sm"
-        >
-          <div className="flex flex-col gap-1.5">
-            <h2 className="text-2xl font-semibold tracking-[-0.04em]">Sign in</h2>
-            <p className="text-sm text-muted-foreground">Use your station operator credentials.</p>
-          </div>
+        </header>
+        <form onSubmit={submit} className="flex flex-col gap-5 p-6 sm:p-8">
+          <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
           <div className="flex flex-col gap-2">
             <Label htmlFor="username">Username</Label>
             <Input
@@ -145,7 +133,7 @@ export function LoginPage() {
               The station cannot be reached.
             </p>
           )}
-          <Button type="submit" className={cn("w-full")} disabled={!username || !password}>
+          <Button type="submit" className="h-11 w-full" disabled={!username || !password}>
             Sign in
           </Button>
         </form>

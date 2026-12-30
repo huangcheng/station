@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { ErrorFlash, Layout, Loading } from "@/components/shell"
+import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { useStationQuery } from "@/hooks/use-station-query"
 
 export const Route = createFileRoute("/_app/console_/operations")({ component: Operations })
@@ -35,7 +35,6 @@ function Operations() {
     <Layout
       title="Operations"
       group="Observe"
-      description="Audio checks, listener demand and incident history."
       actions={
         <Link className="text-sm text-link" to="/availability">
           Public availability ↗
@@ -50,87 +49,92 @@ function Operations() {
         <p>Configure persistent Console storage to start monitoring.</p>
       ) : (
         <>
-          <dl className="studio-cover grid grid-cols-2 gap-6 rounded-2xl p-6 text-white lg:grid-cols-5">
-            {[
+          <Metrics
+            items={[
               ["Open incidents", data.incidents.filter((i) => !i.closed).length],
               ["Peak listeners", data.peak ?? "—"],
               ["Mean listeners", data.average?.toFixed(1) ?? "—"],
               ["24h samples", data.samples],
               [
                 "Observed delivery",
-                data.bytes_sent == null
-                  ? "—"
-                  : (data.bytes_sent / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 }) +
-                    " MiB",
+                data.bytes_sent == null ? (
+                  "—"
+                ) : (
+                  <>
+                    {(data.bytes_sent / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 })}{" "}
+                    <small>MiB</small>
+                  </>
+                ),
               ],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-xs text-white/80">{label}</dt>
-                <dd className="mt-1 font-serif text-3xl">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <section>
-            <h2 className="text-lg font-semibold">Current checks</h2>
-            <p className="mb-4 text-sm text-muted-foreground">
-              Every {data.interval} s · Incident after {data.failures} failed checks · Silence below{" "}
-              {data.threshold} dBFS
-            </p>
+            ]}
+          />
+          <section className="console-panel console-rows">
+            <header>
+              <h2>Current checks</h2>
+              <p className="text-xs text-muted-foreground">
+                Every {data.interval} s · Incident after {data.failures} failed checks · Silence below{" "}
+                {data.threshold} dBFS
+              </p>
+            </header>
             {!data.checks.some((c) => c.subject.startsWith("Audio ")) && (
-              <p className="mb-3 text-sm text-warning">
+              <p className="text-warning">
                 No recent audio checks. Configure audio probes to monitor playback.
               </p>
             )}
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {data.checks.map((c) => (
-                <div key={c.subject} className="rounded-xl border bg-card p-4">
-                  <h3 className="font-medium break-all">{c.subject}</h3>
-                  <div className={c.issue ? "text-warning" : "text-success"}>{c.issue ?? "Healthy"}</div>
-                  <small className="text-muted-foreground">{time(c.at)}</small>
+            {data.checks.map((c) => (
+              <div key={c.subject} className="grid gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
+                <h3 className="font-medium wrap-anywhere">{c.subject}</h3>
+                <span
+                  className={
+                    "flex items-center gap-2 wrap-anywhere " + (c.issue ? "text-warning" : "text-success")
+                  }
+                >
+                  <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                  {c.issue ?? "Healthy"}
+                </span>
+                <time className="font-mono text-xs text-muted-foreground">{time(c.at)}</time>
+              </div>
+            ))}
+          </section>
+          <div className="console-split">
+            <section className="console-panel console-rows">
+              <h2>Incidents</h2>
+              {!data.incidents.length && (
+                <p className="text-sm text-muted-foreground">No incidents recorded.</p>
+              )}
+              {data.incidents.map((i) => (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm" key={i.id}>
+                  <div>
+                    <strong className="break-all">
+                      {i.subject} · {i.issue}
+                    </strong>
+                    <p className="text-muted-foreground">
+                      {time(i.opened)} {i.closed ? " – " + time(i.closed) : " · Ongoing"}
+                    </p>
+                  </div>
+                  <div className={i.closed ? "text-success" : "text-warning"}>
+                    {i.closed ? "Resolved" : "Open"} · {i.delivery}
+                  </div>
                 </div>
               ))}
-            </div>
-          </section>
-          <section>
-            <h2 className="text-lg font-semibold">Incidents</h2>
-            {!data.incidents.length && (
-              <p className="mt-2 text-sm text-muted-foreground">No incidents recorded.</p>
-            )}
-            {data.incidents.map((i) => (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-sm"
-                key={i.id}
-              >
-                <div>
+            </section>
+            <section className="console-panel console-rows">
+              <h2>Channel changes</h2>
+              {!data.switches.length && (
+                <Link to="/console/routing" className="block text-sm text-link">
+                  Configure routing
+                </Link>
+              )}
+              {data.switches.map((s) => (
+                <div key={s.id} className="flex flex-wrap justify-between gap-2 text-sm">
                   <strong className="break-all">
-                    {i.subject} · {i.issue}
+                    {s.name} · {s.reason} {s.selected}
                   </strong>
-                  <p className="text-muted-foreground">
-                    {time(i.opened)} {i.closed ? " – " + time(i.closed) : " · Ongoing"}
-                  </p>
+                  <span className="text-muted-foreground">{time(s.at)}</span>
                 </div>
-                <div className={i.closed ? "text-success" : "text-warning"}>
-                  {i.closed ? "Resolved" : "Open"} · {i.delivery}
-                </div>
-              </div>
-            ))}
-          </section>
-          <section>
-            <h2 className="text-lg font-semibold">Channel changes</h2>
-            {!data.switches.length && (
-              <Link to="/console/routing" className="text-sm text-link">
-                Configure routing
-              </Link>
-            )}
-            {data.switches.map((s) => (
-              <div key={s.id} className="flex flex-wrap justify-between gap-2 border-b py-3 text-sm">
-                <strong className="break-all">
-                  {s.name} · {s.reason} {s.selected}
-                </strong>
-                <span className="text-muted-foreground">{time(s.at)}</span>
-              </div>
-            ))}
-          </section>
+              ))}
+            </section>
+          </div>
         </>
       )}
     </Layout>

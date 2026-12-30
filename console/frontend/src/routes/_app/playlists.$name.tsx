@@ -82,12 +82,11 @@ export function PlaylistEditor() {
     <Layout
       title={isNew ? "New playlist" : name}
       group="Configure"
-      description={isNew ? "Name the playlist, choose a playback order and preview your selection." : "Change what plays, or in what order."}
       actions={
         existing && (
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="destructive" disabled={busy}>Delete</Button>
+              <Button variant="outline" className="text-destructive" disabled={busy}>Delete</Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
@@ -109,7 +108,7 @@ export function PlaylistEditor() {
       {!draft && !error && <Loading />}
       {draft && (
         <form
-          className="grid min-w-0 flex-1 grid-cols-1 gap-6 rounded-xl border bg-card p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start"
+          className="console-panel grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(240px,32%)] lg:items-start"
           onSubmit={(e) => {
             e.preventDefault()
             void save()
@@ -126,12 +125,12 @@ export function PlaylistEditor() {
               aria-describedby="name-hint"
             />
             <p id="name-hint" className="text-xs text-muted-foreground">
-              The name is the mount: lowercase letters, digits and dashes, 1 to 32 of them.
+              {isNew ? "Use 1–32 lowercase letters, digits or dashes." : "Mount"} {draft.name && <code className="wrap-anywhere text-foreground">/{draft.name}</code>}
             </p>
           </div>
 
           <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm leading-none font-medium">Order</legend>
+            <legend className="mb-3 text-sm leading-none font-medium">Playback order</legend>
             <div className="flex flex-col gap-2">
               {([
                 { value: "sorted", label: "Albums in order" },
@@ -165,7 +164,7 @@ export function PlaylistEditor() {
               </Button>
             </div>
             {draft.entries.length === 0 && (
-              <p className="text-sm text-muted-foreground">No selectors: the playlist has nothing to play.</p>
+              <p className="text-sm text-muted-foreground">Add a selector to choose tracks from the library.</p>
             )}
             {draft.entries.map((s, i) => (
               <div key={i} className="flex items-start gap-3">
@@ -196,7 +195,7 @@ export function PlaylistEditor() {
             ))}
           </fieldset>
 
-          <div className="lg:col-start-2 lg:row-start-1 lg:row-span-4">
+          <div className="min-w-0 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1 lg:row-span-4">
             <PreviewPanel preview={preview} busy={resolving} />
           </div>
 

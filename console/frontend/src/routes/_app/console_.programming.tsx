@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 import { WeekEditor } from "@/components/week-editor"
 import { Button } from "@/components/ui/button"
-import { Layout, ErrorFlash } from "@/components/shell"
+import { Layout, Loading, ErrorFlash } from "@/components/shell"
 import { useStationQuery } from "@/hooks/use-station-query"
 import { useSession } from "@/session"
 
@@ -37,6 +37,10 @@ function Programming() {
   const [message, update] = useState("")
   const [busy, setBusy] = useState(false)
   const text = draft ?? JSON.stringify(data?.schedule ?? example, null, 2)
+  function changeSchedule(value: string | null) {
+    setDraft(value)
+    update("")
+  }
   async function save() {
     setBusy(true)
     try {
@@ -59,20 +63,22 @@ function Programming() {
     }
   }
   return (
-    <Layout
-      group="Configure"
-      title="Programming"
-      description="Manage one recurring playlist and review recent console actions."
-    >
+    <Layout group="Configure" title="Programming">
       {error && <ErrorFlash message={error} />}
+      {!error && !data && <Loading />}
       {data && (
-        <section className="space-y-4 rounded-xl border bg-card p-5">
-          <h2 className="text-lg font-semibold">Schedule · {data.status}</h2>
+        <section className="console-panel space-y-5">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h2>Weekly schedule</h2>
+            <span className="text-sm text-muted-foreground">
+              {draft !== null ? "Unsaved changes" : data.status}
+            </span>
+          </header>
           {!data.available ? (
             <p>Configure persistent console storage to enable programming.</p>
           ) : (
             <>
-              <WeekEditor text={text} update={setDraft} />
+              <WeekEditor text={text} update={changeSchedule} />
               <details>
                 <summary className="mb-2 cursor-pointer text-sm">Advanced schedule JSON</summary>
                 <textarea
@@ -80,18 +86,24 @@ function Programming() {
                   spellCheck={false}
                   className="min-h-80 w-full rounded-lg border bg-background p-4 font-mono text-sm"
                   value={text}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => changeSchedule(e.target.value)}
                 />
               </details>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3 border-t pt-4">
                 <Button disabled={busy} onClick={save}>
                   Save schedule
                 </Button>
-                <Button variant="outline" onClick={() => setDraft(null)}>
+                <Button
+                  variant="outline"
+                  disabled={busy || draft === null}
+                  onClick={() => changeSchedule(null)}
+                >
                   Reset draft
                 </Button>
               </div>
-              <p role="status">{message}</p>
+              <p role="status" className="text-sm empty:hidden">
+                {message}
+              </p>
             </>
           )}
         </section>
@@ -99,7 +111,9 @@ function Programming() {
       <section>
         <h2 className="text-lg font-semibold">Recent console actions</h2>
         {changes.error && <ErrorFlash message={changes.error} />}
-        {changes.data?.length === 0 && <p>No actions recorded.</p>}
+        {changes.data?.length === 0 && (
+          <p className="mt-2 text-sm text-muted-foreground">No actions recorded.</p>
+        )}
         {changes.data?.map((r) => (
           <div key={r.id} className="flex flex-wrap justify-between gap-3 border-b py-3 text-sm">
             <span>

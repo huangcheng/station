@@ -1,3 +1,4 @@
+import { Pause, Play } from "lucide-react"
 import { useState } from "react"
 import { createFileRoute } from "@tanstack/react-router"
 
@@ -30,24 +31,57 @@ export function LogsPage() {
   })
 
   return (
-    <Layout title="Logs" group="Observe" description="Latest 200 entries, newest first. Pause updates to inspect a message.">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input className="max-w-sm" aria-label="Search the log" placeholder="Search the log" value={q} onChange={(e) => { setPaused(false); setQ(e.target.value) }} />
-        <Select value={level} onValueChange={(v) => { setPaused(false); setLevel(v as (typeof LEVELS)[number]) }}>
+    <Layout
+      title="Logs"
+      group="Observe"
+      actions={
+        <Button variant="outline" disabled={!lines} onClick={() => setPaused(!paused)}>
+          {paused ? <Play /> : <Pause />} {paused ? "Resume updates" : "Pause updates"}
+        </Button>
+      }
+    >
+      <div className="console-toolbar">
+        <Input
+          type="search"
+          className="max-w-sm"
+          aria-label="Search the log"
+          placeholder="Search the log"
+          value={q}
+          onChange={(e) => {
+            setPaused(false)
+            setQ(e.target.value)
+          }}
+        />
+        <Select
+          value={level}
+          onValueChange={(v) => {
+            setPaused(false)
+            setLevel(v as (typeof LEVELS)[number])
+          }}
+        >
           <SelectTrigger className="w-36" aria-label="Level">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {LEVELS.map((l) => (
-              <SelectItem key={l} value={l}>{l === "ALL" ? "All levels" : l}</SelectItem>
+              <SelectItem key={l} value={l}>
+                {l === "ALL" ? "All levels" : l}
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <Button variant="outline" disabled={!lines} onClick={() => setPaused(!paused)}>{paused ? "Resume updates" : "Pause updates"}</Button>
+        <span className="text-xs text-muted-foreground">
+          {paused ? "Paused" : "Latest 200"} · Newest first
+        </span>
       </div>
       {error && <ErrorFlash message={error} />}
       {!error && lines === null && <Loading />}
-      {lines && lines.length === 0 && <EmptyState title="Nothing in the log" description="Nothing matches, or the station has been quiet." />}
+      {lines && lines.length === 0 && (
+        <EmptyState
+          title="Nothing in the log"
+          description="Nothing matches, or the station has been quiet."
+        />
+      )}
       {lines && lines.length > 0 && <LogTable lines={lines} />}
     </Layout>
   )

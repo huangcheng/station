@@ -1,6 +1,8 @@
+import { SampleChart } from "@/components/sample-chart"
+import { Button } from "@/components/ui/button"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
-import { Layout, Loading, ErrorFlash } from "@/components/shell"
+import { Layout, Loading, ErrorFlash, Metrics } from "@/components/shell"
 import { useSession } from "@/session"
 import { useStationQuery } from "@/hooks/use-station-query"
 
@@ -26,7 +28,9 @@ function NetworkPage() {
   const counts = Array.isArray(history.data)
     ? history.data.flatMap((row) => (row.listeners === null ? [] : [row.listeners]))
     : []
-  const [samples, setSamples] = useState<{ time: string; count: number | null }[]>([])
+  const [period, setPeriod] = useState("Last 24 hours")
+  const live = period === "This tab"
+  const [samples, setSamples] = useState<{ at: number; value: number | null }[]>([])
   const total =
     data?.mounts.reduce<number | null>(
       (sum, m) => (sum === null || m.listeners === null ? null : sum + m.listeners),
@@ -35,14 +39,23 @@ function NetworkPage() {
   useEffect(() => {
     if (!data && !error) return
     const count = error || !data ? null : total
-    setSamples((old) => [...old.slice(-59), { time: new Date().toLocaleTimeString(), count }])
+    setSamples((old) => [...old.slice(-59), { at: Date.now() / 1000, value: count }])
   }, [data, error, total])
-  const peak = Math.max(1, ...samples.map((s) => s.count ?? 0))
+  const recorded = Array.isArray(history.data)
+    ? history.data.map((r) => ({ at: r.at, value: r.listeners })).reverse()
+    : []
   return (
     <Layout
       title="Network"
       group="Observe"
-      description="Cluster membership and mount ownership as seen by the connected node. Updated every five seconds."
+      actions={
+        !observer &&
+        !dj && (
+          <Button variant="outline" asChild>
+            <Link to="/console/cluster">Manage cluster</Link>
+          </Button>
+        )
+      }
     >
       {error ? (
         <ErrorFlash message={error} />
@@ -50,75 +63,97 @@ function NetworkPage() {
         <Loading />
       ) : (
         <>
-          <section className="studio-cover rounded-xl p-6 text-white">
-            <h2 className="break-all text-xl">{data.node}</h2>
-            <p className="text-sm">
-              {(data.memory_bytes / 1048576).toFixed(1)} MiB Erlang memory · {data.mounts.length} mounts
-            </p>
-            <h3 className="mt-6">Listening across mounts · {total ?? "Unavailable"}</h3>
-            <div className="mt-2 flex h-16 items-end gap-1" aria-label="Recent listener counts">
-              {samples.map((s, i) => (
-                <div
-                  key={i}
-                  title={s.time + " · " + (s.count ?? "Unavailable")}
-                  className="max-w-3 flex-1 rounded-t bg-orange-300"
-                  style={{ height: s.count === null ? 0 : Math.max(3, (s.count / peak) * 100) + "%" }}
-                />
-              ))}
+          <Metrics
+            items={[
+              ["Listeners", total ?? "—"],
+              ["Mounts", data.mounts.length],
+              [
+                "VM memory",
+                <>
+                  {(data.memory_bytes / 1048576).toFixed(1)} <small>MiB</small>
+                </>,
+              ],
+            ]}
+          />
+          <section className="console-panel space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="wrap-anywhere">{data.node}</h2>
+              <div className="flex gap-1" role="group" aria-label="Listener history">
+                {["Last 24 hours", "This tab"].map((text) => (
+                  <Button
+                    key={text}
+                    size="sm"
+                    aria-pressed={period === text}
+                    variant={period === text ? "default" : "ghost"}
+                    onClick={() => setPeriod(text)}
+                  >
+                    {text}
+                  </Button>
+                ))}
+              </div>
             </div>
-            <small>Last {samples.length} observations in this tab</small>
-          </section>
-          <section>
-            <h2 className="text-lg font-semibold">Last 24 hours</h2>
-            {history.error ? (
+            {!live && history.error ? (
               <ErrorFlash message={history.error} />
-            ) : !counts.length ? (
-              <p>No recorded counts yet.</p>
+            ) : !live && !history.data ? (
+              <Loading />
             ) : (
-              <p>
-                Peak {Math.max(...counts)} · Average{" "}
-                {(counts.reduce((sum, n) => sum + n, 0) / counts.length).toFixed(1)} · {counts.length} valid
-                samples · {(history.data?.length ?? 0) - counts.length} unavailable
+              <SampleChart
+                key={period}
+                samples={live ? samples : recorded}
+                label="Recent listener counts"
+                unit="listening"
+              />
+            )}
+            {live ? (
+              <p className="text-xs text-muted-foreground">
+                Up to 60 observations, sampled every five seconds while this tab is visible.
               </p>
+            ) : (
+              !history.error &&
+              recorded.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {counts.length > 0 && (
+                    <>
+                      Peak {Math.max(...counts)} · Average{" "}
+                      {(counts.reduce((sum, n) => sum + n, 0) / counts.length).toFixed(1)} ·{" "}
+                    </>
+                  )}
+                  {counts.length} valid samples · {recorded.length - counts.length} unavailable
+                </p>
+              )
             )}
           </section>
-          <section>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold">Peers</h2>
-              {!observer && !dj && (
-                <Link to="/console/cluster" className="text-sm font-medium text-link hover:underline">
-                  Manage cluster
-                </Link>
+          <div className="console-split">
+            <section className="console-panel console-rows">
+              <h2>Peers</h2>
+              {!data.peers.length && (
+                <p className="text-muted-foreground">No peers configured or connected.</p>
               )}
-            </div>
-            {!data.peers.length && <p>No peers configured or connected.</p>}
-            {data.peers.map((p) => (
-              <p className="flex flex-wrap justify-between gap-3 border-b py-3" key={p.node}>
-                <span className="break-all">{p.node}</span>
-                <strong className={p.connected ? "text-success" : "text-warning"}>
-                  {p.connected ? "Connected" : "Disconnected"}
-                </strong>
-              </p>
-            ))}
-          </section>
-          <section>
-            <h2 className="mb-3 text-lg font-semibold">Mount ownership</h2>
-            {!data.mounts.length && <p>No mounts registered.</p>}
-            {data.mounts.map((m) => (
-              <div
-                key={m.mount + m.owner}
-                className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
-              >
-                <div className="break-all">
-                  <strong>{m.mount}</strong>
-                  <p>{m.owner}</p>
+              {data.peers.map((p) => (
+                <div className="flex flex-wrap items-center justify-between gap-2" key={p.node}>
+                  <span className="font-mono text-[13px] wrap-anywhere">{p.node}</span>
+                  <span className={p.connected ? "text-success" : "text-warning"}>
+                    {p.connected ? "Connected" : "Disconnected"}
+                  </span>
                 </div>
-                <span className="tabular-nums">
-                  {m.listeners ?? "—"} listening · {m.peak ?? "—"} peak
-                </span>
-              </div>
-            ))}
-          </section>
+              ))}
+            </section>
+            <section className="console-panel console-rows">
+              <h2>Mount ownership</h2>
+              {!data.mounts.length && <p className="text-muted-foreground">No mounts registered.</p>}
+              {data.mounts.map((m) => (
+                <div key={m.mount + m.owner} className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-mono text-[13px] wrap-anywhere">
+                    <strong>{m.mount}</strong>
+                    <p className="text-xs text-muted-foreground">{m.owner}</p>
+                  </div>
+                  <span className="tabular-nums">
+                    {m.listeners ?? "—"} listening · {m.peak ?? "—"} peak
+                  </span>
+                </div>
+              ))}
+            </section>
+          </div>
         </>
       )}
     </Layout>

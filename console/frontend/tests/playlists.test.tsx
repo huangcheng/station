@@ -46,6 +46,23 @@ describe("the playlists page", () => {
     await waitFor(() => expect(screen.getByText("ost")).toBeTruthy())
   })
 
+  it("filters playlists by current artist and track as well as mount", async () => {
+    const user = userEvent.setup()
+    const now = { title: "First Light", artist: "Quartet", since_ms: 5000, ref: "/lib/a.wav" }
+    serve({
+      "/api/playlists": () => Response.json([one, { ...one, name: "city", mount: "/city", now }]),
+    })
+    renderPage(<PlaylistsPage />)
+    const search = await screen.findByRole("searchbox", { name: "Search playlists" })
+    for (const query of ["quartet", "LIGHT", "/cit"]) {
+      await user.type(search, query)
+      expect(screen.getByText("city")).toBeVisible()
+      expect(screen.queryByText("ost")).toBeNull()
+      await user.clear(search)
+      expect(screen.getByText("ost")).toBeVisible()
+    }
+  })
+
   it("shows the station's own message when a name is taken", async () => {
     serve({
       "/api/playlists": (init) =>

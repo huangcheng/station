@@ -1,7 +1,7 @@
 import { useStationQuery } from "@/hooks/use-station-query"
 import { useEffect, useMemo, useState } from "react"
 import { createFileRoute } from "@tanstack/react-router"
-import { FolderPlus, Trash2, X } from "lucide-react"
+import { FolderPlus, Trash2, X, FolderOpen, FileAudio, Copy } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -96,14 +96,13 @@ export function LibraryPage() {
     <Layout
       title="Library"
       group="Configure"
-      description="Manage scanned folders and search the tracks available for broadcast."
     >
       {error && <ErrorFlash message={error} />}
 
-      <AudioImport />
+      <div className="library-sources">
       <Card>
         <CardHeader>
-          <CardTitle>Folders</CardTitle>
+          <CardTitle><FolderOpen /> Folders</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {roots === null && !error && <Loading />}
@@ -113,7 +112,7 @@ export function LibraryPage() {
           {roots && roots.length > 0 && (
             <ul className="flex flex-col gap-2">
               {roots.map((r) => (
-                <li key={r} className="flex items-center gap-2">
+                <li key={r} className="flex items-center justify-between gap-2">
                   <code className="min-w-0 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">
                     {r}
                   </code>
@@ -139,7 +138,7 @@ export function LibraryPage() {
             }}
           >
             <Input
-              className="max-w-md font-mono text-xs"
+              className="flex-1 font-mono text-xs"
               aria-label="Folder to mount"
               placeholder="/srv/music/album"
               value={newRoot}
@@ -160,17 +159,19 @@ export function LibraryPage() {
           )}
         </CardContent>
       </Card>
-
-      <div className="flex flex-wrap items-center gap-3">
+      <AudioImport />
+      </div>
+      <div className="console-toolbar">
         <Button
           variant={duplicates ? "default" : "outline"}
           aria-pressed={duplicates}
           onClick={() => setDuplicates(!duplicates)}
         >
-          Matching title &amp; artist ({candidates.size})
+          <Copy /> Matching title &amp; artist ({candidates.size})
         </Button>
         <Input
-          className="max-w-sm"
+          className="order-first w-full sm:max-w-sm"
+          type="search"
           aria-label="Search tracks"
           placeholder="Search by title, artist, album"
           value={q}
@@ -216,6 +217,7 @@ export function LibraryPage() {
               <TableRow key={t.ref}>
                 <TableCell className="font-medium" title={t.ref}>
                   {t.title ?? base(t.ref)}
+                  {duplicates && <code className="block text-xs wrap-anywhere whitespace-normal text-muted-foreground">{t.ref}</code>}
                 </TableCell>
                 <TableCell data-label="Artist">{t.artist ?? "—"}</TableCell>
                 <TableCell data-label="Album">{t.album ?? "—"}</TableCell>
@@ -271,9 +273,9 @@ function AudioImport() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Import audio</CardTitle>
+        <CardTitle><FileAudio /> Import audio</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-3 text-sm text-muted-foreground">
         <p>PCM WAV · 128 MiB maximum · {(data.available / 1073741824).toFixed(1)} GiB free</p>
         <Input
           aria-label="Import WAV"

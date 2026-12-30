@@ -1,9 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
+import { createContext, useCallback, useEffect, useContext, useMemo, useState, type ReactNode } from "react"
 import { Moon, Sun } from "lucide-react"
-import { AppSidebar, type NavGroup } from "@/components/navigation"
+import { AppSidebar, PageFinder, type NavGroup } from "@/components/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Alert } from "@/components/ui/alert"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
@@ -67,58 +66,92 @@ export function ThemeToggle() {
 
 // ---------- the page frame ----------
 
+const clockFormat = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium", hourCycle: "h23" })
+
+export function LocalClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return (
+    <time
+      title={clockFormat.resolvedOptions().timeZone}
+      dateTime={now.toISOString()}
+      className="flex items-center gap-2 font-mono text-sm"
+    >
+      <span className="hidden text-[10px] tracking-wider text-muted-foreground uppercase sm:inline">
+        Local
+      </span>
+      {clockFormat.format(now)}
+    </time>
+  )
+}
+
+export function Metrics({ items }: { items: [string, ReactNode][] }) {
+  return (
+    <dl className="console-metrics">
+      {items.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 export function Layout({
   children,
   title,
-  description,
   actions,
   group,
 }: {
   children: ReactNode
   title: string
-  description?: string
   actions?: ReactNode
   group: NavGroup
 }) {
   return (
-    <SidebarProvider>
+    <SidebarProvider className="station-console">
+      <title>{title + " · Station Console"}</title>
       <a
         href="#main-content"
+        onClick={(event) => {
+          // The Status route shares /console with the studio and uses the hash.
+          event.preventDefault()
+          const content = document.getElementById("main-content")
+          content?.focus()
+          content?.scrollIntoView()
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
       >
         Skip to content
       </a>
       <AppSidebar />
       <SidebarInset>
-        <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 bg-background/95 px-4 py-2.5 backdrop-blur-md md:px-8">
+        <header className="sticky top-0 z-20 flex min-h-14 shrink-0 items-center gap-2 border-b bg-card px-4 sm:gap-4 md:px-8">
           <SidebarTrigger className="-ml-1" />
-          <Separator orientation="vertical" className="hidden data-[orientation=vertical]:h-4 sm:block" />
-          <div className="hidden min-w-0 flex-1 items-center gap-2 sm:flex text-xs text-muted-foreground">
-            <span>Station</span>
-            <span aria-hidden className="text-border">
-              /
-            </span>
-            <span>{group}</span>
-            <span aria-hidden className="text-border">
-              /
-            </span>
-            <strong className="truncate font-medium text-foreground">{title}</strong>
-          </div>
-          <div className="ml-auto flex max-w-full items-center gap-2 [&>span]:hidden sm:[&>span]:inline-flex">
-            {actions}
-          </div>
+          <span className="mr-auto border-l pl-3 text-[13px] font-medium text-muted-foreground">{group}</span>
+          <PageFinder />
+          <LocalClock />
           <ThemeToggle />
         </header>
         <div
           id="main-content"
           tabIndex={-1}
-          className="mx-auto flex w-full max-w-[1100px] min-w-0 scroll-mt-24 flex-none flex-col gap-6 p-4 pb-12 md:px-8 md:py-7 md:pb-16"
+          className="mx-auto flex w-full max-w-[1232px] min-w-0 scroll-mt-20 flex-none flex-col gap-6 px-4 py-6 pb-14 md:px-8 md:pt-8 xl:px-10"
         >
-          <section className="flex flex-col gap-1.5" aria-labelledby="page-title">
-            <h1 id="page-title" className="break-words font-serif text-3xl leading-tight tracking-tight sm:text-4xl">
-              {title}
-            </h1>
-            {description && <p className="max-w-[70ch] text-[13px] leading-6 text-muted-foreground">{description}</p>}
+          <section className="flex flex-wrap items-center justify-between gap-3" aria-labelledby="page-title">
+            <div className="min-w-0">
+              <h1
+                id="page-title"
+                className="text-[28px] leading-tight font-semibold tracking-[-.04em] sm:text-[32px]"
+              >
+                {title}
+              </h1>
+            </div>
+            {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
           </section>
           {children}
         </div>

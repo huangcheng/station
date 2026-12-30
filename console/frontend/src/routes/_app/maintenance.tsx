@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router"
 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { CheckCircle2 } from "lucide-react"
+import { CheckCircle2, FileWarning, Trash2, History } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -75,15 +75,15 @@ export function MaintenancePage() {
   )
 
   return (
-    <Layout title="Maintenance" group="System" description="Review playback failures, restore deleted files and check recent changes.">
+    <Layout title="Maintenance" group="System">
       {error && <ErrorFlash message={error} />}
       {problems === null && !error && <Loading />}
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-[15px]">Could not play {problems && <small className="ml-2 text-muted-foreground">{problems.length}</small>}</CardTitle>
+        <CardHeader>
+          <CardTitle><FileWarning /> Could not play {problems && <small className="ml-2 text-muted-foreground">{problems.length}</small>}</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="file-list">
           {problems && problems.length === 0 && (
             <p className="text-sm text-muted-foreground">
               <CheckCircle2 className="mr-1.5 inline size-3.5 align-[-2px] text-success" aria-hidden />
@@ -114,8 +114,8 @@ export function MaintenancePage() {
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between pb-2">
-          <CardTitle className="text-[15px]">Trash</CardTitle>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between">
+          <CardTitle><Trash2 /> Trash {trash && <small className="text-muted-foreground">{trash.length}</small>}</CardTitle>
           {trash && trash.length > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
@@ -136,7 +136,7 @@ export function MaintenancePage() {
             </AlertDialog>
           )}
         </CardHeader>
-        <CardContent>
+        <CardContent className="file-list">
           {trash && trash.length === 0 && <p className="text-sm text-muted-foreground">The trash is empty. A deleted file stays here for 30 days.</p>}
           {trash && trash.length > 0 && (
             <Table flush className="records files">
@@ -164,11 +164,11 @@ export function MaintenancePage() {
       </Card>
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-[15px]">Recent changes</CardTitle>
+        <CardHeader>
+          <CardTitle><History /> Recent changes</CardTitle>
         </CardHeader>
-        <CardContent>
-          {audit && audit.length === 0 && <p className="text-sm text-muted-foreground">The station has changed nothing yet.</p>}
+        <CardContent className="file-list">
+          {audit && audit.length === 0 && <p className="text-sm text-muted-foreground">No changes recorded.</p>}
           {audit && audit.length > 0 && (
             <Table flush className="records files">
               <TableHeader>

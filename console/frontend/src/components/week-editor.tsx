@@ -12,7 +12,7 @@ type Week = {
   enabled?: boolean
   public?: boolean
 }
-const selectStyle = "rounded-lg border bg-background px-3 py-2"
+const selectStyle = "w-36 rounded-md border px-3 py-2"
 export function WeekEditor({ text, update }: { text: string; update: (value: string) => void }) {
   const [day, select] = useState("daily")
   let week: Week
@@ -50,11 +50,11 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
   return (
     <div className="grid gap-4 text-sm">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label>
+        <label className="grid gap-1">
           Playlist
           <Input value={week.playlist} onChange={(e) => patch({ playlist: e.target.value })} />
         </label>
-        <label>
+        <label className="grid gap-1">
           Time zone
           <Input
             value={week.timezone}
@@ -79,20 +79,23 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
           Publish labels and recent titles
         </label>
       </div>
-      <div className="grid grid-cols-4 gap-1 sm:grid-cols-8">
-        {["daily", ...days].map((key) => (
-          <button
-            key={key}
-            aria-pressed={key === day}
-            className="rounded-lg border py-3 capitalize hover:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-            onClick={() => select(key)}
-          >
-            {key}
-            <span className="block text-xs normal-case opacity-80">
-              {(week.weekly?.[key] ?? week.daily).length} slots
-            </span>
-          </button>
-        ))}
+      <div className="week-days grid grid-cols-4 md:grid-cols-8">
+        {["daily", ...days].map((key) => {
+          const count = (key === "daily" ? week.daily : week.weekly?.[key])?.length
+          return (
+            <button
+              key={key}
+              aria-pressed={key === day}
+              className="border-b-2 border-transparent py-2 font-medium capitalize hover:bg-accent aria-pressed:border-[var(--signal)] aria-pressed:bg-accent"
+              onClick={() => select(key)}
+            >
+              {key}
+              <span className="block text-xs normal-case opacity-80">
+                {count == null ? "Daily" : count + (count === 1 ? " slot" : " slots")}
+              </span>
+            </button>
+          )
+        })}
       </div>
       {day !== "daily" &&
         (week.weekly?.[day] ? (
@@ -111,10 +114,10 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
           <p>Following the daily schedule. Editing creates a separate schedule for this day.</p>
         ))}
       {slots.map((s, i) => (
-        <div key={i} className="grid gap-3 rounded-xl border p-3">
+        <div key={i} className="grid gap-3 border-l-2 border-link pl-3 sm:pl-4">
           <div className="flex flex-wrap gap-2">
             <Input
-              className="w-36"
+              className="w-36 font-mono"
               type="time"
               aria-label="Program start"
               value={s.start}

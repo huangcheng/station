@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { ArrowUpRight, Copy, Plus, RefreshCw, Server, Waypoints } from "lucide-react"
-import { ErrorFlash, Layout, Loading } from "@/components/shell"
+import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -96,7 +96,6 @@ function ClusterPage() {
     <Layout
       group="System"
       title="Cluster management"
-      description="Manage cluster nodes and inspect their connection to the station. Updates every five seconds."
       actions={
         <>
           <Link to="/console/fleet" className="text-sm font-medium text-link">
@@ -128,29 +127,29 @@ function ClusterPage() {
               Membership is stored in memory. Restarting Console will disconnect managed edges.
             </p>
           )}
-          <section className="studio-cover flex flex-wrap items-center justify-between gap-6 rounded-2xl p-6 text-white">
+          <section className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs tracking-widest text-orange-200 uppercase">
+              <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                 <Waypoints size={16} />
                 Local station
               </div>
-              <h2 className="my-2 break-all font-mono text-xl">{network?.node ?? "Network unavailable"}</h2>
-              <Link to="/console/network" className="inline-flex items-center gap-1 text-sm hover:underline">
+              <h2 className="my-1 wrap-anywhere font-mono">{network?.node ?? "Network unavailable"}</h2>
+              <Link
+                to="/console/network"
+                className="inline-flex items-center gap-1 text-sm text-link hover:underline"
+              >
                 Inspect network <ArrowUpRight size={15} />
               </Link>
             </div>
-            <dl className="flex flex-wrap gap-6 sm:gap-10">
-              {[
-                ["Connected peers", network ? network.peers.filter((p) => p.connected).length : "—"],
-                ["Mounts", network?.mounts.length ?? "—"],
-                ["Pending approval", data.members.filter((m) => m.phase === "pending").length],
-              ].map(([name, value]) => (
-                <div key={name} className="flex flex-col-reverse gap-1">
-                  <dt className="text-xs text-white/80">{name}</dt>
-                  <dd className="font-serif text-3xl tabular-nums">{value}</dd>
-                </div>
-              ))}
-            </dl>
+            <div className="min-w-0 flex-1 basis-[28rem]">
+              <Metrics
+                items={[
+                  ["Connected peers", network ? network.peers.filter((p) => p.connected).length : "—"],
+                  ["Mounts", network?.mounts.length ?? "—"],
+                  ["Pending approval", data.members.filter((m) => m.phase === "pending").length],
+                ]}
+              />
+            </div>
           </section>
           <section>
             <h2 className="mb-3 text-lg font-semibold">Node membership</h2>
@@ -226,7 +225,7 @@ function ClusterPage() {
                     <strong className="font-medium">{eventLabels[e.action] ?? e.action}</strong> ·{" "}
                     <span className="font-mono text-xs">{e.node}</span>
                   </div>
-                  <span className="text-xs break-all text-muted-foreground">
+                  <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
                     {e.actor} · {time(e.at)}
                   </span>
                 </li>
@@ -307,13 +306,13 @@ function MemberRow({
   const buttons = choices[m.phase].filter((action) => m.role !== "origin" || action !== "drain")
   const hosted = network?.mounts.filter((mount) => mount.owner === m.node)
   return (
-    <article className="p-5">
+    <article className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h3 className="font-mono text-sm font-semibold break-all">{m.node}</h3>
           <span
             className={
-              "rounded-md px-2 py-1 text-xs font-medium capitalize " +
+              "rounded-sm px-2 py-1 font-mono text-xs capitalize " +
               (m.phase === "pending" ? "bg-orange-400/15 text-warning" : "bg-muted")
             }
           >
@@ -350,7 +349,7 @@ function MemberRow({
           <RemoveButton node={m.node} member={m} network={network} open={remove} />
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground">
+      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 border-t pt-3 text-[13px] text-muted-foreground">
         {hosted && hosted.length > 0 && (
           <span className="break-all">Hosts {hosted.map((x) => x.mount).join(", ")}</span>
         )}

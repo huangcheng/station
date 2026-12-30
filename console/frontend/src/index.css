@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./console.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -293,30 +294,6 @@ number-flow-react::part(suffix) {
   background: radial-gradient(ellipse at 100% 10%, #a35d3f, transparent 52%),
     linear-gradient(155deg, #254344, #091719 80%);
 }
-.dial {
-  height: 64px;
-  background:
-    linear-gradient(#ffac79 0 0) 38% 0 / 3px 100% no-repeat,
-    repeating-linear-gradient(90deg, #fff8eccc 0 1px, transparent 1px 60px) left center / 100% 65% no-repeat,
-    repeating-linear-gradient(90deg, #fff8ec88 0 1px, transparent 1px 6px) left center / 100% 24% no-repeat;
-}
-#main-content > [data-slot="table-container"] {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--card);
-}
-#main-content thead { background: var(--muted); }
-#main-content th { font-size: .75rem; font-weight: 550; }
-#main-content td { vertical-align: middle; }
-#main-content [data-slot="card"], #main-content fieldset { min-width: 0; }
-#main-content h1 { overflow-wrap: anywhere; }
-#main-content [data-slot="card-title"] { font-size: 1rem; }
-@media (max-width: 640px) {
-  #main-content td, #main-content th { padding-inline: .75rem; }
-  #main-content input { font-size: 1rem; }
-  #main-content button { min-height: 2.5rem; }
-}
-
 [data-slot="table-container"] { container-type: inline-size; }
 @container (max-width: 620px) {
   #main-content .records, .records tbody { display: block; }

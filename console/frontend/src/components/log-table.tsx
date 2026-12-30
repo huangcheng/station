@@ -1,22 +1,11 @@
-import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { LogLine } from "@/lib/types"
-
-const TONE: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  ERROR: "destructive",
-  WARN: "outline",
-  INFO: "secondary",
-  DEBUG: "outline",
-}
 
 const TEXT_TONE: Record<string, string> = {
   ERROR: "text-destructive",
   WARN: "text-warning",
 }
 
-/** The station's log, newest first, in mono. The level is a word, and a
- * colour: never the colour alone. The message carries the tone too, so a
- * fault is findable while scrolling rather than only at its badge. */
 export function LogTable({ lines }: { lines: LogLine[] }) {
   return (
     <Table flush className="records messages">
@@ -24,7 +13,7 @@ export function LogTable({ lines }: { lines: LogLine[] }) {
         <TableRow>
           <TableHead className="w-0">Time</TableHead>
           <TableHead className="w-0">Level</TableHead>
-          <TableHead className="w-full">Text</TableHead>
+          <TableHead className="w-full">Message</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -34,9 +23,9 @@ export function LogTable({ lines }: { lines: LogLine[] }) {
               {l.at.replace(/^\[|\]$/g, "")}
             </TableCell>
             <TableCell>
-              <Badge variant={TONE[l.level] ?? "secondary"}>{l.level || "—"}</Badge>
+              <span className={`font-mono text-xs font-semibold ${TEXT_TONE[l.level] ?? "text-muted-foreground"}`}>{l.level || "—"}</span>
             </TableCell>
-            <TableCell className={`font-mono text-[13px] break-all ${TEXT_TONE[l.level] ?? ""}`}>
+            <TableCell className={`font-mono text-[13px] wrap-anywhere whitespace-pre-wrap ${TEXT_TONE[l.level] ?? ""}`}>
               {l.text.replace(/^\[[^\]]*\]\s*\S+\s*/, "")}
             </TableCell>
           </TableRow>

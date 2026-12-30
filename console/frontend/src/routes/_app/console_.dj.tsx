@@ -1,3 +1,6 @@
+import { BrandMark } from "@/components/navigation"
+import { LocalClock, ThemeToggle, Loading } from "@/components/shell"
+import { SkipForward } from "lucide-react"
 import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -28,30 +31,41 @@ function DJ() {
     }
   }
   return (
-    <main className="max-w-3xl mx-auto p-6 space-y-6">
-      <header className="flex items-center justify-between">
-        <h1 className="font-serif text-3xl">DJ desk</h1>
-        <Button variant="outline" onClick={logout}>
-          Sign out
-        </Button>
+    <main className="station-console mx-auto max-w-3xl space-y-6 p-4 sm:p-8">
+      <title>DJ desk · Station Console</title>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+        <BrandMark />
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <Button variant="outline" onClick={logout}>
+            Sign out
+          </Button>
+        </div>
       </header>
-      <p role="status">
-        {error ||
-          message ||
-          (data?.length === 0 ? "No assigned playlists are available." : "Your broadcasts")}
+      <div className="flex items-center justify-between">
+        <h1 className="text-3xl font-semibold tracking-tight">DJ desk</h1>
+        <LocalClock />
+      </div>
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {error || message || (data?.length === 0 ? "No assigned playlists are available." : "")}
       </p>
+      {!data && !error && <Loading />}
       {data?.map((row) => (
-        <section key={row.mount} className="studio-cover text-white rounded-xl p-6 space-y-3">
-          <p>
-            {row.mount} · {row.status}
-          </p>
-          <h2 className="text-2xl">{row.title || "No track information"}</h2>
+        <section key={row.mount} className="console-panel flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="font-mono text-sm wrap-anywhere text-muted-foreground">
+              {row.mount} · {error ? "Unavailable" : row.status}
+            </p>
+            <h2 className="mt-2 text-xl leading-snug font-medium tracking-tight wrap-anywhere">
+              {row.title || "No track information"}
+            </h2>
+          </div>
           <Button
-            variant="secondary"
+            variant="outline"
             disabled={busy || !!error || row.status !== "playing"}
             onClick={() => skip(row.mount)}
           >
-            Skip for everyone
+            <SkipForward /> Skip for everyone
           </Button>
         </section>
       ))}

@@ -14,6 +14,28 @@
   --edge: 1px solid rgb(255 247 227 / 25%);
   --margin: clamp(22px, 3.6vw, 64px);
 }
+.mast {
+  overflow: visible;
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  color: #f6eedf;
+  right: 2%;
+  width: min(54%, 86svh);
+  top: 49%;
+  transform: translateY(-50%);
+}
+@media (max-width: 1080px) {
+  .mast {
+    width: min(100%, 48svh);
+    top: 31%;
+    right: 50%;
+    transform: translate(50%, -50%);
+  }
+}
+@media (max-height: 740px) and (max-width: 1080px) {
+  .mast { width: min(100%, 33svh); top: 28%; }
+}
 .scene,
 .studio::before {
   position: absolute;
@@ -92,7 +114,7 @@
   gap: 9px;
   align-items: center;
   justify-content: center;
-  border-radius: 99px;
+  border-radius: 6px;
   background: var(--glass);
   border: var(--edge);
   backdrop-filter: blur(10px);
@@ -196,6 +218,7 @@
   color: #e1d6c8;
   gap: 5px;
   font-size: 12px;
+  font-family: "Geist Mono Variable", monospace;
   font-variant-numeric: tabular-nums;
 }
 .transport h1,
@@ -207,16 +230,12 @@
   overflow-wrap: anywhere;
 }
 .transport h1 {
-  font:
-    400 clamp(44px, 5.15vw, 84px)/1.03 Georgia,
-    serif;
+  font: 550 clamp(40px, 4.6vw, 76px)/1.06 "Geist Variable", system-ui, sans-serif;
   letter-spacing: -0.045em;
   margin: 14px 0 8px;
 }
 .transport p {
-  font:
-    italic 17px/1.4 Georgia,
-    serif;
+  font-size: 17px;
   color: #efe1ce;
 }
 .transport p[role="status"] {

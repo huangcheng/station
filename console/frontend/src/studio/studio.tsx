@@ -46,6 +46,7 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Broadc
         : null)
   return (
     <main className={styles.studio}>
+      <title>Broadcast studio · Station Console</title>
       <div
         ref={sceneRoot}
         className={styles.scene}
@@ -53,6 +54,16 @@ export function Studio({ playlists, error, skipError, skipping, onSkip }: Broadc
         role="img"
         aria-label="Broadcast studio. Use arrow keys to orbit, plus and minus to zoom, and Home to reset."
       />
+      {fallback && (
+        <svg className={styles.mast} aria-hidden="true" viewBox="0 0 600 420" fill="none">
+          {Array.from({length: 12}, (_, i) => (
+            <circle key={i} cx="300" cy="160" r={35+i*20} stroke="currentColor" opacity={.46-i*.033} />
+          ))}
+          <path d="M300 160L255 397H345Z" fill="#142222" stroke="currentColor" strokeWidth="3"/>
+          <path d="M283 250L324 287L268 329L345 397M317 250L276 287L332 329L255 397M192 397H408" stroke="currentColor" strokeWidth="2"/>
+          <circle cx="300" cy="160" r="16" fill="#ff985f" />
+        </svg>
+      )}
       <header>
         <div className={styles.brand}>
           <img src="/favicon.svg" alt="" width="32" height="32" />

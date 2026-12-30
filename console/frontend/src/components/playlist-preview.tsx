@@ -49,15 +49,15 @@ export function usePreview(draft: Draft | null): { preview: Preview | null; busy
 export function PreviewPanel({ preview, busy }: { preview: Preview | null; busy: boolean }) {
   const empty = preview !== null && preview.tracks === 0
   return (
-    <aside className="flex h-fit flex-col gap-3 rounded-lg border border-border bg-card p-4 lg:sticky lg:top-20">
+    <aside className="flex h-fit flex-col gap-3 rounded-lg bg-muted p-4">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-[15px] font-semibold">What this plays</h2>
+        <h2 className="text-[15px] font-semibold">Playlist preview</h2>
         {busy && <span className="text-xs text-muted-foreground">resolving…</span>}
       </div>
 
       {preview === null && !busy && (
         <p className="text-[13px] text-muted-foreground">
-          Fill in the selectors to see what they pick. Nothing is saved until you ask for it.
+          Matching tracks appear here before you save.
         </p>
       )}
 

@@ -1,3 +1,4 @@
+import { SampleChart } from "@/components/sample-chart"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { Server, ArrowUpRight, RadioTower } from "lucide-react"
@@ -72,7 +73,6 @@ function Fleet() {
     <Layout
       group="System"
       title="Fleet"
-      description="Explore the gateway’s view and compare it with each agent’s latest report."
       actions={
         <Link to="/console/cluster" className="inline-flex items-center gap-1 text-sm text-link">
           Manage membership <ArrowUpRight size={15} />
@@ -86,9 +86,9 @@ function Fleet() {
       ) : (
         <>
           {!net && <ErrorFlash message="Gateway unavailable. Peer connectivity is unknown." />}
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]">
+          <div className="console-split fleet-view">
             <section className="min-w-0">
-              <div className="studio-cover rounded-2xl p-5 text-white">
+              <div className="console-panel">
                 <h2 className="mb-5 text-lg font-semibold">Topology</h2>
                 {names.length === 0 && <p>No node observations.</p>}
                 {names.map((name, i) => {
@@ -109,30 +109,30 @@ function Fleet() {
                   return (
                     <div
                       key={name}
-                      className={i && net ? "relative ml-5 border-l border-white/35 pt-3 pl-6" : ""}
+                      className={i && net ? "relative ml-5 border-l border-border pt-3 pl-6" : ""}
                     >
                       {i > 0 && net && (
                         <span
                           className={
                             "absolute top-1/2 left-0 w-6 border-t " +
-                            (peer?.connected ? "border-emerald-300" : "border-dashed border-white/40")
+                            (peer?.connected ? "border-success" : "border-dashed border-muted-foreground")
                           }
                         />
                       )}
                       <button
                         aria-pressed={node === name}
                         onClick={() => select(name)}
-                        className="flex w-full items-start gap-3 rounded-xl border border-white/20 bg-black/25 p-4 text-left hover:bg-black/40 aria-pressed:border-orange-200 aria-pressed:bg-white/15"
+                        className="flex w-full items-start gap-3 rounded-md border px-3 py-3 text-left text-sm hover:bg-muted aria-pressed:border-link aria-pressed:bg-accent"
                       >
-                        <Icon size={19} className="mt-1 shrink-0 text-orange-200" />
+                        <Icon size={19} className="mt-1 shrink-0 text-link" />
                         <span className="grid min-w-0 gap-1 break-all">
                           <strong>{profile?.label || name}</strong>
-                          <span className="text-xs text-white/85">
+                          <span className="text-xs text-muted-foreground">
                             {status} {profile?.region && " · " + profile.region}{" "}
                             {profile?.maintenance_until > data.at && " · Maintenance"}
                           </span>
                           {mounts?.length ? (
-                            <span className="font-mono text-xs text-orange-100">
+                            <span className="font-mono text-xs text-link">
                               {mounts.map((m) => m.mount).join(" · ")}
                             </span>
                           ) : null}
@@ -142,7 +142,7 @@ function Fleet() {
                   )
                 })}
               </div>
-              <p className="my-3 text-xs text-muted-foreground">
+              <p className="my-3 text-xs leading-relaxed text-muted-foreground">
                 Solid lines show observed gateway links. Dashed lines show nodes without a current link.
               </p>
             </section>
@@ -167,7 +167,6 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
     { intervalMs: 10000, pauseWhenHidden: true },
   )
   const series = [...(history.data ?? [])].reverse()
-  const max = Math.max(1, ...series.map((p) => p.rtt_ms ?? 0))
   const [draft, setDraft] = useState<Profile | null>(null)
   const profile = draft ??
     data.profiles[node] ?? {
@@ -195,7 +194,7 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
   }
   const hosted = net?.mounts.filter((m) => m.owner === node)
   return (
-    <section className="min-w-0 space-y-5 rounded-2xl border bg-card p-5">
+    <section className="console-panel space-y-5">
       <div>
         <h2 className="font-mono text-lg break-all">{node}</h2>
         <p className="text-sm text-muted-foreground">
@@ -210,7 +209,7 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
               : "Unmanaged peer"}
         </p>
       </div>
-      <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-x-2 gap-y-4 border-y py-4 text-sm sm:grid-cols-3">
         {[
           ["Release", metrics?.version ?? "—"],
           ["Uptime", fmt(metrics?.uptime, 3600, " h")],
@@ -227,7 +226,7 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
         ].map(([key, value]) => (
           <div key={key}>
             <dt className="text-xs text-muted-foreground">{key}</dt>
-            <dd className="mt-1 font-medium break-all tabular-nums">{value}</dd>
+            <dd className="mt-1 font-mono text-[13px] wrap-anywhere">{value}</dd>
           </div>
         ))}
       </dl>
@@ -243,21 +242,12 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
       </div>
       {history.error && <ErrorFlash message={history.error} />}
       {!!series.length && (
-        <figure>
-          <figcaption className="text-xs text-muted-foreground">
-            Agent round trips · Last {series.length} reports
-          </figcaption>
-          <div className="mt-2 flex h-14 items-end gap-px rounded bg-muted px-2">
-            {series.map((p) => (
-              <span
-                key={p.at}
-                title={time(p.at) + " · " + fmt(p.rtt_ms, 1, " ms")}
-                className="max-w-4 flex-1 bg-primary"
-                style={{ height: p.rtt_ms == null ? 0 : Math.max(4, (100 * p.rtt_ms) / max) + "%" }}
-              />
-            ))}
-          </div>
-        </figure>
+        <SampleChart
+          compact
+          samples={series.map((s) => ({ at: s.at, value: s.rtt_ms }))}
+          label="Agent round trips"
+          unit="ms"
+        />
       )}
       <form
         className="grid gap-3 border-t pt-4 text-sm sm:grid-cols-2"
@@ -266,6 +256,7 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
           void save()
         }}
       >
+        <h3 className="font-semibold sm:col-span-2">Node profile</h3>
         {(["label", "region", "description"] as const).map((k) => (
           <label key={k} className={"grid min-w-0 gap-1 " + (k === "description" ? "sm:col-span-2" : "")}>
             {k === "label" ? "Display name" : k === "region" ? "Region" : "Description"}
