@@ -1,5 +1,6 @@
 // Lazy-loaded by the signed-in console. The scene has no transport or API of
 // its own. The operator controls and the 3D desk use the same React actions.
+import { daypart } from "./daypart"
 import * as THREE from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
@@ -1578,17 +1579,7 @@ export function createStudio(container, actions) {
     const t = THREE.MathUtils.clamp(hour, 5, 19)
     if (t === lastHour) return
     lastHour = t
-    actions.phase(
-      hour < 5.5 || hour >= 19
-        ? "Night"
-        : hour < 11
-          ? "Morning"
-          : hour < 13
-            ? "Noon"
-            : hour < 17
-              ? "Afternoon"
-              : "Evening",
-    )
+    actions.phase(daypart(hour))
     const index = lighting.findIndex(([time], i) => i > 0 && time >= t)
     const [start, a] = lighting[index - 1],
       [end, b] = lighting[index]

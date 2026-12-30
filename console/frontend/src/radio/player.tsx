@@ -1,10 +1,28 @@
 import { Link } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
-import { Heart, Headphones, Square, Volume2 } from "lucide-react"
+import {
+  ArrowUpRight,
+  AudioLines,
+  Box,
+  ChevronDown,
+  Headphones,
+  Heart,
+  Link2,
+  ListMusic,
+  Moon,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Square,
+  Volume2,
+  VolumeX,
+} from "lucide-react"
 import { useMonitor } from "@/studio/use-monitor"
 import { useStudioScene } from "@/studio/use-studio-scene"
 import type { SceneChannel } from "@/studio/scene"
 import { usePublicStreams } from "@/hooks/use-public-streams"
+import { Landscape } from "./landscape"
 import "./player.css"
 
 type Published = { name: string; label: string; mount: string | null; regions?: string[]; artwork?: string }
@@ -124,10 +142,11 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
       test(false)
     }
   }
-  const mount = selected ?? channels?.[0]?.mount
+  const mount = selected ?? channels?.find((c) => c.source !== null)?.mount ?? channels?.[0]?.mount
   const current = channels?.find((c) => c.mount === mount)
   const player = useMonitor(mount ?? null, true)
   const title = current?.now?.title
+  const previousVolume = useRef(player.volume || 1)
   const lastSource = useRef<{ path?: string; source?: string | null }>({})
   useEffect(() => {
     const last = lastSource.current
@@ -167,10 +186,6 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
         artist: "Station FM",
       })
     session.playbackState = player.listening ? "playing" : "paused"
-    function step(delta: number) {
-      const index = list.indexOf(current!)
-      if (list.length > 1) choose(list[(index + delta + list.length) % list.length].mount)
-    }
     const actions: [MediaSessionAction, () => void][] = [
       [
         "play",
@@ -226,93 +241,189 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
   const list = [...(channels ?? [])].sort(
     (a, b) => Number(favorites.includes(b.mount)) - Number(favorites.includes(a.mount)),
   )
+  const playable = list.filter((c) => c.source !== null)
+  function step(delta: number) {
+    const index = playable.findIndex((c) => c.mount === mount)
+    if (!playable.length) return
+    const next =
+      index < 0 ? (delta > 0 ? 0 : playable.length - 1) : (index + delta + playable.length) % playable.length
+    choose(playable[next].mount)
+  }
+  const canStep = playable.some((c) => c.mount !== mount)
+  const available = current && current.source !== null
+  function togglePlayback() {
+    if (!player.listening) {
+      if (!available) return
+      select(current.mount)
+    }
+    player.toggle()
+  }
+  function mute() {
+    if (player.volume) previousVolume.current = player.volume
+    player.setVolume(player.volume ? 0 : previousVolume.current)
+  }
   return (
     <main className="radio-home">
-      <header>
+      <title>
+        {player.status === "listening" && title ? title + " · Station FM" : "Station FM · Live radio"}
+      </title>
+      <header className="radio-header">
         <strong>
-          <img src="/favicon.svg" alt="" width="32" height="32" /> Station FM
+          <img src="/favicon.svg" alt="" width="34" height="34" /> Station FM
         </strong>
-        <nav className="flex flex-wrap justify-end gap-3">
+        <nav aria-label="Station">
           <Link to="/availability">Availability</Link>
-          <Link to="/console">Operator console</Link>
+          <Link to="/console" aria-label="Operator console">
+            Console <ArrowUpRight size={15} aria-hidden />
+          </Link>
         </nav>
       </header>
-      <section className="radio-deck">
-        {studio && (
+      <section aria-label="Radio player" className="radio-deck" data-studio={studio}>
+        {studio ? (
           <RadioScene
             player={player}
             channel={offline ? null : (current ?? null)}
-            next={() => {
-              if (current && list.length) choose(list[(list.indexOf(current) + 1) % list.length].mount)
-            }}
+            next={() => step(1)}
+            listen={togglePlayback}
           />
-        )}
-        {current?.artwork && !studio && <img alt="" src={current.artwork} className="radio-cover" />}
-        <div className="radio-panel">
-          <button className="radio-view" onClick={() => setStudio(!studio)}>
-            {studio ? "Simple player" : "Open 3D studio"}
-          </button>
-          <div role="status">
-            {offline
-              ? "Station updates unavailable · Retrying"
-              : !channels
-                ? "Tuning in…"
-                : !current || current.source === null
-                  ? "Channel offline"
-                  : player.status === "error"
-                    ? "Playback stopped · Try again"
-                    : player.status === "connecting"
-                      ? "Connecting…"
-                      : player.status === "retrying"
-                        ? "Reconnecting…"
-                        : player.listening
-                          ? "Listening"
-                          : "On air"}
+        ) : (
+          <div className="radio-art">
+            <Landscape />
+            {current?.artwork && <img alt="" src={current.artwork} className="radio-cover" />}
           </div>
-          <h1>{current ? (title ?? current.name) : (mount ?? "Station Radio")}</h1>
-          <p>
-            {current?.source !== undefined ? current.name : mount}{" "}
-            {current && !offline && current.listeners !== null && <> · {current.listeners} listening</>}
-          </p>
+        )}
+        <div className="radio-panel">
+          <div className="radio-track">
+            <div className="radio-meta">
+              <span role="status" data-live={!!available && !offline && player.status !== "error"}>
+                {offline
+                  ? "Station updates unavailable · Retrying"
+                  : !channels
+                    ? "Tuning in…"
+                    : !current || current.source === null
+                      ? "Channel offline"
+                      : player.status === "error"
+                        ? "Playback stopped · Try again"
+                        : player.status === "connecting"
+                          ? "Connecting…"
+                          : player.status === "retrying"
+                            ? "Reconnecting…"
+                            : player.listening
+                              ? "Listening"
+                              : "On air"}
+              </span>
+
+              {current && <strong>{current.name}</strong>}
+              {current && !offline && current.listeners !== null && (
+                <span className="radio-listeners">
+                  <Headphones size={14} aria-hidden />
+                  {current.listeners} listening
+                </span>
+              )}
+            </div>
+            <h1>{current ? (title ?? current.name) : (mount ?? "Station Radio")}</h1>
+          </div>
           <div className="radio-controls">
             <button
-              disabled={(!current || current.source === null) && !player.listening}
-              onClick={() => {
-                if (player.listening) player.toggle()
-                else if (current) {
-                  select(current.mount)
-                  player.toggle()
-                }
-              }}
+              disabled={!canStep}
+              onClick={() => step(-1)}
+              aria-label="Previous channel"
+              title="Previous channel"
+            >
+              <SkipBack size={18} fill="currentColor" />
+            </button>
+            <button
+              className="radio-listen"
+              disabled={!available && !player.listening}
+              onClick={togglePlayback}
             >
               {player.listening ? (
                 <>
-                  <Square />
+                  <Square size={15} fill="currentColor" />
                   Stop
                 </>
               ) : (
                 <>
-                  <Headphones />
+                  <Play size={16} fill="currentColor" />
                   Listen
                 </>
               )}
             </button>
-            <Volume2 />
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              aria-label="Volume"
-              value={player.volume}
-              onChange={(e) => player.setVolume(Number(e.target.value))}
-            />
+            <button
+              disabled={!canStep}
+              onClick={() => step(1)}
+              aria-label="Next channel"
+              title="Next channel"
+            >
+              <SkipForward size={18} fill="currentColor" />
+            </button>
+            <div className="radio-volume">
+              <button onClick={mute} aria-label={player.volume ? "Mute" : "Unmute"}>
+                {player.volume ? <Volume2 size={19} /> : <VolumeX size={19} />}
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                aria-label="Volume"
+                aria-valuetext={Math.round(player.volume * 100) + "%"}
+                value={player.volume}
+                onChange={(e) => player.setVolume(Number(e.target.value))}
+              />
+            </div>
           </div>
         </div>
+        <button className="radio-view" onClick={() => setStudio(!studio)}>
+          {studio ? (
+            <>
+              <ListMusic size={17} />
+              Simple player
+            </>
+          ) : (
+            <>
+              <Box size={17} />
+              Open 3D studio
+            </>
+          )}
+        </button>
       </section>
-      <section className="radio-list">
+      {!!current?.regions?.length && (
         <div className="radio-options">
           <label>
+            Region on next listen
+            <select
+              value={region}
+              disabled={testing}
+              onChange={(e) => {
+                prefer(e.target.value)
+                report("")
+              }}
+            >
+              <option value="">Automatic</option>
+              {current.regions.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            disabled={testing}
+            className="text-link"
+            onClick={() => void compare(current.mount.slice(2))}
+          >
+            Compare regional servers
+          </button>
+          <small aria-live="polite">
+            {benchmark || "Contacts public stream servers to measure response time."}
+          </small>
+        </div>
+      )}
+
+      <section className="radio-list" aria-labelledby="channels-heading">
+        <div className="radio-directory">
+          <h2 id="channels-heading">Channels {channels && <span>{channels.length}</span>}</h2>
+          <label className="radio-timer">
+            <Moon size={16} aria-hidden />
             Sleep timer
             <select
               aria-label="Sleep timer"
@@ -332,71 +443,58 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
                 </option>
               ))}
             </select>
+            <ChevronDown size={15} aria-hidden />
           </label>
-          {!!current?.regions?.length && (
-            <>
-              <label>
-                Region on next listen
-                <select
-                  value={region}
-                  disabled={testing}
-                  onChange={(e) => {
-                    prefer(e.target.value)
-                    report("")
-                  }}
-                >
-                  <option value="">Automatic</option>
-                  {current.regions.map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
-                </select>
-              </label>
-              <button
-                disabled={testing}
-                className="text-link"
-                onClick={() => void compare(current.mount.slice(2))}
-              >
-                Compare regional servers
-              </button>
-              <small aria-live="polite">
-                {benchmark || "Contacts public stream servers to measure response time."}
-              </small>
-            </>
-          )}
         </div>
-        <h2>Channels</h2>
         {channels?.length === 0 && <p>No channels are connected.</p>}
-        {list.map((c) => (
+        {list.map((c, index) => (
           <article key={c.mount} data-current={mount === c.mount}>
             <button
+              className="radio-choice"
+              aria-pressed={mount === c.mount}
+              aria-label={[c.name, c.source === null ? "Offline" : c.now?.title].filter(Boolean).join(" ")}
+              onClick={() => choose(c.mount)}
+            >
+              <span className="radio-number" aria-hidden="true">
+                {mount === c.mount ? <AudioLines size={19} /> : String(index + 1).padStart(2, "0")}
+              </span>
+              <strong>{c.name}</strong>
+              <span className="radio-title">
+                {c.source === null ? "Offline" : (c.now?.title ?? "No track information")}
+              </span>
+            </button>
+            <span className="radio-audience" title="Listeners">
+              <Headphones size={15} aria-hidden />
+              {offline ? "—" : (c.listeners ?? "—")}
+              <span className="sr-only"> listeners</span>
+            </span>
+            <button
+              className="radio-like"
               aria-label={"Favorite " + c.name}
+              title={favorites.includes(c.mount) ? "Remove from favorites" : "Add to favorites"}
               aria-pressed={favorites.includes(c.mount)}
               onClick={() => favorite(c.mount)}
             >
-              <Heart />
-            </button>
-            <button
-              aria-label={[c.name, c.now?.title].filter(Boolean).join(" ")}
-              onClick={() => choose(c.mount)}
-            >
-              <strong>{c.name}</strong>
-              <span>{c.source === null ? "Offline" : c.now?.title}</span>
+              <Heart size={17} />
             </button>
             <a
               href={"/listen/" + encodeURIComponent(c.mount.slice(1))}
+              title={"Permalink for " + c.name}
               aria-label={"Permalink for " + c.name}
             >
-              Permalink
+              <Link2 size={18} />
             </a>
           </article>
         ))}
         {current && <Guide key={current.mount} name={current.source?.slice(1) ?? current.name} />}
         {history.length > 0 && (
           <>
-            <h2>Recently heard</h2>
-            <button className="text-sm text-link" onClick={() => setHistory([])}>
-              Clear history
-            </button>
+            <div className="radio-directory">
+              <h2>Recently heard</h2>
+              <button className="text-sm text-link" onClick={() => setHistory([])}>
+                Clear history
+              </button>
+            </div>
             {history.map((item) => (
               <p key={item}>{item}</p>
             ))}
@@ -410,24 +508,34 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
 function RadioScene({
   channel,
   player,
+  listen,
   next,
 }: {
   channel: SceneChannel | null
   player: ReturnType<typeof useMonitor>
+  listen(): void
   next(): void
 }) {
   const [room, setRoom] = useState("Walnut")
-  const { sceneRoot, scene, fallback, paused, setPaused, light, changeLight } = useStudioScene({
-    channel,
-    level: player.level,
-    onListen: player.toggle,
-    onNext: next,
-  })
+  const { sceneRoot, scene, fallback, paused, setPaused, light, changeLight, locationFailed } =
+    useStudioScene({
+      channel,
+      level: player.level,
+      onListen: listen,
+      onNext: next,
+    })
   useEffect(() => scene?.setRoom(room), [scene, room])
   return (
     <>
-      <div ref={sceneRoot} className="radio-canvas" tabIndex={scene ? 0 : -1} aria-label="Studio view" />
+      <div
+        ref={sceneRoot}
+        className="radio-canvas"
+        data-fallback={fallback}
+        tabIndex={scene ? 0 : -1}
+        aria-label="Studio view"
+      />
       <div className="radio-motion">
+        {locationFailed && <span role="status">Location unavailable. Using local time.</span>}
         {fallback ? (
           "3D unavailable"
         ) : !scene ? (
@@ -446,7 +554,10 @@ function RadioScene({
                 <option key={r}>{r}</option>
               ))}
             </select>
-            <button onClick={() => setPaused(!paused)}>{paused ? "Resume motion" : "Pause motion"}</button>
+            <button onClick={() => setPaused(!paused)}>
+              {paused ? <Play size={15} aria-hidden /> : <Pause size={15} aria-hidden />}
+              <span>{paused ? "Resume motion" : "Pause motion"}</span>
+            </button>
           </>
         )}
       </div>
@@ -491,19 +602,22 @@ function Guide({ name }: { name: string }) {
     }
   }, [open, name])
   return (
-    <details className="mt-6 border-t py-4" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer">Program guide · {name}</summary>
+    <details className="radio-guide" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <ListMusic size={18} aria-hidden />
+        Program guide · {name}
+        <ChevronDown size={17} aria-hidden />
+      </summary>
       {failed ? (
         <p>Guide unavailable.</p>
       ) : !data ? (
         <p>Loading…</p>
-      ) : !data.programs.length ? (
-        <p>No schedule published.</p>
       ) : (
         <>
           <h2>
             {data.date} · {data.timezone}
           </h2>
+          {!data.programs.length && <p>No schedule published.</p>}
           {data.programs.map((p) => (
             <p key={p.start}>
               {p.start} · {p.label}

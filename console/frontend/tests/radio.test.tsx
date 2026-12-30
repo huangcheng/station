@@ -78,3 +78,41 @@ it("plays without a session or WebGL and closes the old stream on a channel swit
   expect(fetcher).toHaveBeenCalledWith("/api/channels", expect.objectContaining({ credentials: "omit" }))
   expect(fetcher).toHaveBeenCalledWith("/status-json.xsl", expect.objectContaining({ credentials: "omit" }))
 })
+
+it("steps through live channels only, without auto-playing, and restores the previous volume", async () => {
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(
+      url === "/api/channels"
+        ? [{ name: "quiet", label: "Quiet", mount: null }]
+        : {
+            icestats: {
+              source: [
+                { mount: "/city", title: "Morning", listeners: 0 },
+                { mount: "/bay", title: "Evening" },
+                { mount: "/hill", title: "Night" },
+              ],
+            },
+          },
+    ),
+  )
+  const audio = vi.fn()
+  vi.stubGlobal("Audio", audio)
+  localStorage.setItem("radio-volume", "0.42")
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: ["/"] }) })
+  render(<RouterProvider router={router} />)
+  const user = userEvent.setup()
+  const button = (name: string) => screen.getByRole("button", { name })
+  await screen.findByRole("heading", { name: "Morning" })
+  expect(document.title).toContain("Station FM")
+  expect(button("Quiet Offline")).toHaveAttribute("aria-pressed", "false")
+  await user.click(button("Previous channel"))
+  expect(button("hill Night")).toHaveAttribute("aria-pressed", "true")
+  await user.click(button("Next channel"))
+  expect(button("city Morning")).toHaveAttribute("aria-pressed", "true")
+  expect(screen.getByText("0 listening")).toBeVisible()
+  await user.click(button("Mute"))
+  expect(screen.getByLabelText("Volume")).toHaveValue("0")
+  await user.click(button("Unmute"))
+  expect(screen.getByLabelText("Volume")).toHaveValue("0.42")
+  expect(audio).not.toHaveBeenCalled()
+})
