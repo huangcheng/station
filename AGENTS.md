@@ -35,10 +35,11 @@ wins on the wire and the second wins underneath it.
 The wire protocol is what clients see; the implementation underneath should
 use what OTP is good at, not simulate a single-threaded C server.
 
-- **Distribution.** Mounts are addressable from any node in the cluster
-  (`{global, Name}`), so a source can connect to one node and listeners on
-  another receive audio as Erlang messages. A listener's fallback chain may
-  name a mount on another node. HTTP relay remains for non-cluster peers.
+- **Distribution.** Resolve local mounts first. The `ice_hooks` extension
+  consults `ice_cluster_registry` for remote mounts. Peers use `pg` to
+  discover each other and exchange mount announcements. Listeners receive
+  audio as Erlang messages. A fallback chain may name a mount on another
+  node. HTTP relay remains available for non-cluster peers.
 - **Fault tolerance.** Every long-lived process sits under a supervisor with
   a deliberate restart policy. State that matters (stats, config, mount
   registry, htpasswd logins) survives the crash of the process that wrote it
@@ -64,8 +65,8 @@ use what OTP is good at, not simulate a single-threaded C server.
   milestones change. Put implementation steps in `docs/superpowers/plans/`.
 - Preserve single-node operation and the standalone Icecast core at every
   milestone. Roadmap targets do not override the two governing principles.
-- **Station Radio** is the planned public listener experience. Keep basic
-  playback independent of WebGL, operator sessions and location permission.
+- **Station Radio** serves listeners at `/` and `/listen/*`. Keep playback
+  independent of WebGL, operator sessions and location permission.
   Load the 3D studio on demand and respect reduced motion.
 - **Station Console** is the authenticated operator experience. Keep
   credentials and privileged calls in the backend. Distinguish local
@@ -77,12 +78,50 @@ use what OTP is good at, not simulate a single-threaded C server.
   distributed recovery, verify what a listener receives during failure
   and after reconnection. Document the limits of fallback and replication.
 
+## Fleet development and operations
+
+- Start with [deployment](README.md#deploy-a-fleet), [maintenance](README.md#maintain-a-fleet)
+  and the [fleet runbook](deploy/FLEET.md). Keep operator instructions,
+  Compose variables, agent settings and [proxy routes](deploy/README.md#routing-when-the-console-shares-the-stations-hostname)
+  aligned when changing these interfaces.
+- Keep a gateway usable without an agent. Maintain compatibility across
+  the release, Console and agent during a rolling update. A managed node
+  starts isolated. Preserve lease expiry and test loss of Console access.
+  Keep one scheduler and monitoring worker per persistent Console database.
+- Treat membership, the latest agent report and observed Erlang connectivity
+  as separate facts. A revoked credential can coexist with a live peer.
+  For removal, verify the membership revision and hosted mounts, persistent
+  exclusion, rejection of stale renewals and explicit reapproval on rejoin.
+- Distinguish a maintenance window from a drain. Maintenance affects new
+  routed connections and node alerts. Drain blocks new local listeners.
+  A hybrid with zero local listeners may still supply remote listeners.
+  Verify both source ownership and listener impact before a restart.
+- Exercise a routed channel and a direct Icecast listener separately.
+  Check the chosen destination and decode generated audio across fallback
+  and recovery. A healthy HTTP response alone cannot establish playback.
+  Use distinct primary and standby mounts. Forwarding creates no audio replica.
+- Keep credentials, invitations, agent state, TLS keys, host inventories and
+  rendered XML outside git and image build contexts. Use the [public IP
+  transport guide](deploy/README.md#distribution-over-public-ips) for mutual
+  TLS and peer restrictions. Keep management ports and EPMD private.
+- For a requested deployment, reconcile the actual services with the target
+  inventory and select Compose services explicitly. The sample includes
+  `station-b`. Preserve stable node names, volumes, backups and rollback
+  images. Update one service at a time and verify image identity, fresh
+  reports, mount owners and playback before proceeding. Report separately
+  what ran on fixtures and what was verified on the deployed hosts.
+
 ## Toolchain
 
-- Erlang/OTP **27 or newer**. Nothing newer than 27 may be used.
-- `rebar3`. **No external deps**: `{deps, []}`. `xmerl`, `inets`, `ssl`,
-  `crypto`, `kernel`, `stdlib` only.
-- `openssl` is needed only for the TLS test's self-signed certificate.
+- Target **Erlang/OTP 27** and run release checks on 27. Avoid syntax and
+  APIs introduced in later versions, including in tests.
+- `rebar3`. Keep `{deps, []}` for Erlang applications. No external deps.
+  Use only `xmerl`, `inets`, `ssl`, `crypto`, `kernel` and `stdlib`.
+- Use FFmpeg and FFprobe for generated audio, OpenSSL for TLS fixtures,
+  Python 3 and curl for integration scripts, and uv and Node.js for Console.
+  See the [CI workflow](.github/workflows/station.yml) for the tested setup.
+- On a fresh test host start `epmd -address 127.0.0.1 -daemon` before
+  EUnit. Keep the port mapper local to the test environment.
 
 ## Commands
 
@@ -93,7 +132,10 @@ use what OTP is good at, not simulate a single-threaded C server.
 | `rebar3 as prod release` | Release builds: the core and the extensions |
 | `rebar3 as core release` | The core alone builds and is a complete Icecast server |
 | `scripts/e2e-cluster.sh` | Cross-node audio, statistics and fallback in two release processes |
+| `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh` | Managed membership, TLS, drain, removal, fallback audio and reapproval |
+| `python3 scripts/test-fleet-tools.py` | Local fixtures for enrollment tooling, counters, media, certificates and simulated rollout rollback |
 | `scripts/e2e-playlists.sh` | Playlist management and streaming through real mounts |
+| `PLAYOUT_CROSSFADE_MS=500 PLAYOUT_NORMALIZE=1 scripts/e2e-playlists.sh` | Decoded live overlap with FFmpeg supporting `-readrate_initial_burst` |
 | `scripts/test-console.sh` | Console backend tests, frontend tests and production build |
 | `scripts/e2e-console.sh` | Console authentication and API behavior against a running station |
 
@@ -109,8 +151,10 @@ apps/ice/                the core: Icecast 2.4.4, and nothing else
 apps/ice_ext/            station-only features; depends on ice, never the reverse
   src/ice_cluster*.erl   the cluster (see docs/adr/0001-...)
 apps/playout/            source client for directories and playlists
-console/backend/         authenticated FastAPI service
-console/frontend/        React operator interface
+console/backend/         FastAPI service for private operations and public radio data
+console/frontend/        React Console, Station Radio and optional 3D studio
+deploy/                  Compose, distribution, fleet and upgrade runbooks
+scripts/                 agent, fleet tooling and release rehearsals
 ROADMAP.md               release goals and verification criteria
 docs/design.md           the design
 docs/superpowers/plans/  implementation plans, one file per plan
@@ -141,8 +185,10 @@ docs/superpowers/plans/  implementation plans, one file per plan
   speak the protocol, assert on bytes). Unit tests of pure helpers are fine
   but never a substitute.
 - Tests own their sockets and temp dirs; `with_station/2` cleans up.
-- Distribution tests boot **two nodes** in one VM via `peer:start/1` or
-  named-process registries; never a real remote host.
+- Distribution tests use two local nodes via `peer:start/1` or named-process
+  registries. Release rehearsals use isolated processes on loopback. Use
+  generated audio and test-owned credentials. Keep production nodes,
+  external notification providers and real media out of the suite.
 
 ### A test must fail if the behaviour stops
 

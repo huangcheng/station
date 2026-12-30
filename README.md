@@ -12,6 +12,7 @@ and the Icecast 2.4.4 source define the wire behavior.
 
 [Run Station](#run) · [Connect a source](#connect-a-source) ·
 [Listen](#listen-and-inspect) · [Operator console](console/README.md) ·
+[Deploy a fleet](#deploy-a-fleet) · [Maintain a fleet](#maintain-a-fleet) ·
 [Clustering](#cluster) · [Roadmap](ROADMAP.md)
 
 ## Roadmap
@@ -56,9 +57,10 @@ capabilities already exist, including [playlists](#playlists) and
 
 ## Requirements
 
-- Erlang/OTP 27 or newer
+- Erlang/OTP 27 for the server and release checks
 - rebar3
-- `ffmpeg` only to try a real source
+- FFmpeg and FFprobe for playout, audio probes and generated-audio tests
+- OpenSSL for TLS tests, Python 3 and curl for the release checks
 
 The Erlang server has no third-party package dependencies. The optional
 [console](console/README.md) has its own frontend and backend toolchains.
@@ -81,6 +83,7 @@ for implementation details and contribution guidelines.
 
 ```bash
 rebar3 compile
+epmd -address 127.0.0.1 -daemon  # local distribution tests on a fresh host
 rebar3 eunit          # wire-level suite: real sockets, test-owned sources
 rebar3 xref
 rebar3 as prod release   # station: the core and the extensions
@@ -93,6 +96,9 @@ scripts/e2e-playlists.sh # one release process: the playlists API, two mounts, l
 names and checks the cluster from the outside: a real source on one node, a
 listener on the other, stats agreement, and a fallback that exists only in
 the source node's config. It needs `ffmpeg` and `curl`.
+
+With `uv` and OpenSSL installed, run `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh`
+to exercise enrollment, drain, removal and audio recovery over a local TLS cluster.
 
 `scripts/e2e-playlists.sh` boots one copy of the release with a
 `<playlists>` element and drives what a dashboard would: it creates two
@@ -191,9 +197,8 @@ the refusals and the Docker caveat are in [`deploy/UPGRADES.md`](deploy/UPGRADES
 `playout` is a separate application (`apps/playout`) and a separate source
 client: it watches a directory of music files, zip albums included, and
 pushes one continuous MP3 stream into the server as an ordinary `SOURCE`.
-The core does not know it exists; a release without `playout` is a plain
-Icecast server, and a mount from `playout` is replicated across a cluster
-like any other.
+The core treats it like any other source. Peers can serve the live mount
+while its source is available.
 
 ```bash
 PLAYOUT_DIR="$HOME/Music" \
@@ -215,6 +220,8 @@ come from the environment of the node's process; a node without
 | `PLAYOUT_PASSWORD` | — (required) | the source password |
 | `PLAYOUT_ADMIN_PASSWORD` | — (required for titles) | admin password, for `/admin/metadata` title updates |
 | `PLAYOUT_BITRATE` | `192` | MP3 bitrate, kbps |
+| `PLAYOUT_CROSSFADE_MS` | `0` | Overlap adjacent tracks by up to 2000 ms. Requires FFmpeg with `-readrate_initial_burst`. |
+| `PLAYOUT_NORMALIZE` | `0` | Set to `1` for dynamic normalization. This adds processing delay. |
 | `PLAYOUT_ORDER` | `sorted` | `sorted` (albums in directory order) or `shuffle` (whole albums shuffled each pass) |
 | `PLAYOUT_SCAN_MS` | `5000` | directory poll interval |
 | `PLAYOUT_NAME` | `playout` | `ice-name` |
@@ -246,9 +253,9 @@ reconnects.
 `playout` streams one directory on one mount. Playlists build on it: a
 library that spans several roots, selectors over the library's tags, and
 one mount per playlist. Each playlist is its own `playout` instance,
-pushing its own `SOURCE` into the server; the core does not know any of
-this exists, and a playlist's mount is replicated across a cluster like
-any other.
+pushing its own `SOURCE` into the server. Peers can serve that mount.
+The playlist and its media stay on the origin unless you separately
+[stage a library and mirror its selectors](deploy/FLEET.md#automation-and-standby-media).
 
 It is a station-only feature, enabled by a `<playlists>` element in
 `icecast.xml`:
@@ -335,6 +342,184 @@ mount's death does). Playlists are kept in `<dir>` and survive a restart.
 
 `deploy/README.md` has the reverse-proxy setup for reaching the API from
 another host.
+
+## Deploy a fleet
+
+Start with one **gateway** serving listeners and one **Console** managing
+it. Add an **origin** to host sources, an **edge** to serve listeners, or
+a **hybrid** to do both. A single gateway can run on its own. Adding a
+peer gives listeners another way to reach a source. For failover, run a
+second source on a different mount.
+
+### Start the gateway and Console
+
+This example uses a fresh Linux host with Docker Compose supporting `up --wait`,
+Caddy and DNS for `radio.example.com`. Run the setup as an administrator
+from a clean checkout at `/srv/station/source`. Keep the runtime files
+one level above the checkout so credentials stay out of git and image
+builds. For an existing installation, use [the maintenance procedure](#maintain-a-fleet).
+
+1. Copy the [Compose template](deploy/docker-compose.yml) and
+   [gateway XML](deploy/icecast.xml) into the runtime directory. Point
+   both image builds at the checkout. These commands are for a new stack.
+
+   ```sh
+   cd /srv/station/source
+   sed 's|^      context: \.\.$|      context: ./source|' deploy/docker-compose.yml > ../compose.yaml
+   cp -R deploy/web ../web
+   install -d -o 10001 -g 10001 ../log
+   install -m 0600 -o 10001 -g 10001 deploy/icecast.xml ../icecast.xml
+   cd /srv/station
+   ```
+
+2. Create a private `.env` with mode `0600`. Set `STATION_HOSTNAME`,
+   `STATION_SOURCE_PASSWORD`, `STATION_ADMIN_PASSWORD`, `STATION_SESSION_SECRET`
+   and `STATION_CLUSTER_COOKIE`. Generate each secret separately with
+   `openssl rand -hex 32`. All peers need the same distribution cookie.
+   In `icecast.xml`, set the hostname and replace **both** password
+   placeholders with the corresponding values. Compose does not render XML.
+   Keep the rendered file owned by UID 10001 with mode `0600`. Provide
+   readable media at `/var/lib/radio/music` for the sample `/stream` broadcast.
+
+3. Prepare the two external Docker resources, then start just the gateway
+   and Console. The template also defines a separate `station-b` service.
+   An unqualified `docker compose up` starts it too.
+
+   ```sh
+   docker network inspect caddy-net >/dev/null 2>&1 || docker network create caddy-net
+   docker volume create station_playlists_fleet
+   docker compose config --quiet
+   docker compose build station console
+   docker compose up -d --no-build --wait station console
+   docker compose ps
+   ```
+
+4. Attach Caddy to `caddy-net` and apply the [shared-host HTTPS routes](deploy/README.md#routing-when-the-console-shares-the-stations-hostname).
+   Console serves `/`, `/console/*`, `/api/*`, `/listen/*`, `/availability`
+   and the player assets. Station serves `/status` and the audio mounts.
+   Keep the management API private. Run one Console worker with persistent
+   SQLite storage. The sample mounts it at `/srv/state`.
+
+### Add a managed node
+
+1. Give the node a stable, resolvable `STATION_NODE_NAME` such as
+   `edge@east`, its own XML and its own persistent playlists directory.
+   Mnesia records the exact node name. Set `STATION_MANAGED_ROLE` to
+   `origin`, `edge` or `hybrid` before boot. Leave the gateway unmanaged
+   and leave `PLAYOUT_DIR` unset on a listener-only edge.
+2. Configure a [bootstrap peer](#cluster) and the shared cookie. For
+   [distribution over public IPs](deploy/README.md#distribution-over-public-ips),
+   set `STATION_DIST_TLS_DIR` to the mounted directory containing
+   `ca.pem`, `node.pem` and `node.key`. Use mutual TLS with a certificate
+   per node and the same fixed `STATION_DIST_PORT` on every peer.
+   Restrict that port to the intended
+   peer IPs in both the host firewall and cloud security groups. Keep
+   EPMD and the management API off the public network.
+3. Start the managed release in isolation. For a same-host rehearsal,
+   the sample `station-b` service uses `station-b@station-b` and port
+   `9101`. Copy [its XML](deploy/icecast-b.xml) to `/srv/station/icecast-b.xml`,
+   set the hostname, passwords and library root, and use the same file
+   permissions as the gateway. Create `log-b` writable by UID 10001.
+   Set `STATION_MANAGED_ROLE=edge` in `.env` and run
+   `docker compose up -d --no-build --wait station-b` from `/srv/station`.
+   This service only joins the internal Docker network. A public edge
+   also needs an HTTPS route serving its mounts.
+4. Sign in to Console and choose **System → Cluster → Invite node**.
+   Enter the exact name and role. The single-use invitation expires in
+   15 minutes. On a Linux node with systemd, store its local admin password
+   in root-owned `/etc/station-agent/admin` with mode `0600`. Run the
+   [installer](deploy/FLEET.md#enroll-and-inspect) from the matching checkout
+   as root. Use the node's loopback API port and enter the invitation at
+   the prompt. Omit `--apply` to preview the unit.
+
+   ```sh
+   cd /srv/station/source
+   python3 scripts/install-agent.py https://radio.example.com --port 9101 --apply
+   systemctl is-active station-agent
+   ```
+
+5. Verify the pending identity with the node operator, then **Approve**.
+   Check the heartbeat in **Fleet**, peer connection in **Cluster** and
+   mount owners in **Network**. To direct new listeners to a public edge,
+   set its capacity and region, add its HTTPS origin to `CONSOLE_PUBLIC_EDGES`
+   and [publish a channel in Routing](deploy/FLEET.md#routing-and-live-programming).
+   A channel named `fm` has the player URL `/listen/~fm`.
+
+### Verify the deployment
+
+```sh
+base=https://radio.example.com
+curl -fsS "$base/api/health"
+curl -fsS "$base/status-json.xsl"
+curl -fsSI "$base/stream"
+```
+
+Expect healthy containers, the intended mounts and an audio content type.
+Listen through the gateway and each public edge. Check for audible content,
+the correct title and a listener count change. A silent source can still
+return HTTP 200. Test fallback with generated audio in a rehearsal environment.
+
+## Maintain a fleet
+
+| Operator task | Where to look and what to do |
+| --- | --- |
+| Check a node | **System → Fleet** shows heartbeat age, reported peers, traffic and certificate expiry when configured. Compare with the gateway's **Network** view. A missing reading is unknown. |
+| Investigate an outage | **Observe → Operations** shows incidents and channel switches. Configure [audio probes and alerts](deploy/FLEET.md#monitoring) explicitly. Each probe consumes a listener slot. Without probes, `/availability` reports gateway checks alone. |
+| Investigate lost membership | Check `systemctl status station-agent`, local API reachability and HTTPS access to Console. Agents renew every five seconds. After 20 seconds without a grant, a managed node disconnects peers and closes local listeners. A Console outage can trigger this across the fleet. |
+| Check a broadcast | Confirm the mount owner in **Network** and the channel selection in **Routing**. A routed player may reconnect during a switch. Direct listeners rely on the source mount's Icecast fallback chain. |
+
+### Update or roll back one node
+
+1. Record the running image and configuration. Back up [Console SQLite](deploy/README.md#restore-a-console-backup),
+   each node's playlists directory (including `station-removed.json`),
+   media and private configuration separately. Preserve the old image.
+   Review [upgrade compatibility](deploy/UPGRADES.md) before changing versions.
+2. Set a timed **Maintenance** window in Fleet to exclude an edge from new
+   routed traffic and mute its node alerts. Use **Drain** in Cluster on an
+   edge or hybrid and wait for a fresh zero local listener count. Move
+   sources serving remote listeners before stopping an origin or hybrid.
+3. Replace one service at a time. For the sample stack, build from the
+   chosen revision and recreate only the target service. For example,
+   after preserving the old gateway image under a rollback tag, run
+
+   ```sh
+   cd /srv/station
+   docker compose build station
+   docker compose up -d --no-deps --no-build --wait station
+   docker compose logs --tail 50 station
+   ```
+
+   The sample edge shares the gateway image. Recreate `station-b` separately
+   only if you run that edge. Update Console and the agent script from the
+   matching revision, preserving agent credentials.
+4. Verify the image, heartbeat, owners and audio through a serving peer.
+   **Resume** the node, check direct playback and end maintenance before
+   moving on. If verification fails, keep traffic away, restore the previous
+   compatible image and configuration, and repeat the checks.
+
+For digest-pinned images, follow the [rolling update guide](deploy/FLEET.md#controlled-changes).
+From the checkout, preview the private inventory with
+`python3 scripts/fleet-rollout.py /srv/station/inventory.json`. Use `--check`
+for remote preflight and `--apply` after moving traffic and setting
+`maintenance_confirmed`. A failed health check triggers a rollback attempt
+on that service and stops the sequence. Include the generated
+`-f station-SERVICE.image.json` after the base Compose file on later invocations.
+
+When restoring Console, review grants, revocations and enabled schedules
+before reconnecting agents. A database backup can restore an old grant.
+For certificate renewal, [validate the replacement](deploy/FLEET.md#controlled-changes)
+before switching it on a drained node. Verify the peer link after restart.
+
+### Retire a node
+
+**Revoked** describes the agent credential. **Connected** describes a live
+Erlang link. Both can be true. After moving traffic and sources, use
+**System → Cluster → Remove node**, confirm the exact name and check
+**Recent activity** and **Network**. For [permanent removal](deploy/README.md#removing-a-node),
+stop the service and agent on the host, remove bootstrap entries and any
+Compose service that could restart it, and withdraw network and certificate
+access. Verify the peer stays absent after the next renewal and reconnect
+attempt. Removing a record leaves host files and media in place.
 
 ## Cluster
 
