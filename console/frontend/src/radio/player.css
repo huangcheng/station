@@ -182,8 +182,8 @@
 
 /* Channel directory */
 .radio-directory { margin: 1.25rem 0 .6rem; flex-wrap: wrap; }
-.radio-list h2 { font-size: 1.5rem; font-weight: 600; letter-spacing: -.04em; }
-.radio-list h2 span { margin-left: .2rem; font: 1rem var(--font-mono); color: var(--muted-foreground); }
+.radio-directory h2 { font-size: 1.5rem; font-weight: 600; letter-spacing: -.04em; }
+.radio-directory h2 span { margin-left: .2rem; font: 1rem var(--font-mono); color: var(--muted-foreground); }
 .radio-timer, .radio-options { font-size: .85rem; }
 .radio-timer select {
   appearance: none;
@@ -227,10 +227,49 @@
 .radio-guide summary::-webkit-details-marker { display: none; }
 .radio-guide summary svg:last-child { margin-left: auto; }
 .radio-guide[open] summary svg:last-child { transform: rotate(180deg); }
-.radio-guide h2 { font-size: 1.1rem; margin-block: .5rem; }
+.radio-guide h2 { font-size: 1.1rem; font-weight: 600; letter-spacing: -.025em; margin-block: .5rem; }
 .radio-list p { font-size: .9rem; margin-bottom: .75rem; }
 .radio-options { flex-wrap: wrap; margin-top: .75rem; gap: 1rem; }
 .radio-options select { background: var(--card); padding: .5rem; border: 1px solid var(--border); }
+
+/* Personal listening history and the station's broadcast log. */
+.radio-history .radio-directory button { color: var(--muted-foreground); font-size: .85rem; }
+.radio-history button:hover { color: var(--tuned); }
+.radio-tracks { border-top: 1px solid var(--border); }
+.radio-history .radio-tracks { border-bottom: 1px solid var(--border); }
+.radio-tracks li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) minmax(0, 20%) auto;
+  align-items: center;
+  column-gap: .5rem;
+  min-height: 3.5rem;
+  padding: .7rem 1rem .7rem .6rem;
+}
+.radio-tracks li + li { border-top: 1px solid var(--border); }
+.radio-record {
+  justify-self: center;
+  width: 1.85rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--ink) 5%, var(--peach) 6% 29%, transparent 30%),
+    repeating-radial-gradient(circle, transparent 0 2px, #ffffff20 2px 3px),
+    conic-gradient(from 55deg, #183032, #53716e 15%, #183032 32% 50%, #53716e 65%, #183032 82%);
+  box-shadow: inset 0 0 0 1px #ffffff26;
+}
+.radio-track-title { font-size: .94rem; font-weight: 500; }
+.radio-track-title:last-child { grid-column: 2 / -1; }
+.radio-track-title:has(+ time) { grid-column: 2 / 4; }
+.radio-track-channel, .radio-tracks time { font-size: .84rem; color: var(--muted-foreground); }
+.radio-tracks time {
+  grid-column: 4;
+  display: flex;
+  gap: .65rem;
+  justify-content: end;
+  min-width: 10.5rem;
+  font: .8rem var(--font-mono);
+  white-space: nowrap;
+}
 
 @media (max-width: 920px) {
   .radio-panel { width: 62%; padding-inline: 1.5rem; }
@@ -275,7 +314,25 @@
   .radio-controls .radio-listen { width: 6.6rem; min-height: 44px; }
   .radio-volume { margin-left: auto; }
   .radio-directory { margin: .75rem 0 .35rem; }
-  .radio-list h2 { font-size: 1.25rem; }
+  .radio-directory h2 { font-size: 1.25rem; }
+  .radio-history .radio-directory button { font-size: .8rem; gap: .35rem; }
+  .radio-tracks li {
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    padding: .75rem .25rem;
+    gap: .15rem .65rem;
+  }
+  .radio-record { grid-row: 1 / 3; width: 1.65rem; }
+  .radio-tracks .radio-track-title { grid-column: 2; font-size: .9rem; }
+  .radio-track-title:last-child { grid-column: 2 / -1; }
+  .radio-track-channel { grid-column: 2; font-size: .8rem; }
+  .radio-tracks time {
+    grid-area: 1 / 3 / 3;
+    flex-direction: column;
+    min-width: 0;
+    gap: .15rem;
+    font-size: .73rem;
+    text-align: right;
+  }
   .radio-timer { gap: .25rem; font-size: .8rem; }
   .radio-timer svg:last-child { margin-left: -1.25rem; }
   .radio-list article { grid-template-columns: minmax(0, 1fr) 44px 44px; padding-right: 0; }

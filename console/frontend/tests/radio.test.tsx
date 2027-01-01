@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router"
 import { routeTree } from "../src/routeTree.gen"
@@ -65,9 +65,21 @@ it("plays without a session or WebGL and closes the old stream on a channel swit
   const user = userEvent.setup()
   await screen.findByRole("heading", { name: "Evening" })
   expect(opened).toEqual([])
+  expect(screen.queryByRole("region", { name: /Recently heard/ })).toBeNull()
   await user.click(screen.getByRole("button", { name: "Listen" }))
   await user.click(screen.getByRole("button", { name: /city Morning/ }))
   expect(opened).toEqual([location.origin + "/bay", location.origin + "/city"])
+  expect(closed).toEqual([location.origin + "/bay"])
+  const heard = within(await screen.findByRole("region", { name: "Recently heard 2" }))
+  const [latest, previous] = heard.getAllByRole("listitem")
+  expect(within(latest).getByText("Morning")).toBeVisible()
+  expect(within(latest).getByText("city")).toBeVisible()
+  expect(within(previous).getByText("Evening")).toBeVisible()
+  expect(within(previous).getByText("bay")).toBeVisible()
+  expect(heard.getAllByRole("time")).toHaveLength(2)
+  await user.click(heard.getByRole("button", { name: "Clear history" }))
+  expect(screen.queryByRole("region", { name: /Recently heard/ })).toBeNull()
+  expect(localStorage.getItem("radio-history")).toBe("[]")
   expect(closed).toEqual([location.origin + "/bay"])
   await user.click(screen.getByText("Open 3D studio"))
   await screen.findByText("3D unavailable")
@@ -77,6 +89,31 @@ it("plays without a session or WebGL and closes the old stream on a channel swit
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(fetcher).toHaveBeenCalledWith("/api/channels", expect.objectContaining({ credentials: "omit" }))
   expect(fetcher).toHaveBeenCalledWith("/status-json.xsl", expect.objectContaining({ credentials: "omit" }))
+})
+
+it("keeps old saved titles without inventing details or mixing in the station log", async () => {
+  localStorage.setItem("radio-history", JSON.stringify(["Earlier title", null, { title: 2 }]))
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/channels") return Response.json([])
+    if (url === "/api/radio/city") {
+      return Response.json({
+        date: "Friday",
+        timezone: "UTC",
+        programs: [],
+        recent: [{ title: "Broadcast only", at: 1700000000 }],
+      })
+    }
+    return Response.json({ icestats: { source: { mount: "/city", title: "Morning" } } })
+  })
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: ["/"] }) })
+  render(<RouterProvider router={router} />)
+  const history = within(await screen.findByRole("region", { name: "Recently heard 1" }))
+  expect(history.getByRole("listitem")).toHaveTextContent(/^Earlier title$/)
+  expect(history.queryByRole("time")).toBeNull()
+  await userEvent.click(await screen.findByText(/Program guide/))
+  expect(await screen.findByText("Broadcast only")).toBeVisible()
+  expect(history.queryByText("Broadcast only")).toBeNull()
+  expect(screen.getByRole("time")).toHaveAttribute("datetime", "2023-11-14T22:13:20.000Z")
 })
 
 it("steps through live channels only, without auto-playing, and restores the previous volume", async () => {

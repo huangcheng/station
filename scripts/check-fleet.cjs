@@ -191,7 +191,13 @@ async function run() {
       assert.deepEqual(requests, ["?region=East"])
       chosen = "/night"
       await page.getByRole("heading", { name: "Second tone" }).waitFor()
-      await page.waitForFunction(() => JSON.parse(localStorage.getItem("radio-history"))[0] === "Second tone")
+      await page.waitForFunction(() => {
+        const latest = JSON.parse(localStorage.getItem("radio-history"))[0]
+        return latest?.title === "Second tone" && latest.channel === "City FM"
+      })
+      const heard = page.getByRole("region", { name: /Recently heard/ })
+      assert.deepEqual(await heard.locator(".radio-track-title").allTextContents(), ["Second tone", "First tone"])
+      assert.equal(await heard.locator("time").count(), 2)
       await page.getByText("Listening", { exact: true }).first().waitFor()
       assert.equal(requests.length, 2)
       assert.deepEqual(served, ["/city", "/night"])

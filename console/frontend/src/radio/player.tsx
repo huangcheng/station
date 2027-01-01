@@ -23,6 +23,7 @@ import { useStudioScene } from "@/studio/use-studio-scene"
 import type { SceneChannel } from "@/studio/scene"
 import { usePublicStreams } from "@/hooks/use-public-streams"
 import { Landscape } from "./landscape"
+import { RecentlyHeard, RecentTracks } from "./recent-tracks"
 import "./player.css"
 
 type Published = { name: string; label: string; mount: string | null; regions?: string[]; artwork?: string }
@@ -84,7 +85,6 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
   useEffect(() => select(initialMount), [initialMount])
   const [favorites, setFavorites] = useState(() => readList("radio-favorites"))
   const [studio, setStudio] = useState(false)
-  const [history, setHistory] = useState<string[]>(() => readList("radio-history"))
   const [deadline, setDeadline] = useState(0)
   const [region, setRegion] = useState(() => {
     try {
@@ -171,13 +171,6 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
     }
   }, [deadline, player.stop])
   useEffect(() => {
-    try {
-      localStorage.setItem("radio-history", JSON.stringify(history))
-    } catch {
-      /* Session only */
-    }
-  }, [history])
-  useEffect(() => {
     if (!("mediaSession" in navigator) || !current || !selected) return
     const session = navigator.mediaSession
     if (typeof MediaMetadata !== "undefined")
@@ -217,11 +210,6 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
       installed.forEach((action) => session.setActionHandler(action, null))
     }
   })
-  useEffect(() => {
-    if (title && player.status === "listening") {
-      setHistory((old) => [title, ...old.filter((item) => item !== title)].slice(0, 6))
-    }
-  }, [title, player.status])
   function favorite(path: string) {
     const next = favorites.includes(path) ? favorites.filter((m) => m !== path) : [...favorites, path]
     setFavorites(next)
@@ -487,20 +475,11 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
           </article>
         ))}
         {current && <Guide key={current.mount} name={current.source?.slice(1) ?? current.name} />}
-        {history.length > 0 && (
-          <>
-            <div className="radio-directory">
-              <h2>Recently heard</h2>
-              <button className="text-sm text-link" onClick={() => setHistory([])}>
-                Clear history
-              </button>
-            </div>
-            {history.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </>
-        )}
       </section>
+      <RecentlyHeard
+        title={player.status === "listening" && !offline ? title : undefined}
+        channel={current?.name}
+      />
     </main>
   )
 }
@@ -623,12 +602,12 @@ function Guide({ name }: { name: string }) {
               {p.start} · {p.label}
             </p>
           ))}
-          {!!data.recent.length && <h2>Recently on air · your time</h2>}
-          {data.recent.map((r) => (
-            <p key={r.at}>
-              {new Date(r.at * 1000).toLocaleTimeString()} · {r.title}
-            </p>
-          ))}
+          {!!data.recent.length && (
+            <>
+              <h2>Recently on air · your time</h2>
+              <RecentTracks tracks={data.recent} />
+            </>
+          )}
         </>
       )}
     </details>
