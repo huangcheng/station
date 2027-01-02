@@ -165,6 +165,28 @@
   font-weight: 500;
 }
 .console-compact a[aria-current="page"] { background: var(--sidebar-accent); color: var(--foreground); }
+/* Section links stay next to the tools for the current task. */
+.console-view-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.console-view-tools:empty { display: none; }
+.console-tabs { display: flex; gap: 16px; max-width: 100%; flex-wrap: wrap; }
+.console-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  border-bottom: 2px solid transparent;
+}
+.console-tabs a:hover { color: var(--foreground); }
+.console-tabs a[aria-current="page"] { color: var(--link); border-color: currentColor; }
+.console-bar h1 { padding-block: 8px; }
+@media (max-width: 480px) {
+  .console-bar h1 { font-size: 16px; }
+  .console-bar time { flex: none; font-size: 12px; }
+  .console-bar h1 { padding-left: 8px; }
+  .console-segments [data-slot="button"] { padding-inline: 8px; }
+}
 #main-content {
   container: console / inline-size;
   scroll-margin-top: 112px;
@@ -188,7 +210,6 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.console-metrics:has(> :nth-child(5)) { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0,1.35fr); }
 .console-metrics > div {
   container-type: inline-size;
   display: flex;
@@ -256,18 +277,10 @@
 .channel-strip h2 a:hover { color: var(--link); }
 .channel-strip [data-size="icon-xs"] { width: 28px; height: 28px; }
 .channel-strip [data-size="icon-xs"]::after { inset: 0; }
-@container console (max-width: 840px) {
-  .console-metrics:has(> :nth-child(5)) { grid-template-columns: repeat(6, minmax(0,1fr)); }
-  .console-metrics:has(> :nth-child(5)) > div { grid-column: span 2; }
-  .console-metrics:has(> :nth-child(5)) > div:nth-child(n+4) { grid-column: span 3; }
-}
 @container console (max-width: 720px) {
   .console-split { grid-template-columns: 1fr; }
   .console-metrics > div { padding: 12px; border-radius: 12px; }
   .console-panel:not(.console-rows,.console-strips) { padding: 16px; }
-}
-@container console (min-width: 841px) and (max-width: 1000px) {
-  .console-metrics:has(> :nth-child(5)) dd { font-size: 30px; }
 }
 @container console (max-width: 600px) {
   .console-metrics dd { font-size: 30px; }

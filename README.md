@@ -22,7 +22,12 @@ the library, logs and broadcasts. **Station Radio** is the public
 player at `/`, with an optional 3D broadcast studio. Listening and
 station administration have different permissions.
 
-Use **System → Cluster** at `/console/cluster` to inspect connections and
+Open **Status** (`/console#status`) on your Console host to see every
+channel. **Playlists → Programming** lets you preview a day of selections
+before saving. Use **Library → Maintenance** for file recovery and
+**Operations → Logs** to review recent Console actions.
+
+Use **Fleet → Cluster** at `/console/cluster` to inspect connections and
 [manage origins, listener edges and hybrid nodes](deploy/README.md#managed-cluster-nodes).
 Enrollment is optional. Existing peers remain visible without an agent.
 
@@ -49,6 +54,10 @@ weekly schedules, public labels and offline program rendering.
 | v0.8 | Verify the optional studio on mobile and desktop. |
 | v0.9 | Measure compatibility and sustained load. |
 | v1.0 | Publish compatibility results, capacity measurements and tested recovery procedures. |
+
+The [v0.4–v1.0 verification report](docs/superpowers/plans/2027-01-02-release-evidence.md)
+includes a recovery matrix, tests with 64 listeners on each release
+variant and the checks still required before promotion.
 
 See the [implementation checklist](docs/superpowers/plans/2026-12-29-station-platform.md) for current limits and remaining work.
 The [full roadmap](ROADMAP.md) describes how to verify each goal. Some
@@ -424,7 +433,7 @@ builds. For an existing installation, use [the maintenance procedure](#maintain-
    `docker compose up -d --no-build --wait station-b` from `/srv/station`.
    This service only joins the internal Docker network. A public edge
    also needs an HTTPS route serving its mounts.
-4. Sign in to Console and choose **System → Cluster → Invite node**.
+4. Sign in to Console and choose **Fleet → Cluster → Invite node**.
    Enter the exact name and role. The single-use invitation expires in
    15 minutes. On a Linux node with systemd, store its local admin password
    in root-owned `/etc/station-agent/admin` with mode `0600`. Run the
@@ -463,8 +472,8 @@ return HTTP 200. Test fallback with generated audio in a rehearsal environment.
 
 | Operator task | Where to look and what to do |
 | --- | --- |
-| Check a node | **System → Fleet** shows heartbeat age, reported peers, traffic and certificate expiry when configured. Compare with the gateway's **Network** view. A missing reading is unknown. |
-| Investigate an outage | **Observe → Operations** shows incidents and channel switches. Configure [audio probes and alerts](deploy/FLEET.md#monitoring) explicitly. Each probe consumes a listener slot. Without probes, `/availability` reports gateway checks alone. |
+| Check a node | **Fleet** shows heartbeat age, reported peers, traffic and certificate expiry when configured. Compare with the gateway's **Network** view. A missing reading is unknown. |
+| Investigate an outage | **Operations** shows incidents and channel switches. Configure [audio probes and alerts](deploy/FLEET.md#monitoring) explicitly. Each probe consumes a listener slot. Without probes, `/availability` reports gateway checks alone. |
 | Investigate lost membership | Check `systemctl status station-agent`, local API reachability and HTTPS access to Console. Agents renew every five seconds. After 20 seconds without a grant, a managed node disconnects peers and closes local listeners. A Console outage can trigger this across the fleet. |
 | Check a broadcast | Confirm the mount owner in **Network** and the channel selection in **Routing**. A routed player may reconnect during a switch. Direct listeners rely on the source mount's Icecast fallback chain. |
 
@@ -514,7 +523,7 @@ before switching it on a drained node. Verify the peer link after restart.
 
 **Revoked** describes the agent credential. **Connected** describes a live
 Erlang link. Both can be true. After moving traffic and sources, use
-**System → Cluster → Remove node**, confirm the exact name and check
+**Fleet → Cluster → Remove node**, confirm the exact name and check
 **Recent activity** and **Network**. For [permanent removal](deploy/README.md#removing-a-node),
 stop the service and agent on the host, remove bootstrap entries and any
 Compose service that could restart it, and withdraw network and certificate
@@ -539,7 +548,7 @@ interface reachable by its peers. Nodes must share the Erlang cookie.
 Follow the [second-node guide](deploy/README.md#a-second-node) to configure
 the release. A node without `<cluster>` initiates no peer connections.
 
-Operators can invite, approve, drain and remove nodes under **System →
+Operators can invite, approve, drain and remove nodes under **Fleet →
 Cluster** in Station Console. [Removing a node](deploy/README.md#removing-a-node)
 disconnects it from the gateway and stops reconnect attempts. Retiring
 the host and withdrawing network access are separate steps.

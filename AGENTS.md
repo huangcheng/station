@@ -132,6 +132,8 @@ use what OTP is good at, not simulate a single-threaded C server.
 | `rebar3 as prod release` | Release builds: the core and the extensions |
 | `rebar3 as core release` | The core alone builds and is a complete Icecast server |
 | `scripts/e2e-cluster.sh` | Cross-node audio, statistics and fallback in two release processes |
+| `STATION_TEST_RECOVERY=1 scripts/e2e-cluster.sh` | Existing sockets, distribution loss, abrupt exit and recovery on disposable loopback nodes |
+| `python3 scripts/check-capacity.py --listeners 64 --seconds 300` | Generated MP3 load and a decoded capture per assembled core and prod release |
 | `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh` | Managed membership, TLS, drain, removal, fallback audio and reapproval |
 | `python3 scripts/test-fleet-tools.py` | Local fixtures for enrollment tooling, counters, media, certificates and simulated rollout rollback |
 | `scripts/e2e-playlists.sh` | Playlist management and streaming through real mounts |
@@ -171,6 +173,9 @@ docs/superpowers/plans/  implementation plans, one file per plan
 - Config keys: hyphenated XML tags become underscore atoms (`queue_size`,
   `mp3_metadata_interval`). Attributes (`type`, `name`, `value`) are read
   from attributes; child elements of the same name are tolerated.
+- Use Grok and Pi for independent test and verification reviews with
+  sanitized fixture descriptions. Keep credentials, host details, private
+  content and unrestricted workspace access out of these reviews.
 - Every task ends with `rebar3 eunit` and `rebar3 xref` green. Run the suite
   at least three times before committing; a flaky test is a real race until
   proven otherwise.

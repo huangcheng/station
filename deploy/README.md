@@ -278,7 +278,7 @@ source or a configured fallback file.
 The [fleet runbook](FLEET.md) covers one-command agent setup, monitoring,
 programming, routing, standby preparation and deployment tools.
 
-Operators use **System → Cluster** at `/console/cluster`. Existing peers
+Operators use **Fleet → Cluster** at `/console/cluster`. Existing peers
 remain unmanaged. The new supervisor requires a fresh release install.
 Keep the Console gateway independent of the grant it issues.
 
@@ -330,7 +330,7 @@ listeners need a separately configured fallback to stay connected.
 
 #### Removing a node
 
-In **System → Cluster**, use **Cancel invitation** to invalidate an
+In **Fleet → Cluster**, use **Cancel invitation** to invalidate an
 unclaimed ticket. **Remove record** clears an invitation with no known
 peer. An unclaimed invitation can coexist with an independently configured
 peer. Canceling that invitation leaves its connection open.
@@ -493,7 +493,7 @@ worker per station. Back up the volume separately from playlists and media.
 The Network page shows a live view plus a 24-hour summary. Samples are taken
 about every 30 seconds even with the page closed. An unavailable sample
 contributes no listener count. The console keeps the last 10,000 mutation
-records and displays the newest 100 under Programming. Records contain the
+records and displays the newest 100 under **Operations → Logs → Recent console actions**. Records contain the
 account name, method, route, response status and timestamp. Direct station
 API calls bypass this console log.
 
@@ -519,14 +519,41 @@ field. The primary administrator uses `CONSOLE_ADMIN_TOTP`. Provision seeds
 out of band. Sign-in checks six-digit codes for the current 30-second window.
 Keep clocks synchronized. There is no enrollment or recovery-code UI.
 
-Restart after changing accounts. Removing an account rejects its cookies.
-Rotate `STATION_SESSION_SECRET` to end all sessions when changing passwords,
-enabling second factors, reusing names or restoring old session data. A
-logged-out session stays revoked when the same database is reopened.
+The first upgrade to account-bound sessions requires everyone to sign
+in again. With a persistent database, Console retains sessions for
+unchanged accounts across restarts. Without one, every restart ends all
+sessions. Agent credentials are separate.
+
+**Enroll or recover a named account**
+
+1. Verify the intended user and scope through your existing operator
+   process. Give a DJ only the playlist mounts they control. Confirm
+   another administrator can sign in before changing operator access.
+2. Create or update the account in the private configuration. For a lost
+   device replace both the password and the TOTP seed. Transfer the new
+   seed privately to the user's authenticator. Never put it in an issue,
+   command argument, browser URL or repository.
+3. Restart the single Console worker with the new configuration. Check
+   agent renewals before the lease deadline. A change to the password,
+   role, TOTP seed or mount assignment ends that account's prior sessions.
+   Reverting the change later does not reactivate them.
+4. Check the previous session is rejected and sign in with the new
+   credentials. Confirm the visible mounts and role. An observer sees
+   Network only. A DJ sees the assigned desk.
+5. To withdraw access, remove the entry and restart Console. When restoring
+   an old database, rotate `STATION_SESSION_SECRET` before serving requests
+   to invalidate sessions from the restored snapshot. The primary
+   administrator uses the station admin password and separate TOTP setting.
 
 ### Programming
 
-At `/console/programming`, edit the JSON for one existing playlist. Start
+At **Playlists → Programming** (`/console/programming`), use the weekly
+editor or edit the JSON for one existing playlist. **Preview 24 hours**
+checks the draft against the current library without saving it or changing
+playout. The first row is the active slot. The view resolves up to 12 slots
+and reports how many remain. An empty match leaves the previous selection
+and order in place. Set a slot’s optional `order` to `sorted` or `shuffle`,
+or omit it to retain the active order. Start
 with [the example](schedule.example.json). Each optional `weekly` key from
 `mon` to `sun` replaces that day's complete slot list. The last slot from
 the previous day remains active until the first local start time. The worker

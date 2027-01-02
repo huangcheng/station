@@ -21,9 +21,19 @@ jobs:
       - run: rebar3 xref
       - run: rebar3 as core release
       - run: rebar3 as prod release
-      - run: scripts/e2e-cluster.sh
+      - name: Measure both releases with generated MP3 listeners
+        run: |
+          set -o pipefail
+          python3 scripts/check-capacity.py --seconds 30 --listeners 32 --formats | tee capacity.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capacity-${{ github.sha }}
+          path: capacity.jsonl
+          if-no-files-found: error
+      - run: STATION_TEST_RECOVERY=1 scripts/e2e-cluster.sh
       - uses: astral-sh/setup-uv@v6
       - run: STATION_TEST_AGENT=1 scripts/e2e-cluster.sh
+      - run: scripts/e2e-console.sh
       - run: scripts/e2e-playlists.sh
       - name: Decode live playlist overlap when supported by FFmpeg
         run: |

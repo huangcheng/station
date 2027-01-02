@@ -1,6 +1,6 @@
 import { createContext, useCallback, useEffect, useContext, useMemo, useState, type ReactNode } from "react"
 import { Moon, Sun, type LucideIcon } from "lucide-react"
-import { AppSidebar, CompactNavigation, PageFinder, type NavGroup } from "@/components/navigation"
+import { AppSidebar, CompactNavigation, PageFinder, SectionLinks } from "@/components/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -106,12 +106,10 @@ export function Layout({
   children,
   title,
   actions,
-  group,
 }: {
   children: ReactNode
   title: string
   actions?: ReactNode
-  group: NavGroup
 }) {
   return (
     <SidebarProvider className="station-console">
@@ -134,9 +132,12 @@ export function Layout({
         <header className="console-top">
           <div className="console-bar">
             <SidebarTrigger />
-            <span className="mr-auto border-l pl-3 text-[13px] font-medium text-muted-foreground">
-              {group}
-            </span>
+            <h1
+              id="page-title"
+              className="mr-auto min-w-0 border-l pl-3 text-lg leading-tight font-semibold tracking-tight wrap-anywhere"
+            >
+              {title}
+            </h1>
             <PageFinder />
             <LocalClock />
             <ThemeToggle />
@@ -144,12 +145,10 @@ export function Layout({
           <CompactNavigation />
         </header>
         <div id="main-content" tabIndex={-1} className="mx-auto flex w-full min-w-0 flex-none flex-col gap-5">
-          <section className="flex flex-wrap items-center justify-between gap-3" aria-labelledby="page-title">
-            <h1 id="page-title" className="min-w-0 text-lg leading-tight font-semibold tracking-tight">
-              {title}
-            </h1>
-            {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
-          </section>
+          <div className="console-view-tools">
+            <SectionLinks />
+            {actions && <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
+          </div>
           {children}
         </div>
       </SidebarInset>

@@ -81,7 +81,6 @@ export function PlaylistEditor() {
   return (
     <Layout
       title={isNew ? "New playlist" : name}
-      group="Configure"
       actions={
         existing && (
           <AlertDialog>

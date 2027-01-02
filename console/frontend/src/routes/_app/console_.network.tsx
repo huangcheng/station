@@ -1,10 +1,9 @@
-import { Headphones, MemoryStick, RadioTower, Settings2 } from "lucide-react"
+import { Headphones, MemoryStick, RadioTower } from "lucide-react"
 import { SampleChart } from "@/components/sample-chart"
 import { Button } from "@/components/ui/button"
-import { createFileRoute, Link } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { Layout, Loading, ErrorFlash, Metrics } from "@/components/shell"
-import { useSession } from "@/session"
 import { useStationQuery } from "@/hooks/use-station-query"
 
 interface Snapshot {
@@ -17,7 +16,6 @@ interface Snapshot {
 export const Route = createFileRoute("/_app/console_/network")({ component: NetworkPage })
 
 function NetworkPage() {
-  const { observer, dj } = useSession()
   const { data, error } = useStationQuery<Snapshot>("/api/network", {
     intervalMs: 5000,
     pauseWhenHidden: true,
@@ -46,21 +44,7 @@ function NetworkPage() {
     ? history.data.map((r) => ({ at: r.at, value: r.listeners })).reverse()
     : []
   return (
-    <Layout
-      title="Network"
-      group="Observe"
-      actions={
-        !observer &&
-        !dj && (
-          <Button asChild>
-            <Link to="/console/cluster">
-              <Settings2 aria-hidden />
-              Manage cluster
-            </Link>
-          </Button>
-        )
-      }
-    >
+    <Layout title="Network">
       {error ? (
         <ErrorFlash message={error} />
       ) : !data ? (

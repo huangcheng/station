@@ -65,7 +65,14 @@ function connect(mount: string, volume: number, update: (status: MonitorState) =
       })
   }
   void audio.play().catch(failed)
+  const picker = (audio as HTMLAudioElement & { webkitShowPlaybackTargetPicker?: () => void })
+    .webkitShowPlaybackTargetPicker
   return {
+    chooseOutput: picker
+      ? () => picker.call(audio)
+      : audio.remote?.prompt
+        ? () => audio.remote.prompt()
+        : null,
     close,
     failed,
     position: () => audio.currentTime,
@@ -186,5 +193,6 @@ export function useMonitor(mount: string | null, radio = false) {
     if (listening) stop()
     else if (mount) tune(mount)
   }
-  return { listening, notice, status, toggle, level, volume, setVolume, tune, stop }
+  const chooseOutput = status === "listening" ? active.current?.chooseOutput : null
+  return { listening, notice, status, toggle, level, volume, setVolume, tune, stop, chooseOutput }
 }

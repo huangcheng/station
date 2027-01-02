@@ -15,11 +15,12 @@ export const Route = createFileRoute("/_app/logs")({ component: LogsPage })
 const REFRESH_MS = 2000
 const LEVELS = ["ALL", "INFO", "WARN", "ERROR", "DEBUG"] as const
 
-/** Observe › Logs: the station's error log, newest first. */
+/** Operations › Logs. The station's error log is newest first. */
 export function LogsPage() {
   const [q, setQ] = useState("")
   const [level, setLevel] = useState<(typeof LEVELS)[number]>("ALL")
 
+  const [expanded, setExpanded] = useState(false)
   const [paused, setPaused] = useState(false)
   const params = new URLSearchParams({ limit: "200" })
   if (q.trim()) params.set("q", q.trim())
@@ -33,10 +34,9 @@ export function LogsPage() {
   return (
     <Layout
       title="Logs"
-      group="Observe"
       actions={
         <Button variant="outline" disabled={!lines} onClick={() => setPaused(!paused)}>
-          {paused ? <Play /> : <Pause />} {paused ? "Resume updates" : "Pause updates"}
+          {paused ? <Play /> : <Pause />} {paused ? "Resume log" : "Pause log"}
         </Button>
       }
     >
@@ -74,6 +74,10 @@ export function LogsPage() {
           {paused ? "Paused" : "Latest 200"} · Newest first
         </span>
       </div>
+      <details className="console-panel" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary className="font-medium">Recent console actions</summary>
+        {expanded && <ConsoleActions />}
+      </details>
       {error && <ErrorFlash message={error} />}
       {!error && lines === null && <Loading />}
       {lines && lines.length === 0 && (
@@ -84,5 +88,30 @@ export function LogsPage() {
       )}
       {lines && lines.length > 0 && <LogTable lines={lines} />}
     </Layout>
+  )
+}
+
+function ConsoleActions() {
+  const changes = useStationQuery<
+    { id: number; actor: string; at: number; operation: string; status: number }[]
+  >("/api/changes", { intervalMs: 30000, pauseWhenHidden: true })
+  return (
+    <section>
+      {changes.error && <ErrorFlash message={changes.error} />}
+      {!changes.error && !changes.data && <Loading />}
+      {changes.data?.length === 0 && (
+        <p className="mt-2 text-sm text-muted-foreground">No actions recorded.</p>
+      )}
+      {changes.data?.map((r) => (
+        <div key={r.id} className="flex flex-wrap justify-between gap-3 border-b py-3 text-sm">
+          <span>
+            {new Date(r.at * 1000).toLocaleString()} · {r.actor}
+          </span>
+          <code className="break-all">
+            {r.operation} · {r.status}
+          </code>
+        </div>
+      ))}
+    </section>
   )
 }

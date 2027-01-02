@@ -20,7 +20,11 @@ type Rule = {
   revision: number
 }
 type Data = {
-  rules: (Rule & { reason: string; selected: string | null })[]
+  rules: (Rule & {
+    reason: string
+    selected: string | null
+    recovery?: { owner: string; target: string | null; reason: string } | null
+  })[]
   known: string[]
   online: boolean
   available: boolean
@@ -80,7 +84,6 @@ function Routing() {
   return (
     <Layout
       title="Routing"
-      group="Configure"
       actions={
         <Button
           onClick={() => {
@@ -147,6 +150,18 @@ function Routing() {
                       </div>
                     ))}
                   </dl>
+                  {data.online && item.enabled && item.recovery && (
+                    <p className="mt-3 text-sm">
+                      If sources on <code>{item.recovery.owner}</code> stop, new requests{" "}
+                      {item.recovery.target ? (
+                        <>
+                          can use <strong>{item.recovery.target}</strong> ({item.recovery.reason}).
+                        </>
+                      ) : (
+                        <span className="text-warning">have no independent source.</span>
+                      )}
+                    </p>
+                  )}
                   {item.live && (
                     <p className="mt-2 text-xs break-all">
                       {item.live} · {new Date(item.starts * 1000).toLocaleString()} –{" "}

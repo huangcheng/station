@@ -3,8 +3,9 @@
 Checked items describe code in this branch. Open items require implementation
 or release evidence. Keep the [release goals](../../../ROADMAP.md) and their
 existing numbers stable. Preserve the standalone Icecast core throughout.
-See the [fleet verification record](2026-12-30-fleet.md) for the latest
-local scenarios and the remaining deployment rehearsals.
+See the [fleet verification record](2026-12-30-fleet.md) for fleet
+scenarios and the [2027-01-02 verification report](2027-01-02-release-evidence.md)
+for the OTP 27 results, failure matrix and remaining release checks.
 
 ## 1. Public radio · v0.3
 
@@ -32,8 +33,11 @@ local scenarios and the remaining deployment rehearsals.
 - [x] Edit the week visually, avoid adjacent artists when possible at
   shuffled album boundaries and enable opt-in live normalization and
   crossfading. Give a connected DJ priority during a scheduled window.
-- [ ] Verify listener output at midnight, after restart and during a failed
-  scan. Measure the gap when a DJ window opens or closes.
+- [x] Preview 24 hours, select playback order by slot and decode changed
+  audio across an injected midnight with fresh timer processes.
+- [x] Decode the healthy playlist during a missing-root scan and a fresh
+  listener after release restart.
+- [ ] Measure the gap when a DJ window opens or closes.
 
 ## 3. Distributed broadcasting · v0.4
 
@@ -42,7 +46,9 @@ local scenarios and the remaining deployment rehearsals.
   check stale mount cleanup and decode fresh audio after rejoin.
 - [x] Verify cross-host delivery, listener counts, fallback and rejoin using
   [two isolated hosts](../../../deploy/README.md#test-across-two-hosts).
-- [ ] Exercise source loss, partition and abrupt node death separately.
+- [x] Exercise mount loss, distribution link drop, abrupt VM exit and
+  rejoin on loopback. Decode fallback on the original socket.
+- [ ] Exercise a sustained partition and abrupt loss on separate hosts.
   Record audio gaps, metadata, listener counts and stale owners on each node.
 - [x] Route new connections between distinct primary and standby mounts
   at a single gateway. Verify fallback and failback after reapproval.
@@ -57,8 +63,8 @@ local scenarios and the remaining deployment rehearsals.
 - [x] Persist up to 24 hours of network observations and summarize known counts.
   Detect silence and stalled playback separately on an active local monitor.
 - [x] Show host traffic, heartbeat history, maintenance and route changes.
-- [ ] Compare disconnects and fallback events against actual sockets.
-  Check totals against known test listeners across nodes.
+- [x] Compare Console mount ownership, listener counts and route changes
+  with real sockets through hybrid removal and reapproval on loopback.
 - [x] Run recurring audio checks without an open browser. Trigger and clear
   a notification once per simulated incident and verify retention limits.
 - [ ] Confirm delivery through real notification providers.
@@ -81,8 +87,11 @@ local scenarios and the remaining deployment rehearsals.
 - [x] Add named operator and DJ accounts, assigned-mount skip controls,
   optional TOTP, persistent revocation and bounded mutation records.
   Test DJ and observer denials, restart, account removal and audit contents.
-- [ ] Complete endpoint-by-endpoint permission and retention testing and
-  provide enrollment and recovery flows. Verify direct station audit coverage.
+- [x] Check denials across operator routes, account-bound sessions and
+  the audit retention limit across restart.
+- [x] Document administrator-assisted enrollment and recovery. Confirm that
+  previous sessions stay invalid after removing and re-adding an account.
+- [ ] Verify direct station audit coverage beyond the tested media mutations.
 
 ## 7. Delivery · v0.1, v0.9 and v1.0
 
@@ -94,8 +103,10 @@ local scenarios and the remaining deployment rehearsals.
 - [ ] Run hosted CI from a clean checkout and verify downloaded checksums. Install the
   same artifacts in staging, check the shared-host routes and restore a backup.
   Rehearse upgrade and rollback while measuring listener interruption.
-- [ ] Publish the compatibility matrix, load results and endurance report
-  specified in the roadmap. Keep release promotion manual until verified.
+- [x] Publish the initial compatibility matrix and five-minute workload
+  for both release variants with measured listener and resource data.
+- [ ] Run longer endurance and reference interoperability tests on target
+  hardware. Keep release promotion manual until verified.
 
 ## 8. Studio · v0.3 and v0.8
 
@@ -103,8 +114,9 @@ local scenarios and the remaining deployment rehearsals.
   Share playback with the simple player and preserve reduced-motion controls.
 - [x] Adapt hardware rendering scale using 90-frame timing windows. Exercise
   reduced motion and WebGL fallback with generated audio in Chromium.
-- [ ] Measure frame time and memory on physical mobile and desktop hardware.
-  Exercise denied geolocation and the complete keyboard control set.
+- [x] Measure headless frame intervals and JavaScript heap at two widths.
+  Exercise denied geolocation and camera key handling.
+- [ ] Measure frame time, memory and power use on physical devices.
 
 ## Local verification · 2026-12-29
 

@@ -184,6 +184,19 @@ def traffic(samples):
     return total
 
 
+def audience(samples):
+    """Integrate adjacent 30s observations. Allow jitter, never bridge a missed poll."""
+    covered = 0
+    listener_seconds = 0
+    for left, right in zip(samples, samples[1:]):
+        elapsed = right["at"] - left["at"]
+        if (0 < elapsed <= 45 and left["node"] and left["node"] == right["node"]
+                and left["listeners"] is not None and right["listeners"] is not None):
+            covered += elapsed
+            listener_seconds += elapsed * (left["listeners"] + right["listeners"]) / 2
+    return {"seconds": covered, "listener_hours": listener_seconds / 3600 if covered else None}
+
+
 @router.get("/api/operations", dependencies=[Depends(require_session)])
 def operations(request: Request):
     state = request.app.state
@@ -194,10 +207,12 @@ def operations(request: Request):
             WHERE at>=? GROUP BY subject ORDER BY subject""", (now-2*settings.poll_seconds-30,))]
         incidents = [dict(r) for r in db.execute("SELECT * FROM incidents ORDER BY closed IS NULL DESC,id DESC LIMIT 100")]
         switches = [dict(r) for r in db.execute("SELECT * FROM switches ORDER BY id DESC LIMIT 50")]
-        counts = db.execute("SELECT MAX(listeners),AVG(listeners),COUNT(listeners) FROM samples WHERE at>?",
-                            (now-DAY,)).fetchone()
-        samples = db.execute("SELECT mounts FROM samples WHERE at>? ORDER BY at", (now-DAY,)).fetchall()
-    return dict(bytes_sent=traffic(samples), enabled=settings.database != ":memory:", checks=probes, incidents=incidents, switches=switches,
+        counts = db.execute("SELECT MAX(listeners),AVG(listeners),COUNT(listeners) FROM samples WHERE at>? AND at<=?",
+                            (now-DAY, now)).fetchone()
+        samples = db.execute("SELECT mounts,at,node,listeners FROM samples WHERE at>? AND at<=? ORDER BY at",
+                             (now-DAY, now)).fetchall()
+    return dict(bytes_sent=traffic(samples), audience=audience(samples),
+                enabled=settings.database != ":memory:", checks=probes, incidents=incidents, switches=switches,
                 peak=counts[0], average=counts[1], samples=counts[2], interval=settings.poll_seconds,
                 failures=settings.failures, threshold=settings.silence_db)
 

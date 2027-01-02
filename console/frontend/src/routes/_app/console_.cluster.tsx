@@ -1,15 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
-import {
-  ArrowUpRight,
-  Copy,
-  Plus,
-  RefreshCw,
-  Server,
-  Waypoints,
-  RadioTower,
-  UserRoundCheck,
-} from "lucide-react"
+import { Copy, Plus, RefreshCw, Server, Waypoints, RadioTower, UserRoundCheck } from "lucide-react"
 import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
@@ -103,13 +94,9 @@ function ClusterPage() {
   }
   return (
     <Layout
-      group="System"
       title="Cluster management"
       actions={
         <>
-          <Link to="/console/fleet" className="text-sm font-medium text-link">
-            Fleet topology
-          </Link>
           <Button variant="outline" size="icon" aria-label="Refresh cluster" onClick={refresh}>
             <RefreshCw />
           </Button>
@@ -143,12 +130,6 @@ function ClusterPage() {
                 Local station
               </div>
               <h2 className="my-1 wrap-anywhere font-mono">{network?.node ?? "Network unavailable"}</h2>
-              <Link
-                to="/console/network"
-                className="inline-flex items-center gap-1 text-sm text-link hover:underline"
-              >
-                Inspect network <ArrowUpRight size={15} />
-              </Link>
             </div>
             <div className="min-w-0 flex-1 basis-[28rem]">
               <Metrics

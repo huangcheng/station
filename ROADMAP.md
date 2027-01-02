@@ -12,6 +12,13 @@ The [fleet implementation record](docs/superpowers/plans/2026-12-30-fleet.md)
 tracks the six work areas across these milestones. It separates reproducible
 local tests from production verification.
 
+The [v0.4–v1.0 verification report](docs/superpowers/plans/2027-01-02-release-evidence.md)
+covers the current development tree. Both releases carried 64 loopback
+listeners for five minutes each. The managed test compares the Console
+with real sockets through fallback and reapproval. Physical device power
+and background playback, sustained network partitions, longer endurance
+tests and a staged restore of hosted artifacts remain open.
+
 ## v0.1 — Reliable single-node broadcasting
 
 **Goal:** A first-time operator can get from a clean checkout to audible

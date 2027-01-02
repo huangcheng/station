@@ -56,6 +56,19 @@ def choose(rule, network, unhealthy, now):
     return None, "Unavailable"
 
 
+def recovery(rule, selected, network, unhealthy, now):
+    """Replay selection for new tunes without the selected source's owner."""
+    if not selected:
+        return None
+    owner = next((m["owner"] for m in network["mounts"]
+                  if m["mount"] == selected and not m.get("hidden", True)), None)
+    if not owner:
+        return None
+    remaining = [m for m in network["mounts"] if m.get("owner") and m["owner"] != owner]
+    target, reason = choose(rule, {"mounts": remaining}, unhealthy, now)
+    return dict(owner=owner, target=target, reason=reason)
+
+
 def routes(state, network, now):
     with state.store.transaction() as db:
         unhealthy = {r[0][6:] for r in db.execute(
@@ -69,7 +82,8 @@ def routes(state, network, now):
                 db.execute("INSERT INTO switches(name,at,selected,reason) VALUES(?,?,?,?)",
                            (rule["name"], now, selected, reason))
                 db.execute("DELETE FROM switches WHERE id <= (SELECT max(id)-2000 FROM switches)")
-            result.append(dict(rule, selected=selected, reason=reason))
+            result.append(dict(rule, selected=selected, reason=reason,
+                               recovery=recovery(rule, selected, network, unhealthy, now)))
         return result
 
 

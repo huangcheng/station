@@ -1,5 +1,6 @@
 """Console-only state. The station remains usable without this database."""
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -26,6 +27,9 @@ class State:
             CREATE TABLE IF NOT EXISTS program (id INTEGER PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS titles (id INTEGER PRIMARY KEY, name TEXT, title TEXT, at INTEGER);
             CREATE TABLE IF NOT EXISTS revoked (id TEXT PRIMARY KEY, expires INTEGER);
+            CREATE TABLE IF NOT EXISTS account_sessions (
+                username TEXT PRIMARY KEY, fingerprint BLOB NOT NULL, generation TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS codes (actor TEXT PRIMARY KEY, step INTEGER);
             CREATE TABLE IF NOT EXISTS changes (
                 id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, operation TEXT, status INTEGER
@@ -42,6 +46,21 @@ class State:
     def transaction(self):
         with self.lock, self.db:
             yield self.db
+
+    def account_generations(self, fingerprints):
+        """Keep unchanged logins across restart. Never reissue a prior generation on reversion."""
+        with self.transaction() as db:
+            existing = {r["username"] for r in db.execute("SELECT username FROM account_sessions")}
+            db.executemany("DELETE FROM account_sessions WHERE username=?",
+                           ((name,) for name in existing - fingerprints.keys()))
+            db.executemany("""INSERT INTO account_sessions VALUES (?, ?, ?)
+                ON CONFLICT(username) DO UPDATE SET
+                    generation=excluded.generation, fingerprint=excluded.fingerprint
+                WHERE account_sessions.fingerprint != excluded.fingerprint""",
+                           ((name, fingerprint, secrets.token_urlsafe(24))
+                            for name, fingerprint in fingerprints.items()))
+            return {r["username"]: r["generation"] for r in db.execute(
+                "SELECT username,generation FROM account_sessions")}
 
     def revoke(self, sid, age):
         with self.transaction() as db:

@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 
 from . import monitor, routing
-from .program import current, guide
+from .program import current, guide, selection, timeline
 from .auth import Session
 
 router = APIRouter(dependencies=[Session], prefix="/api")
@@ -48,18 +48,47 @@ def schedule(request: Request):
             "status": state.program_status}
 
 
-@router.put("/schedule")
-async def save_schedule(request: Request):
-    state = request.app.state
-    if state.settings.database == ":memory:":
-        raise HTTPException(409, "Configure a persistent console database first")
-    value = await request.json()
+async def validated_schedule(request):
     try:
+        value = await request.json()
         current(value, dt.datetime.now(dt.timezone.utc))
         if any(type(value.get(key, False)) is not bool for key in ("enabled", "public")):
             raise ValueError()
     except (KeyError, TypeError, ValueError, AttributeError):
         raise HTTPException(422, "Check playlist, timezone, weekdays, start times and selectors")
+    return value
+
+
+@router.post("/schedule/preview")
+async def preview_schedule(request: Request):
+    """Read-only selection preview, bounded independently of the number of slots."""
+    value = await validated_schedule(request)
+    station = request.app.state.station
+    now = dt.datetime.now(dt.timezone.utc)
+    windows = list(timeline(value, now))
+    result = []
+    try:
+        live = (await station.get("/playlists/" + value["playlist"])).raise_for_status().json()
+        order = live["order"]
+        for local, slot in windows[:12]:
+            draft = {"order": slot.get("order", order), "entries": slot["entries"]}
+            response = await station.send("POST", "/playlists/preview", json=draft)
+            tracks = response.raise_for_status().json()["tracks"]
+            if tracks:
+                order = draft["order"]
+            result.append(dict(at=local.isoformat(timespec="minutes"), order=order,
+                               label=slot.get("label") or slot["start"], tracks=tracks))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(502, "Check the playlist name and station connection")
+    return {"windows": result, "remaining": len(windows) - len(result)}
+
+
+@router.put("/schedule")
+async def save_schedule(request: Request):
+    state = request.app.state
+    if state.settings.database == ":memory:":
+        raise HTTPException(409, "Configure a persistent console database first")
+    value = await validated_schedule(request)
     async with state.program_lock:
         state.store.save(value)
         state.program_status = "Pending" if value.get("enabled") else "Disabled"
@@ -74,15 +103,17 @@ def public_guide(state, name):
 
 
 async def reconcile(state, schedule, now):
-    name, start, entries = current(schedule, now)
+    name, slot = selection(schedule, now)
+    start, entries = slot["start"], slot["entries"]
     path = "/playlists/" + name
     live = (await state.station.get(path)).raise_for_status().json()
     title = (live.get("now") or {}).get("title")
     if (schedule.get("public") and live.get("status") == "playing" and isinstance(title, str)
             and title and not re.search(r"[/\\@]|://", title)):
         state.store.title(name, title[:200], int(now.timestamp()))
-    if live["entries"] != entries:
-        draft = {"order": live["order"], "entries": entries}
+    order = slot.get("order", live["order"])
+    if live["entries"] != entries or live["order"] != order:
+        draft = {"order": order, "entries": entries}
         preview = (await state.station.send("POST", "/playlists/preview", json=draft)).raise_for_status()
         if preview.json()["tracks"] < 1:
             return "Empty selection · keeping current playlist"

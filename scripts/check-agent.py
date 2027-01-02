@@ -77,6 +77,13 @@ def exercise(c):
                                        enabled=True, revision=0)).raise_for_status()
         def destination():
             return c.get("/api/tune/fm").headers.get("location")
+
+        def observed():
+            snapshot = c.get("/api/network").raise_for_status().json()
+            return {m["mount"]: (m["owner"], m["listeners"]) for m in snapshot["mounts"]}
+
+        rule = c.get("/api/routes").raise_for_status().json()["rules"][0]
+        assert rule["recovery"] == {"owner": "b@localhost", "target": "/playout", "reason": "Standby"}
         assert destination() == "/album"
         change("drain")
         wait_for(lambda: member()["mode"] == "draining")
@@ -94,6 +101,7 @@ def exercise(c):
             before = next(listener)
             audio = stream.iter_bytes()
             assert stream.status_code == 200 and next(audio)
+            wait_for(lambda: observed().get("/album") == ("b@localhost", 1))
             change("revoke")
             assert child.wait(timeout=12) == 1
             # The server must close the listener itself. Bound the read
@@ -104,6 +112,7 @@ def exercise(c):
             # The listener on A stays on its original socket and falls back
             # to A's local source. Read past all bytes buffered before revoke.
             after = b"".join(next(listener) for _ in range(8))
+            wait_for(lambda: observed() == {"/playout": ("a@localhost", 1)})
             capture = work / "hybrid-fallback.mp3"
             capture.write_bytes(before + after)
             subprocess.run([sys.executable, Path(__file__).with_name("check-tone.py"),
@@ -113,6 +122,7 @@ def exercise(c):
         assert edge["edge"]["mode"] == "isolated"
         assert not any(p["connected"] for p in edge["peers"])
         assert member()["phase"] == "revoked"
+        wait_for(lambda: observed() == {"/playout": ("a@localhost", 0)})
         wait_for(lambda: destination() == "/playout")
         removed = member()
         c.post("/api/cluster/remove", json={
@@ -140,6 +150,9 @@ def exercise(c):
                              for m in status()["network"]["mounts"]))
         assert status()["network"]["removed"] == []
         wait_for(lambda: destination() == "/album")
+        wait_for(lambda: observed().get("/album") == ("b@localhost", 0))
+        switches = c.get("/api/operations").raise_for_status().json()["switches"]
+        assert [s["selected"] for s in switches[:3]] == ["/album", "/playout", "/album"]
         active = member()
     assert active["phase"] == "active" and active["id"] != removed["id"]
     c.post("/api/cluster/remove", json={

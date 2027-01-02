@@ -39,12 +39,14 @@ import {
 
 // ---------- navigation ----------
 
-export type NavGroup = "Overview" | "Configure" | "Observe" | "System"
+type Section = "Status" | "Playlists" | "Library" | "Routing" | "Operations" | "Fleet"
 
 export const STATUS_HASH = "status"
 
 const NAV: readonly {
-  group: NavGroup
+  group: "Broadcast" | "Station"
+  section: Section
+  tab?: string
   name: string
   path:
     | "/console"
@@ -61,20 +63,84 @@ const NAV: readonly {
   hash?: string
   icon: LucideIcon
 }[] = [
-  { group: "Overview", name: "Status", icon: Activity, path: "/console", hash: STATUS_HASH },
-  { group: "Configure", name: "Playlists", icon: ListMusic, path: "/playlists" },
-  { group: "Configure", name: "Programming", icon: CalendarClock, path: "/console/programming" },
-  { group: "Configure", name: "Routing", icon: RadioTower, path: "/console/routing" },
-  { group: "Configure", name: "Library", icon: Library, path: "/library" },
-  { group: "Observe", name: "Network", icon: Network, path: "/console/network" },
-  { group: "Observe", name: "Operations", icon: BellRing, path: "/console/operations" },
-  { group: "Observe", name: "Logs", icon: ScrollText, path: "/logs" },
-  { group: "System", name: "Fleet", icon: Waypoints, path: "/console/fleet" },
-  { group: "System", name: "Cluster", icon: ServerCog, path: "/console/cluster" },
-  { group: "System", name: "Maintenance", icon: Wrench, path: "/maintenance" },
+  {
+    group: "Broadcast",
+    section: "Status",
+    name: "Status",
+    icon: Activity,
+    path: "/console",
+    hash: STATUS_HASH,
+  },
+  {
+    group: "Broadcast",
+    section: "Playlists",
+    name: "Playlists",
+    tab: "All playlists",
+    icon: ListMusic,
+    path: "/playlists",
+  },
+  {
+    group: "Broadcast",
+    section: "Playlists",
+    name: "Programming",
+    icon: CalendarClock,
+    path: "/console/programming",
+  },
+  { group: "Broadcast", section: "Library", name: "Library", tab: "Tracks", icon: Library, path: "/library" },
+  { group: "Broadcast", section: "Library", name: "Maintenance", icon: Wrench, path: "/maintenance" },
+  { group: "Broadcast", section: "Routing", name: "Routing", icon: RadioTower, path: "/console/routing" },
+  {
+    group: "Station",
+    section: "Operations",
+    name: "Operations",
+    tab: "Health",
+    icon: BellRing,
+    path: "/console/operations",
+  },
+  { group: "Station", section: "Operations", name: "Logs", icon: ScrollText, path: "/logs" },
+  {
+    group: "Station",
+    section: "Fleet",
+    name: "Fleet",
+    tab: "Topology",
+    icon: Waypoints,
+    path: "/console/fleet",
+  },
+  { group: "Station", section: "Fleet", name: "Network", icon: Network, path: "/console/network" },
+  { group: "Station", section: "Fleet", name: "Cluster", icon: ServerCog, path: "/console/cluster" },
 ]
 
-const groups = [...new Set(NAV.map((item) => item.group))]
+const primary = NAV.filter((item) => item.section === item.name)
+const groups = [...new Set(primary.map((item) => item.group))]
+
+function usePage() {
+  const pathname = useLocation({ select: (s) => s.pathname })
+  return NAV.find(
+    ({ path }) => pathname === path || (path === "/playlists" && pathname.startsWith("/playlists/")),
+  )
+}
+
+export function SectionLinks() {
+  const page = usePage()
+  const { observer, dj } = useSession()
+  if (!page || observer || dj) return null
+  const links = NAV.filter((item) => item.section === page.section)
+  if (links.length < 2) return null
+  return (
+    <nav className="console-tabs" aria-label={page.section + " views"}>
+      {links.map((item) => (
+        <Link
+          key={item.path}
+          to={item.path}
+          aria-current={page === item ? "page" : undefined}
+          aria-label={item.name === "Cluster" ? "Manage cluster" : undefined}
+        >
+          {item.tab ?? item.name}
+        </Link>
+      ))}
+    </nav>
+  )
+}
 
 export function StudioMenu({ className }: { className: string }) {
   const { logout } = useSession()
@@ -86,7 +152,7 @@ export function StudioMenu({ className }: { className: string }) {
       <SheetContent className="station-console gap-5 overflow-y-auto px-5 py-8">
         <SheetTitle>Station Console</SheetTitle>
         <nav className="grid gap-1">
-          {NAV.map(({ name, path, hash, icon: Icon }) => (
+          {primary.map(({ name, path, hash, icon: Icon }) => (
             <Link
               key={path}
               to={path}
@@ -157,7 +223,7 @@ export function PageFinder() {
           <CommandInput placeholder="Find a page…" />
           <CommandList>
             <CommandEmpty>No matching pages</CommandEmpty>
-            {NAV.map(({ path, hash, name, group, icon: Icon }) => (
+            {NAV.map(({ path, hash, name, group, section, icon: Icon }) => (
               <CommandItem
                 key={path}
                 value={name}
@@ -167,7 +233,9 @@ export function PageFinder() {
                 }}
               >
                 <Icon /> {name}
-                <span className="ml-auto text-xs text-muted-foreground">{group}</span>
+                <span className="ml-auto text-xs text-muted-foreground">
+                  {name === section ? group : section}
+                </span>
               </CommandItem>
             ))}
             <CommandItem
@@ -185,29 +253,25 @@ export function PageFinder() {
   )
 }
 
-function isCurrent(pathname: string, path: string) {
-  return pathname === path || (path === "/playlists" && pathname.startsWith("/playlists/"))
-}
-
 export function CompactNavigation() {
   const { isMobile } = useSidebar()
   const { observer, dj } = useSession()
-  const pathname = useLocation({ select: (s) => s.pathname })
+  const page = usePage()
   const row = useRef<HTMLElement>(null)
   useEffect(() => {
     const nav = row.current
     const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
     if (nav && active) nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
-  }, [isMobile, pathname])
+  }, [isMobile, page])
   if (!isMobile || observer || dj) return null
   return (
     <nav className="console-compact" ref={row} aria-label="Console pages">
-      {NAV.map(({ path, hash, name, icon: Icon }) => (
+      {primary.map(({ path, hash, name, icon: Icon }) => (
         <Link
           key={path}
           to={path}
           hash={hash}
-          aria-current={isCurrent(pathname, path) ? "page" : undefined}
+          aria-current={page?.section === name ? "page" : undefined}
           activeOptions={{ includeHash: true }}
         >
           <Icon aria-hidden size={16} />
@@ -219,7 +283,7 @@ export function CompactNavigation() {
 }
 
 export function AppSidebar() {
-  const pathname = useLocation({ select: (s) => s.pathname })
+  const page = usePage()
   const { logout, observer } = useSession()
   const { setOpenMobile } = useSidebar()
 
@@ -249,7 +313,7 @@ export function AppSidebar() {
           </Link>
         )}
         {groups
-          .filter((group) => !observer || group === "Observe")
+          .filter((group) => !observer || group === "Station")
           .map((group) => (
             <SidebarGroup key={group} className="px-4 pt-4 pb-0">
               <SidebarGroupLabel className="h-7 px-2 text-[13px] font-medium text-muted-foreground">
@@ -257,18 +321,18 @@ export function AppSidebar() {
               </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {NAV.filter((n) => n.group === group && (!observer || n.path === "/console/network")).map(
-                    (n) => (
-                      <SidebarMenuItem key={n.path}>
-                        <SidebarMenuButton asChild isActive={isCurrent(pathname, n.path)}>
-                          <Link to={n.path} hash={n.hash} onClick={() => setOpenMobile(false)}>
-                            <n.icon aria-hidden />
-                            {n.name}
-                          </Link>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ),
-                  )}
+                  {NAV.filter(
+                    (n) => n.group === group && (observer ? n.name === "Network" : n.name === n.section),
+                  ).map((n) => (
+                    <SidebarMenuItem key={n.path}>
+                      <SidebarMenuButton asChild isActive={observer ? n === page : page?.section === n.name}>
+                        <Link to={n.path} hash={n.hash} onClick={() => setOpenMobile(false)}>
+                          <n.icon aria-hidden />
+                          {n.name}
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

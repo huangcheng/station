@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 type Entry = { type: string; value: string }
-type Slot = { start: string; label?: string; entries: Entry[] }
+type Slot = { order?: "shuffle" | "sorted"; start: string; label?: string; entries: Entry[] }
 type Week = {
   daily: Slot[]
   weekly?: Record<string, Slot[]>
@@ -20,7 +20,11 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
     week = JSON.parse(text)
     if (
       !Array.isArray(week.daily) ||
+      typeof week.playlist !== "string" ||
       typeof week.timezone !== "string" ||
+      (week.weekly !== undefined &&
+        (!week.weekly || typeof week.weekly !== "object" ||
+          Array.isArray(week.weekly) || Object.keys(week.weekly).some((key) => !days.includes(key)))) ||
       [week.daily, ...Object.values(week.weekly ?? {})].some(
         (list) =>
           !Array.isArray(list) ||
@@ -28,8 +32,10 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
             (s) =>
               !s ||
               typeof s.start !== "string" ||
+              (s.order !== undefined && s.order !== "sorted" && s.order !== "shuffle") ||
+              (s.label !== undefined && typeof s.label !== "string") ||
               !Array.isArray(s.entries) ||
-              s.entries.some((e: Entry) => !e || typeof e.value !== "string"),
+              s.entries.some((e: Entry) => !e || typeof e.type !== "string" || typeof e.value !== "string"),
           ),
       )
     )
@@ -130,6 +136,26 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
               value={s.label ?? ""}
               onChange={(e) => set(i, { ...s, label: e.target.value })}
             />
+            <select
+              aria-label="Playback order"
+              className="rounded-md border px-3 py-2"
+              value={s.order ?? ""}
+              onChange={(e) =>
+                set(i, {
+                  ...s,
+                  order:
+                    e.target.value === "sorted"
+                      ? "sorted"
+                      : e.target.value === "shuffle"
+                        ? "shuffle"
+                        : undefined,
+                })
+              }
+            >
+              <option value="">Keep current order</option>
+              <option value="shuffle">Shuffle albums</option>
+              <option value="sorted">Sorted</option>
+            </select>
             <Button
               variant="ghost"
               disabled={slots.length === 1}

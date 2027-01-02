@@ -1,11 +1,4 @@
-import {
-  Activity,
-  ArrowUpRight,
-  ChartNoAxesColumn,
-  Headphones,
-  RadioTower,
-  TriangleAlert,
-} from "lucide-react"
+import { Clock, ArrowUpRight, ChartNoAxesColumn, Headphones } from "lucide-react"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { useStationQuery } from "@/hooks/use-station-query"
@@ -23,6 +16,7 @@ type Data = {
     delivery: string
   }[]
   switches: { id: number; name: string; at: number; selected: string | null; reason: string }[]
+  audience?: { listener_hours: number | null; seconds: number }
   bytes_sent: number | null
   peak: number | null
   average: number | null
@@ -42,7 +36,6 @@ function Operations() {
   return (
     <Layout
       title="Operations"
-      group="Observe"
       actions={
         <Link className="inline-flex items-center gap-1 text-sm text-link" to="/availability">
           Public availability <ArrowUpRight aria-hidden size={16} />
@@ -57,26 +50,40 @@ function Operations() {
         <p>Configure persistent Console storage to start monitoring.</p>
       ) : (
         <>
-          <Metrics
-            items={[
-              ["Open incidents", data.incidents.filter((i) => !i.closed).length, TriangleAlert],
-              ["Peak listeners", data.peak ?? "—", Headphones],
-              ["Mean listeners", data.average?.toFixed(1) ?? "—", ChartNoAxesColumn],
-              ["24h samples", data.samples, Activity],
-              [
-                "Observed delivery",
-                data.bytes_sent == null ? (
-                  "—"
-                ) : (
-                  <>
-                    {(data.bytes_sent / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 })}{" "}
-                    <small>MiB</small>
-                  </>
-                ),
-                RadioTower,
-              ],
-            ]}
-          />
+          <section className="space-y-3" aria-label="Audience over the last 24 hours">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2>Audience · last 24 hours</h2>
+              <span className="text-xs text-muted-foreground">
+                {data.samples} samples · Observed delivery{" "}
+                {data.bytes_sent == null
+                  ? "—"
+                  : (data.bytes_sent / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 }) +
+                    " MiB"}
+              </span>
+            </div>
+            <Metrics
+              items={[
+                ["Peak listeners", data.peak ?? "—", Headphones],
+                ["Mean listeners", data.average?.toFixed(1) ?? "—", ChartNoAxesColumn],
+                [
+                  "Listener hours",
+                  data.audience?.listener_hours == null
+                    ? "—"
+                    : data.audience.listener_hours > 0 && data.audience.listener_hours < 0.01
+                      ? "<0.01"
+                      : data.audience.listener_hours.toLocaleString(undefined, { maximumFractionDigits: 2 }),
+                  Clock,
+                ],
+              ]}
+            />
+            <p className="text-xs text-muted-foreground">
+              {data.audience?.seconds
+                ? "Estimated from " +
+                  (data.audience.seconds / 3600).toFixed(2) +
+                  " hours of coverage. Gaps excluded."
+                : "Waiting for consecutive listener samples."}
+            </p>
+          </section>
           <section className="console-panel console-rows">
             <header>
               <h2>Current checks</h2>
@@ -102,7 +109,15 @@ function Operations() {
           </section>
           <div className="console-split">
             <section className="console-panel console-rows">
-              <h2>Incidents</h2>
+              <header>
+                <h2>Incidents</h2>
+                <span
+                  className="console-state"
+                  data-tone={data.incidents.some((i) => !i.closed) ? "wait" : "ok"}
+                >
+                  Open incidents · {data.incidents.filter((i) => !i.closed).length}
+                </span>
+              </header>
               {!data.incidents.length && (
                 <p className="text-sm text-muted-foreground">No incidents recorded.</p>
               )}

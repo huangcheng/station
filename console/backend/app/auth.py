@@ -59,6 +59,12 @@ class Auth:
         self._station = station
         self._username = username
         self._serializer = URLSafeTimedSerializer(secret, salt=COOKIE)
+        # Bind each session to its own account settings. Changing another DJ's
+        # assignments must not sign out operators during a broadcast.
+        self._versions = self.state.account_generations({
+            name: hmac.digest(secret.encode(), user.model_dump_json().encode(), "sha256")
+            for name, user in self.accounts.items()
+        })
         # Tokens signed out: a signed token is otherwise valid until it
         # expires, so signing out must refuse it here, not just clear
         # the browser's copy. Bounded, because entries outlive their
@@ -110,8 +116,9 @@ class Auth:
         return user.role
 
     def issue(self, role: str = "operator", username=None) -> str:
-        return self._serializer.dumps({"role": role, "user": username or self._username,
-                                       "id": secrets.token_urlsafe(24)})
+        name = username or self._username
+        sid = secrets.token_urlsafe(24)
+        return self._serializer.dumps({"role": role, "user": name, "id": sid, "version": self._versions[name]})
 
     def identity(self, token: str | None) -> dict | None:
         if not token or token in self._revoked:
@@ -124,6 +131,8 @@ class Auth:
             return None
         user = self.accounts.get(data.get("user"))
         if not user or user.role != data.get("role") or self.state.revoked(data["id"]):
+            return None
+        if self._versions[user.username] != data.get("version"):
             return None
         return data
 

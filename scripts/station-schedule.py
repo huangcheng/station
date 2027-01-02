@@ -11,16 +11,18 @@ from zoneinfo import ZoneInfoNotFoundError
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "console/backend"))
-from app.program import current
+from app.program import current, selection
 
 
 def reconcile(schedule, instant, request, apply=False):
-    name, start, entries = current(schedule, instant)
+    name, slot = selection(schedule, instant)
+    start, entries = slot["start"], slot["entries"]
     path = "/playlists/" + name
     live = request("GET", path)
-    if live["entries"] == entries:
+    if live["entries"] == entries and ("order" not in slot or live["order"] == slot["order"]):
         return f"{name} {start} already selected"
-    draft = {"order": live["order"], "entries": entries}
+    order = slot.get("order", live["order"])
+    draft = {"order": order, "entries": entries}
     preview = request("POST", "/playlists/preview", draft)
     if preview["tracks"] < 1:
         raise ValueError("Empty selection. Keeping the current playlist.")
@@ -29,7 +31,7 @@ def reconcile(schedule, instant, request, apply=False):
     return f"{name} {start} {preview['tracks']} tracks ({'applied' if apply else 'preview'})"
 
 
-def main():
+def main(instant=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
     parser.add_argument("--port", type=int, default=9100)
@@ -49,7 +51,7 @@ def main():
         finally:
             conn.close()
 
-    print(reconcile(json.loads(args.file.read_text()), dt.datetime.now(dt.timezone.utc), request, args.apply))
+    print(reconcile(json.loads(args.file.read_text()), instant or dt.datetime.now(dt.timezone.utc), request, args.apply))
 
 
 if __name__ == "__main__":

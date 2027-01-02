@@ -15,7 +15,7 @@ import type { AuditRow, Problem, TrashedFile } from "@/lib/types"
 
 export const Route = createFileRoute("/_app/maintenance")({ component: MaintenancePage })
 
-/** System › Maintenance: what could not be played, what is in the trash,
+/** Library › Maintenance. What could not be played, what is in the trash,
  * and what the station has changed. */
 export function MaintenancePage() {
   const { get, post } = useSession()
@@ -75,7 +75,7 @@ export function MaintenancePage() {
   )
 
   return (
-    <Layout title="Maintenance" group="System">
+    <Layout title="Maintenance">
       {error && <ErrorFlash message={error} />}
       {problems === null && !error && <Loading />}
 

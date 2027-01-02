@@ -23,6 +23,7 @@ import { useStudioScene } from "@/studio/use-studio-scene"
 import type { SceneChannel } from "@/studio/scene"
 import { usePublicStreams } from "@/hooks/use-public-streams"
 import { Landscape } from "./landscape"
+import { calendarLink } from "./reminder"
 import { RecentlyHeard, RecentTracks } from "./recent-tracks"
 import "./player.css"
 
@@ -94,6 +95,7 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
     }
   })
   const [benchmark, report] = useState("")
+  const [outputError, setOutputError] = useState(false)
   const [testing, test] = useState(false)
   function prefer(value: string) {
     setRegion(value)
@@ -145,6 +147,7 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
   const mount = selected ?? channels?.find((c) => c.source !== null)?.mount ?? channels?.[0]?.mount
   const current = channels?.find((c) => c.mount === mount)
   const player = useMonitor(mount ?? null, true)
+  useEffect(() => setOutputError(false), [selected, player.listening])
   const title = current?.now?.title
   const previousVolume = useRef(player.volume || 1)
   const lastSource = useRef<{ path?: string; source?: string | null }>({})
@@ -376,6 +379,24 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
           )}
         </button>
       </section>
+      {player.chooseOutput && (
+        <div className="radio-options">
+          <button
+            className="text-link"
+            onClick={async () => {
+              setOutputError(false)
+              try {
+                await player.chooseOutput?.()
+              } catch (error) {
+                if (!(error instanceof DOMException && error.name === "NotAllowedError")) setOutputError(true)
+              }
+            }}
+          >
+            Choose playback device
+          </button>
+          {outputError && <small role="status">No playback device available.</small>}
+        </div>
+      )}
       {!!current?.regions?.length && (
         <div className="radio-options">
           <label>
@@ -474,7 +495,13 @@ export function RadioPlayer({ initialMount }: { initialMount?: string }) {
             </a>
           </article>
         ))}
-        {current && <Guide key={current.mount} name={current.source?.slice(1) ?? current.name} />}
+        {current && (
+          <Guide
+            key={current.mount + current.source}
+            channel={current.mount.slice(1)}
+            name={current.source?.slice(1) ?? current.name}
+          />
+        )}
       </section>
       <RecentlyHeard
         title={player.status === "listening" && !offline ? title : undefined}
@@ -547,10 +574,10 @@ function RadioScene({
 type ProgramGuide = {
   date: string
   timezone: string
-  programs: { start: string; label: string }[]
+  programs: { start: string; label: string; at?: number }[]
   recent: { at: number; title: string }[]
 }
-function Guide({ name }: { name: string }) {
+function Guide({ name, channel }: { name: string; channel: string }) {
   const [open, setOpen] = useState(false)
   const [data, setData] = useState<ProgramGuide | null>(null)
   const [failed, setFailed] = useState(false)
@@ -598,8 +625,20 @@ function Guide({ name }: { name: string }) {
           </h2>
           {!data.programs.length && <p>No schedule published.</p>}
           {data.programs.map((p) => (
-            <p key={p.start}>
-              {p.start} · {p.label}
+            <p key={p.start} className="flex flex-wrap justify-between gap-2 py-1">
+              <span>
+                {p.start} · {p.label}
+              </span>
+              {p.at != null && p.at * 1000 > Date.now() && (
+                <a
+                  className="text-sm text-link underline"
+                  download="station.ics"
+                  href={calendarLink(channel, p.label, p.at)}
+                  aria-label={"Add " + p.label + " to calendar"}
+                >
+                  Add to calendar
+                </a>
+              )}
             </p>
           ))}
           {!!data.recent.length && (

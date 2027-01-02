@@ -93,10 +93,7 @@ export function LibraryPage() {
   })
 
   return (
-    <Layout
-      title="Library"
-      group="Configure"
-    >
+    <Layout title="Library">
       {error && <ErrorFlash message={error} />}
 
       <div className="library-sources">

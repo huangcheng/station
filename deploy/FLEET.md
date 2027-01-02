@@ -16,7 +16,7 @@ Use a different path for each mount and Console resource.
 
 1. Provision the station host and its [distribution transport](README.md#distribution-over-public-ips).
    Keep the management API on loopback. Set the managed role before boot.
-2. In **System → Cluster**, invite the exact Erlang name and role. On
+2. In **Fleet → Cluster**, invite the exact Erlang name and role. On
    Linux with systemd, put the local management password in the root-owned
    mode 0600 file `/etc/station-agent/admin`. Copy the installer and
    `station-edge.py` together. Run the following on that node as root.
@@ -70,9 +70,12 @@ then waits the configured interval. It records a stall, decoder failure,
 offline response or low RMS level. A stream that redirects to a working
 fallback can pass the audio check. Mount presence is checked separately.
 
-**Observe → Operations** shows the latest checks, 24-hour listener sample
+**Operations** shows the latest checks, 24-hour listener sample
 statistics, incidents and channel changes. Gateway samples are taken
-about every 30 seconds. Incidents open after consecutive failures and
+about every 30 seconds. Listener hours average each pair of known counts
+from the same gateway up to 45 seconds apart and weight them by elapsed
+time. Check the observed duration alongside this estimate. Missing samples
+and gateway changes break coverage. Incidents open after consecutive failures and
 resolve on the first healthy check. Configure one or more destinations
 privately via the service environment.
 
@@ -106,6 +109,10 @@ detect loss of the Console itself.
    is selected when neither is available. Set a permanent reserve mount
    to an emergency program if needed. Verify the result in **Operations**.
 
+The recovery preview excludes every source on the selected owner and
+repeats the routing decision with the other known sources. It assumes the
+gateway remains reachable. It changes no routes or existing connections.
+
 Hidden mounts, ambiguous owners and mounts with open audio incidents
 are excluded. With no eligible source the tune endpoint returns HTTP 503.
 The gateway is sampled about every five seconds. Cached selections expire
@@ -135,7 +142,10 @@ limits on each station.
 
 ## Automation and standby media
 
-Use **Programming** to edit the daily template and weekday replacements.
+Use **Playlists → Programming** to edit the daily template and weekday
+replacements. **Preview 24 hours** checks up to 12 slots, starting with the
+current selection, without saving. Each slot can set `"order": "shuffle"`
+or `"order": "sorted"`. Omit the property to keep the current order.
 Times are local to the selected schedule time zone. Saving an enabled
 schedule affects every listener on its playlist at track boundaries. The
 advanced JSON editor uses the same draft. The scheduler preserves the
@@ -193,7 +203,10 @@ titles and region in browser storage. A sleep timer stops playback
 in the current page. A suspended browser may delay timer execution.
 The 3D view offers three room finishes, lighting previews and opt-in solar
 lighting. Audio meters require available Web Audio analysis. Routed
-cross-origin streams use native playback.
+cross-origin streams use native playback. Supported browsers offer a native
+playback device chooser. Upcoming public programs offer calendar downloads
+with a five-minute reminder and a link to tune in. The event uses the
+published start time. Actual audio changes at a track boundary.
 
 To add cover art for a published channel, place an approved image such
 as `fm.webp` in `CONSOLE_ARTWORK_DIR` (Compose defaults to

@@ -65,6 +65,7 @@ const rules = {
       revision: 1,
       selected: "/city",
       reason: "Primary",
+      recovery: { owner: node, target: "/night", reason: "Standby" },
     },
   ],
 }
@@ -95,12 +96,16 @@ async function run() {
         requests = []
       served.length = 0
       let chosen = "/city"
+      const scheduleRequests = []
       page.on("pageerror", (e) => errors.push(e.message))
       page.on("requestfailed", (r) => console.log(r.url(), r.failure()?.errorText))
       page.setDefaultTimeout(9000)
       await page.route("**/*", async (r) => {
         const url = new URL(r.request().url())
         const p = url.pathname
+        if (p.startsWith("/api/schedule") && r.request().method() !== "GET") {
+          scheduleRequests.push([p, r.request().method(), r.request().postDataJSON()])
+        }
         const data = {
           "/api/session": { authenticated: true, role: "operator" },
           "/api/fleet": fleet,
@@ -110,6 +115,10 @@ async function run() {
           })),
           "/api/routes": rules,
           "/api/schedule": { available: true, schedule: null, status: "Disabled" },
+          "/api/schedule/preview": {
+            windows: [{ at: "2027-01-01T09:00+00:00", label: "Morning", order: "shuffle", tracks: 0 }],
+            remaining: 0,
+          },
           "/api/changes": [],
           "/api/operations": {
             enabled: true,
@@ -117,6 +126,7 @@ async function run() {
             incidents: [],
             switches: [],
             average: 1.5,
+            audience: { seconds: 2400, listener_hours: 1 },
             bytes_sent: 123456789,
             peak: 3,
             samples: 90,
@@ -170,7 +180,20 @@ async function run() {
         await page.goto(origin + "/console/" + slug)
         await page.getByText(text, { exact: true }).first().waitFor()
         if (slug === "fleet") await page.getByRole("button", { name: /East/ }).click()
-        if (slug === "routing") await page.getByRole("button", { name: "Edit" }).click()
+        if (slug === "routing") {
+          await page.getByText(/can use/).waitFor()
+          await page.getByRole("button", { name: "Edit" }).click()
+        }
+        if (slug === "programming") {
+          await page.getByLabel("Playback order").selectOption("shuffle")
+          await page.getByText("Preview 24 hours").click()
+          await page.getByText(/No matches · keep current playlist/).waitFor()
+          assert.equal(scheduleRequests.length, 1)
+          assert.deepEqual(scheduleRequests[0].slice(0, 2), ["/api/schedule/preview", "POST"])
+          assert.equal(scheduleRequests[0][2].daily[0].order, "shuffle")
+          await page.getByLabel("Program label").fill("Evening")
+          assert.equal(await page.getByLabel("Schedule preview").count(), 0)
+        }
         await fit(slug)
       }
       await page.goto(origin + "/listen/~fm")

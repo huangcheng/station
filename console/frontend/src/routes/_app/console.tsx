@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router"
 
 import { STATUS_HASH } from "@/components/navigation"
@@ -28,24 +29,26 @@ function Overview({
   skipping,
   onSkip,
 }: Broadcast) {
+  const [filter, setFilter] = useState("All")
+  const visible = channels.filter(
+    (c) => filter === "All" || (c.status === "playing") === (filter === "On air"),
+  )
   const live = channels.filter((channel) => channel.status === "playing")
   const listeners = live.reduce<number | null>(
     (sum, channel) => (sum == null || channel.listeners == null ? null : sum + channel.listeners),
     0,
   )
 
+  const studioLink = (
+    <Button asChild size="sm">
+      <Link to="/console" hash="" activeOptions={{ includeHash: true }}>
+        <Radio aria-hidden /> Open studio
+      </Link>
+    </Button>
+  )
+
   return (
-    <Layout
-      title="Status"
-      group="Overview"
-      actions={
-        <Button asChild>
-          <Link to="/console" hash="" activeOptions={{ includeHash: true }}>
-            <Radio aria-hidden /> Open studio
-          </Link>
-        </Button>
-      }
-    >
+    <Layout title="Status" actions={channels.length ? undefined : studioLink}>
       {skipError && !error && <ErrorFlash message={skipError} title="Could not skip track" />}
       {error && <ErrorFlash message={error} title="The station cannot be reached" />}
       {warning && !error && (
@@ -71,13 +74,30 @@ function Overview({
               ["Local playlists", playlistCount ?? "—", ListMusic],
             ]}
           />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="console-segments" role="group" aria-label="Channel filter">
+              {["All", "On air", "Off air"].map((label) => (
+                <Button
+                  key={label}
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={filter === label}
+                  onClick={() => setFilter(label)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            {studioLink}
+          </div>
           <section aria-label="Broadcasts" className="console-panel console-strips divide-y">
             <header className="channel-labels">
               <span>Channel</span>
               <span>Now playing</span>
               <span>Listeners</span>
             </header>
-            {channels.map((p) => (
+            {!visible.length && <p className="p-4 text-muted-foreground">No channels match this filter.</p>}
+            {visible.map((p) => (
               <NowPlayingCard key={p.mount} channel={p} onSkip={onSkip} skipping={skipping} />
             ))}
           </section>

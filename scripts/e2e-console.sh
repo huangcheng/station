@@ -157,6 +157,17 @@ title=$(json "(d['now'] or {}).get('title','')")
 json "len([p for p in d if p['name']=='e2e-ost' and p['listeners']>=0])" | grep -q 1 || die "the playlist is not listed"
 ok "e2e-ost is playing \"$title\", listed with status and listeners"
 
+say "Resolve an unsaved schedule against the real library"
+draft='{"playlist":"e2e-ost","timezone":"UTC","daily":[{"start":"00:00","order":"shuffle","entries":[{"type":"genre","value":"Ambient"}]}]}'
+[ "$(console POST /api/schedule/preview "$draft")" = "200" ] || die "preview failed: $(body)"
+json "all(w['order']=='shuffle' and w['tracks']==1 for w in d['windows']) and len(d['windows'])>0" |
+    grep -qx True || die "preview did not resolve the generated Ambient track"
+[ "$(console GET /api/schedule)" = "200" ] && [[ "$(json "d['schedule']")" == None ]] || die "preview persisted"
+[ "$(console GET /api/playlists/e2e-ost)" = "200" ] || die "playlist missing after preview"
+[[ "$(json "d['order']")" == sorted && "$(json "d['entries'][0]['value']")" == Soundtrack ]] ||
+    die "preview changed the live playlist"
+ok "preview left both the schedule and the on-air playlist untouched"
+
 say "5. skip moves it to the next track"
 [ "$(console GET /api/playlists/e2e-ost)" = "200" ] || die "reading the playlist failed"
 before=$(json "(d['now'] or {}).get('title','')")

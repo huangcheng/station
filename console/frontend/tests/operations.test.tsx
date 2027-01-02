@@ -63,6 +63,20 @@ it("keeps a new schedule disabled and asks before enabling it", async () => {
   expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ ...draft, enabled: true })
 })
 
+it("keeps an invalid playback order editable in JSON without displaying the wrong selection", async () => {
+  visit("/console/programming", "operator")
+  const user = userEvent.setup()
+  const input = (await screen.findByLabelText("Schedule JSON")) as HTMLTextAreaElement
+  const draft = JSON.parse(input.value)
+  draft.daily[0].order = "unknown"
+  await user.clear(input)
+  await user.paste(JSON.stringify(draft))
+  expect(screen.getByText(/Check the schedule JSON/)).toBeInTheDocument()
+  expect(screen.queryByLabelText("Playback order")).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Reset draft" }))
+  expect(screen.getByLabelText("Playback order")).toHaveValue("")
+})
+
 it("edits one day without overwriting the daily program", async () => {
   const fetcher = visit("/console/programming", "operator")
   const user = userEvent.setup()
@@ -77,4 +91,31 @@ it("edits one day without overwriting the daily program", async () => {
   expect(sent.daily[0].label).toBe("Morning")
   expect(sent.weekly.sat[0].label).toBe("Weekend")
   expect(sent.enabled).toBe(false)
+})
+
+it("previews the selected order without saving and invalidates results after an edit", async () => {
+  const fetcher = visit("/console/programming", "operator")
+  const user = userEvent.setup()
+  const order = await screen.findByLabelText("Playback order")
+  await user.selectOptions(order, "shuffle")
+  let finish!: (response: Response) => void
+  fetcher.mockImplementationOnce(() => new Promise<Response>((resolve) => (finish = resolve)))
+  await user.click(screen.getByRole("button", { name: "Preview 24 hours" }))
+  expect(order).toBeDisabled()
+  expect(screen.getByRole("button", { name: "Save schedule" })).toBeDisabled()
+  expect(fetcher).toHaveBeenLastCalledWith(
+    "/api/schedule/preview",
+    expect.objectContaining({ method: "POST", body: expect.stringContaining('"order":"shuffle"') }),
+  )
+  finish(
+    Response.json({
+      windows: [{ at: "2027-01-01T07:30+00:00", label: "Morning", order: "shuffle", tracks: 0 }],
+      remaining: 0,
+    }),
+  )
+  expect(await screen.findByText("No matches · keep current playlist")).toBeVisible()
+  expect(order).toBeEnabled()
+  await user.selectOptions(order, "sorted")
+  expect(screen.queryByLabelText("Schedule preview")).toBeNull()
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false)
 })

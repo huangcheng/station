@@ -18,6 +18,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/station-e2e.XXXXXX")
+WORK=$(cd "$WORK" && pwd -P)
 PORT_A=18001
 PORT_B=18002
 PASS=hackme
@@ -50,6 +51,13 @@ done
 say "build the release"
 (cd "$ROOT" && rebar3 as prod release >/dev/null)
 REL="$ROOT/_build/prod/rel/station"
+
+# relx reads the cookie before starting a daemon on a clean test host.
+if [[ "${STATION_TEST_AGENT:-}" != 1 ]]; then
+    export HOME="$WORK/home"
+    mkdir -m 700 "$HOME"
+    (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' > "$HOME/.erlang.cookie")
+fi
 
 say "two release copies, each with its own node name"
 cp -r "$REL" "$WORK/rel-a"
@@ -96,7 +104,7 @@ if [[ "${STATION_TEST_MANAGED:-}" == 1 ]]; then
     fi
     write_cfg b "$PORT_B" a "$peer_extra<playlists><bind>127.0.0.1</bind><port>18022</port><dir>$WORK/edge-db</dir></playlists>"
 else
-    write_cfg b "$PORT_B" a ''
+    write_cfg b "$PORT_B" a '<mount><mount-name>/playout</mount-name><fallback-mount>/fb</fallback-mount></mount>'
 fi
 
 say "a music directory for playout (generated, under the temp dir)"
@@ -278,5 +286,21 @@ done
 curl -fsS --max-time 4 "http://127.0.0.1:$PORT_B/playout" -o "$WORK/rejoin.mp3" || [[ $? == 28 ]]
 python3 "$ROOT/scripts/check-tone.py" "$WORK/rejoin.mp3" 440
 ok "rejoined and decoded fresh playout on b"
+
+if [[ "${STATION_TEST_RECOVERY:-}" == 1 ]]; then
+    say "8. drop distribution, rejoin, and terminate the isolated origin"
+    # Keep the same test tone across track boundaries.
+    cp "$WORK/music/one.flac" "$WORK/music/second.tmp"
+    mv "$WORK/music/second.tmp" "$WORK/music/two.flac"
+    python3 "$ROOT/scripts/check-recovery.py" "$WORK"
+    start_source_node
+    for _ in $(seq 1 50); do
+        [[ "$(remote_count)" == "1" ]] && break
+        sleep 0.5
+    done
+    [[ "$(remote_count)" == "1" ]] || die "missing registration after abrupt loss"
+    curl -fsS --max-time 4 "http://127.0.0.1:$PORT_B/playout" -o "$WORK/fresh.mp3" || [[ $? == 28 ]]
+    python3 "$ROOT/scripts/check-tone.py" "$WORK/fresh.mp3" 440
+fi
 
 echo "ALL CHECKS PASSED"

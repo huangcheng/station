@@ -1,7 +1,7 @@
 import { SampleChart } from "@/components/sample-chart"
-import { createFileRoute, Link } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
-import { Server, ArrowUpRight, RadioTower } from "lucide-react"
+import { Server, RadioTower } from "lucide-react"
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -70,15 +70,7 @@ function Fleet() {
   )
   const node = names.includes(selected) ? selected : names[0]
   return (
-    <Layout
-      group="System"
-      title="Fleet"
-      actions={
-        <Link to="/console/cluster" className="inline-flex items-center gap-1 text-sm text-link">
-          Manage membership <ArrowUpRight size={15} />
-        </Link>
-      }
-    >
+    <Layout title="Fleet">
       {error ? (
         <ErrorFlash message={error} />
       ) : !data ? (

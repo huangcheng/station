@@ -158,19 +158,22 @@ cat > "$WORK/node.xml" <<XML
 </icecast>
 XML
 
-say "boot the station"
-# Stdio away from the script's: the daemon is watched by heart, which
-# would otherwise hold this script's pipes open past its exit.
-(cd "$WORK/rel" && ICE_CONFIG="$WORK/node.xml" \
-    PLAYOUT_URL="http://127.0.0.1:$PORT" PLAYOUT_PASSWORD="$PASS" \
-    PLAYOUT_ADMIN_PASSWORD="$PASS" PLAYOUT_SCAN_MS=1000 \
-    ./bin/station daemon </dev/null >/dev/null 2>&1)
-for _ in $(seq 1 40); do
-    api_status GET /playlists >/dev/null 2>&1 && break
-    sleep 0.5
-done
-[[ "$(api_status GET /playlists)" == "401" ]] || die "the API is not answering on $API_PORT"
-ok "API up"
+start_station() {
+    say "boot the station"
+    # Stdio away from the script's: the daemon is watched by heart, which
+    # would otherwise hold this script's pipes open past its exit.
+    (cd "$WORK/rel" && ICE_CONFIG="$WORK/node.xml" \
+        PLAYOUT_URL="http://127.0.0.1:$PORT" PLAYOUT_PASSWORD="$PASS" \
+        PLAYOUT_ADMIN_PASSWORD="$PASS" PLAYOUT_SCAN_MS=1000 \
+        ./bin/station daemon </dev/null >/dev/null 2>&1)
+    for _ in $(seq 1 40); do
+        api_status GET /playlists >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    [[ "$(api_status GET /playlists)" == "401" ]] || die "the API is not answering on $API_PORT"
+    ok "API up"
+}
+start_station
 
 say "1. the scanner indexes both roots: /library/genres shows the tags"
 for _ in $(seq 1 40); do
@@ -205,15 +208,34 @@ CALM_SIZE=$(wc -c < "$WORK/calm.bin" | tr -d ' ')
 cmp -s "$WORK/ost.bin" "$WORK/calm.bin" && die "/ost and /calm carry the same audio"
 ok "/calm streaming, $CALM_SIZE bytes, different from /ost"
 
-say "Scheduled replacement keeps a continuous listener on /ost"
+say "Scheduled midnight replacement keeps a continuous listener on /ost"
 cat > "$WORK/schedule.json" <<'JSON'
-{"playlist":"ost","timezone":"UTC","daily":[{"start":"00:00","entries":[{"type":"genre","value":"Ambient"}]}]}
+{"playlist":"ost","timezone":"UTC","daily":[
+    {"start":"00:00","order":"shuffle","entries":[{"type":"genre","value":"Ambient"}]},
+    {"start":"12:00","order":"sorted","entries":[{"type":"genre","value":"Soundtrack"}]}
+]}
 JSON
+# Restart the timer with an injected instant without changing the host clock.
+run_timer() {
+    STATION_ADMIN_PASSWORD="$PASS" python3 - "$1" "$ROOT/scripts/station-schedule.py" \
+        "$WORK/schedule.json" --port "$API_PORT" --apply <<'PY'
+import datetime as dt
+import runpy
+import sys
+at = dt.datetime.fromisoformat(sys.argv[1])
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0])["main"](at)
+PY
+}
 curl -s --max-time 26 "http://127.0.0.1:$PORT/ost" -o "$WORK/slot.mp3" &
 LISTEN_PIDS=$!
 sleep 1
-STATION_ADMIN_PASSWORD="$PASS" python3 "$ROOT/scripts/station-schedule.py" "$WORK/schedule.json" --port "$API_PORT" --apply
-wait "$LISTEN_PIDS" || true
+run_timer 2026-12-31T23:59:00+00:00 | grep -F '12:00 already selected'
+run_timer 2027-01-01T00:00:00+00:00 | grep -F '00:00 1 tracks (applied)'
+run_timer 2027-01-01T00:01:00+00:00 | grep -F '00:00 already selected'
+result=0
+wait "$LISTEN_PIDS" || result=$?
+[[ "$result" == 28 ]] || die "listener closed before the scheduled capture ended"
 LISTEN_PIDS=""
 python3 "$ROOT/scripts/check-tone.py" "$WORK/slot.mp3" 440 880
 if [[ "${PLAYOUT_CROSSFADE_MS:-0}" -ge 500 ]]; then
@@ -271,7 +293,36 @@ assert p["listeners"] >= 1, p
 assert p["now"] and p["now"]["title"], p
 PY
 ok "calm: playing, with a listener and a title"
+say "temporarily disconnect the other library root while /calm is live"
+wait_for_genres() {
+    for _ in $(seq 1 30); do
+        [[ "$(api GET /library/genres)" == "200" ]] || die "library service unavailable"
+        grep -q '"ambient"' "$WORK/api-body.json" || die "healthy root disappeared"
+        if grep -q '"soundtrack"' "$WORK/api-body.json"; then
+            [[ "$1" == online ]] && return 0
+        else
+            [[ "$1" == missing ]] && return 0
+        fi
+        sleep 0.25
+    done
+    die "scanner did not observe $1 root"
+}
+wait_for_genres online
+mv "$WORK/lib/ost" "$WORK/unmounted"
+wait_for_genres missing
+before=$(wc -c < "$WORK/calm-live.bin")
+sleep 2
+after=$(wc -c < "$WORK/calm-live.bin")
+[[ "$after" -gt "$before" ]] || die "listener stalled during scan failure"
+mv "$WORK/unmounted" "$WORK/lib/ost"
+wait_for_genres online
+sleep 2
+[[ "$(wc -c < "$WORK/calm-live.bin")" -gt "$after" ]] || die "listener stalled after recovery"
+kill -0 "$CALM_LISTENER" || die "listener disconnected during scan failure"
 kill "$CALM_LISTENER" 2>/dev/null || true; LISTEN_PIDS=""
+wait "$CALM_LISTENER" || true
+tail -c "+$((before + 1))" "$WORK/calm-live.bin" > "$WORK/during-scan.mp3"
+python3 "$ROOT/scripts/check-tone.py" "$WORK/during-scan.mp3" 880
 
 say "9. the roots are runtime state: read, and a bad one refused"
 [[ "$(api GET /library/roots)" == "200" ]] || die "GET /library/roots"
@@ -328,5 +379,12 @@ say "7. a wrong name is refused, and so is a duplicate"
 [[ "$(api POST /playlists '{"name":"calm","entries":[]}')" == "409" ]] || die "a duplicate was accepted"
 ok "400 and 409"
 
+say "restart the release with the restored file and persistent playlist"
+(cd "$WORK/rel" && ./bin/station stop)
+start_station
+mount_up calm || die "no /calm after restart"
+[[ "$(api GET /playlists)" == "200" && "$(json_tracks calm)" == 1 ]] || die "missing persisted playlist"
+curl -fs --max-time 4 "http://127.0.0.1:$PORT/calm" -o "$WORK/restart.mp3" || [[ $? == 28 ]]
+python3 "$ROOT/scripts/check-tone.py" "$WORK/restart.mp3" 880
 
 printf '\nall checks passed\n'

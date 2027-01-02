@@ -4,8 +4,20 @@ A web console for the station: what is on air, the playlists, the
 library, the log, and the maintenance of its files. It is an HTTP client
 of the station's API. Optional SQLite storage keeps console state and a
 separate opt-in import directory accepts WAV files. Station Radio is at
-`/`. Use `/console` for the operator workspace, `/console/programming` for
-the schedule and audit history, and `/console/network` for monitoring.
+`/`. Use `/console` for the studio. The operator sidebar has six destinations.
+Use Cmd+K or Ctrl+K to search all views. Existing bookmarks still work.
+
+| Section | Common tasks |
+| --- | --- |
+| Status | See all channels at `/console#status`, filter by air status and open the studio |
+| Playlists | Edit a playlist or use Programming at `/console/programming` to preview the next day |
+| Library | Find tracks, then use Maintenance to review problems and restore files |
+| Routing | Choose public channels and check where a new listener would go if sources stop |
+| Operations | Review audience coverage and incidents, then open Logs at `/logs` for recent Console actions |
+| Fleet | Inspect Topology, see observed connections on Network or manage membership in Cluster |
+
+Observers have Network access only. DJs use the assigned-mount desk.
+
 Operators can invite and approve cluster nodes, inspect connectivity,
 drain or resume traffic, revoke grants and remove managed or unmanaged
 peers at `/console/cluster`. Removing a peer keeps the activity log.

@@ -25,7 +25,6 @@ export function PlaylistsPage() {
   return (
     <Layout
       title="Playlists"
-      group="Configure"
       actions={
         <Button asChild>
           <Link to="/playlists/$name" params={{ name: "new" }}>

@@ -36,6 +36,22 @@ class ScheduleTest(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
             self.assertEqual(request.call_args.args[:2], ("POST", "/playlists/preview"))
 
+    def test_order_only_change_is_previewed_before_apply(self):
+        slot = dict(schedule["daily"][1], order="sorted")
+        draft = dict(schedule, daily=[slot])
+        previous = {"order": "shuffle", "entries": slot["entries"]}
+        selection = dict(previous, order="sorted")
+        for count in [0, 1]:
+            request = Mock(side_effect=[previous, {"tracks": count}, {}])
+            expected = [call("GET", "/playlists/radio"), call("POST", "/playlists/preview", selection)]
+            if count:
+                module["reconcile"](draft, instant, request, True)
+                expected.append(call("PUT", "/playlists/radio", dict(selection, name="radio")))
+            else:
+                with self.assertRaises(ValueError):
+                    module["reconcile"](draft, instant, request, True)
+            self.assertEqual(request.call_args_list, expected)
+
     def test_repeated_run_is_read_only(self):
         request = Mock(return_value={"entries": schedule["daily"][1]["entries"]})
         module["reconcile"](schedule, instant, request, True)

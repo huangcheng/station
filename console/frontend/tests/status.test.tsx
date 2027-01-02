@@ -84,3 +84,18 @@ describe("the status page", () => {
     expect(screen.getAllByText(/cannot be reached/i).length).toBeGreaterThan(0)
   })
 })
+
+it("filters the list without changing the live totals or skipping a broadcast", async () => {
+  serve(playing)
+  renderPage(<StatusPage />, [], "/console")
+  await userEvent.click(await screen.findByRole("link", { name: "Status" }))
+  await screen.findByText("Album A - 03")
+  await userEvent.click(screen.getByRole("button", { name: "Off air" }))
+  expect(screen.queryByText("Album A - 03")).toBeNull()
+  expect(screen.getByText("calm")).toBeVisible()
+  expect(screen.getByText("4")).toBeVisible()
+  await userEvent.click(screen.getByRole("button", { name: "On air" }))
+  expect(screen.getByText("Album A - 03")).toBeVisible()
+  expect(screen.queryByText("calm")).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/skip"))).toBe(false)
+})

@@ -13,6 +13,18 @@ const rows = [
 beforeEach(() => vi.unstubAllGlobals())
 
 describe("the logs page", () => {
+  it("loads recent console actions only when the operator opens the history", async () => {
+    const history = [{ id: 1, at: 1700000000, actor: "host", operation: "PUT /api/schedule", status: 200 }]
+    const fetcher = vi.fn(async (url: string) => Response.json(url === "/api/changes" ? history : rows))
+    vi.stubGlobal("fetch", fetcher)
+    renderPage(<LogsPage />)
+    await screen.findByText("WARN")
+    expect(fetcher.mock.calls.some(([url]) => url === "/api/changes")).toBe(false)
+    await userEvent.setup().click(screen.getByText("Recent console actions"))
+    expect(await screen.findByText("PUT /api/schedule · 200")).toBeVisible()
+    expect(screen.getByText(/· host/)).toBeVisible()
+  })
+
   it("shows the newest line first, the level as a word", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(rows), { status: 200 })))
     renderPage(<LogsPage />)

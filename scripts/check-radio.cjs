@@ -28,7 +28,18 @@ async function run() {
       await page.addInitScript(() => {
         const Native = window.Audio
         window.streams = []
+        window.pickerRequests = 0
+        window.locationRequests = 0
+        Object.defineProperty(navigator, "geolocation", {
+          value: { getCurrentPosition: (_, denied) => {
+            window.locationRequests++
+            denied({ code: 1 })
+          } },
+        })
         window.Audio = class extends Native {
+          webkitShowPlaybackTargetPicker() {
+            window.pickerRequests++
+          }
           constructor() {
             super()
             window.streams.push(this)
@@ -61,7 +72,7 @@ async function run() {
             json: {
               date: "Test",
               timezone: "UTC",
-              programs: [{ start: "06:00", label: "Morning" }],
+              programs: [{ start: "06:00", label: "Morning", at: Math.floor(Date.now()/1000)+3600 }],
               recent: [],
             },
           })
@@ -76,6 +87,8 @@ async function run() {
       await page.getByRole("button", { name: "Listen", exact: true }).click()
       await page.waitForFunction(() => window.streams.some((a) => !a.paused && a.currentTime > 0.3))
       assert.equal(calls, 2)
+      await page.getByRole("button", { name: "Choose playback device" }).click()
+      assert.equal(await page.evaluate(() => window.pickerRequests), 1)
       await page.getByLabel("Sleep timer").selectOption("15")
       await page.getByLabel("Sleep timer").selectOption("0")
       await page.getByText("Open 3D studio").click()
@@ -84,20 +97,54 @@ async function run() {
         .first()
         .waitFor({ timeout: 30000 })
       if (await page.locator(".radio-canvas canvas").count()) {
+        assert.equal(await page.evaluate(() => window.locationRequests), 0)
+        await page.getByLabel("Studio lighting").selectOption("solar")
+        await page.getByText("Location unavailable. Using local time.").waitFor()
+        assert.equal(await page.getByLabel("Studio lighting").inputValue(), "clock")
         await page.getByLabel("Studio finish").selectOption("Clay")
         await page.getByLabel("Studio lighting").selectOption("Night")
         await page.locator(".radio-canvas").focus()
-        await page.keyboard.press("ArrowRight")
+        const keys = ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "=", "+", "-", "Home"]
+        for (const key of keys) {
+          assert.ok(await page.locator(".radio-canvas").evaluate((element, key) =>
+            !element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles:true, cancelable:true })), key), key)
+        }
+        console.log(width, "px · WebGL with denied location and camera keys passed")
+        if (process.env.STATION_MEASURE_STUDIO === "1") {
+          await page.getByText("Resume motion").click()
+          await page.getByText("Pause motion").waitFor()
+          const timings = await page.evaluate(async () => {
+            const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+            for (let i = 0; i < 5; i++) await frame()
+            let last = await frame()
+            const intervals = []
+            for (let i = 0; i < 60; i++) {
+              const now = await frame()
+              intervals.push(now - last)
+              last = now
+            }
+            intervals.sort((a, b) => a - b)
+            return { medianMs: intervals[29].toFixed(1), p95Ms: intervals[56].toFixed(1) }
+          })
+          const session = await page.context().newCDPSession(page)
+          const { usedSize } = await session.send("Runtime.getHeapUsage")
+          await session.detach()
+          console.log({ browser: browser.version(), width, ...timings, jsHeapMiB: (usedSize / 1048576).toFixed(1) })
+        }
         await page
           .locator(".radio-canvas canvas")
           .evaluate((canvas) => canvas.dispatchEvent(new Event("webglcontextlost")))
         await page.getByText("3D unavailable").waitFor()
+      } else if (process.env.STATION_MEASURE_STUDIO === "1") {
+        throw new Error("WebGL unavailable for studio measurement")
       }
       assert.equal(calls, 2)
       assert.equal(await page.evaluate(() => window.streams.filter((a) => !a.paused).length), 1)
       await page.getByText("Simple player").click()
       await page.locator("summary").click()
       await page.getByText(/06:00 · Morning/).waitFor()
+      const link = await page.getByRole("link", { name: "Add Morning to calendar" }).getAttribute("href")
+      assert.match(decodeURIComponent(link), /URL:https:\/\/radio.example.com\/listen\/city\r\n/)
       await page.getByRole("button", { name: "bay Second tone" }).click()
       await page.waitForFunction(() =>
         window.streams.some((a) => !a.paused && a.src.endsWith("/bay") && a.currentTime > 0.2),

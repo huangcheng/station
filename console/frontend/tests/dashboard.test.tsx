@@ -67,7 +67,11 @@ it("marks only the current page in compact navigation and opens Status with its 
   const router = visit("operator")
   const pages = () => within(screen.getByRole("navigation", { name: "Console pages" }))
   await screen.findByRole("navigation", { name: "Console pages" })
-  expect(pages().getByRole("link", { current: "page" })).toHaveTextContent("Network")
+  expect(pages().getAllByRole("link")).toHaveLength(6)
+  expect(pages().getByRole("link", { current: "page" })).toHaveTextContent("Fleet")
+  const views = within(screen.getByRole("navigation", { name: "Fleet views" }))
+  expect(views.getByRole("link", { current: "page" })).toHaveTextContent("Network")
+  expect(views.getByRole("link", { name: "Manage cluster" })).toHaveAttribute("href", "/console/cluster")
   await user.click(pages().getByRole("link", { name: "Status" }))
   expect(await screen.findByRole("heading", { name: "Status" })).toBeVisible()
   expect(router.state.location.href).toBe("/console#status")
@@ -88,6 +92,9 @@ it("navigates by keyboard to the status hash and retains the collapsed sidebar",
   await user.click(await screen.findByRole("button", { name: "Toggle Sidebar" }))
   await user.keyboard("{Control>}k{/Control}")
   const menu = within(await screen.findByRole("dialog"))
+  for (const view of ["Programming", "Maintenance", "Logs", "Network", "Cluster"]) {
+    expect(menu.getByRole("option", { name: new RegExp(view) })).toBeVisible()
+  }
   await user.type(menu.getByRole("combobox"), "Status{Enter}")
   expect(await screen.findByRole("heading", { name: "Status" })).toBeVisible()
   expect(router.state.location.href).toBe("/console#status")
