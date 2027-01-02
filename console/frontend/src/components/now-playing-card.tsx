@@ -27,7 +27,7 @@ function StreamUrl({ mount }: { mount: string }) {
   }
   return (
     <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
-      <code title={url} className="min-w-0 truncate font-mono text-xs">
+      <code title={url} className="min-w-0 wrap-anywhere font-mono text-xs">
         {mount}
       </code>
       <Button
@@ -60,7 +60,7 @@ export function NowPlayingCard({
   return (
     <article className="channel-strip">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2>
             {playlist ? (
               <Link
@@ -80,7 +80,7 @@ export function NowPlayingCard({
         <StreamUrl mount={p.mount} />
       </div>
       <div className="min-w-0">
-        <p className="wrap-anywhere text-base font-medium tracking-tight">
+        <p className="wrap-anywhere text-[15px] font-medium">
           {p.now?.title ?? (p.status === "playing" ? "No track information" : "Nothing is playing")}
         </p>
         {playlist?.now && (
@@ -101,7 +101,7 @@ export function NowPlayingCard({
           )}
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="channel-actions">
         <span className="flex items-center gap-2 font-mono text-sm" title="Listeners">
           <Headphones className="size-4 text-muted-foreground" aria-hidden />
           <span>{p.listeners ?? "—"}</span>
@@ -109,7 +109,7 @@ export function NowPlayingCard({
         </span>
         {playlist && p.status === "playing" && (
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             aria-label={`Skip on ${p.name} for everyone`}
             disabled={!!skipping}
@@ -119,7 +119,7 @@ export function NowPlayingCard({
           </Button>
         )}
         {!playlist && (
-          <Button variant="outline" size="sm" asChild>
+          <Button variant="ghost" size="sm" asChild>
             <Link
               to="/listen/$channel"
               params={{ channel: p.mount.slice(1) }}

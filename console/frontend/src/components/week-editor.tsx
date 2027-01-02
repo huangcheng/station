@@ -79,14 +79,14 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
           Publish labels and recent titles
         </label>
       </div>
-      <div className="week-days grid grid-cols-4 md:grid-cols-8">
+      <div className="week-days console-segments">
         {["daily", ...days].map((key) => {
           const count = (key === "daily" ? week.daily : week.weekly?.[key])?.length
           return (
             <button
               key={key}
               aria-pressed={key === day}
-              className="border-b-2 border-transparent py-2 font-medium capitalize hover:bg-accent aria-pressed:border-[var(--signal)] aria-pressed:bg-accent"
+              className="rounded-md py-2 font-medium capitalize hover:bg-accent"
               onClick={() => select(key)}
             >
               {key}

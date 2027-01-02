@@ -5,7 +5,7 @@ import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { NowPlayingCard } from "@/components/now-playing-card"
 import { useBroadcast, type Broadcast } from "@/hooks/use-broadcast"
 import { Studio } from "@/studio/studio"
-import { Radio } from "lucide-react"
+import { Headphones, ListMusic, Radio, RadioTower } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 export const Route = createFileRoute("/_app/console")({
@@ -66,12 +66,17 @@ function Overview({
         <>
           <Metrics
             items={[
-              ["On air", loading || warning ? "—" : live.length],
-              ["Listening", loading || warning ? "—" : (listeners ?? "—")],
-              ["Local playlists", playlistCount ?? "—"],
+              ["On air", loading || warning ? "—" : live.length, RadioTower],
+              ["Listening", loading || warning ? "—" : (listeners ?? "—"), Headphones],
+              ["Local playlists", playlistCount ?? "—", ListMusic],
             ]}
           />
           <section aria-label="Broadcasts" className="console-panel console-strips divide-y">
+            <header className="channel-labels">
+              <span>Channel</span>
+              <span>Now playing</span>
+              <span>Listeners</span>
+            </header>
             {channels.map((p) => (
               <NowPlayingCard key={p.mount} channel={p} onSkip={onSkip} skipping={skipping} />
             ))}

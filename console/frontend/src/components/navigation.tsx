@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog"
 import { Link, useLocation, useNavigate } from "@tanstack/react-router"
@@ -143,11 +143,11 @@ export function PageFinder() {
           size="sm"
           aria-label="Find a page"
           aria-keyshortcuts="Control+k Meta+k"
-          className="text-muted-foreground"
+          className="console-finder"
         >
           <Search />
           <span className="hidden sm:inline">Go to page</span>
-          <kbd className="hidden rounded border px-1 text-[11px] sm:inline">
+          <kbd className="ml-auto hidden rounded bg-card px-1.5 py-1 text-[11px] leading-none text-foreground sm:inline">
             {/Mac/.test(navigator.platform) ? "⌘" : "Ctrl+"}K
           </kbd>
         </Button>
@@ -185,6 +185,39 @@ export function PageFinder() {
   )
 }
 
+function isCurrent(pathname: string, path: string) {
+  return pathname === path || (path === "/playlists" && pathname.startsWith("/playlists/"))
+}
+
+export function CompactNavigation() {
+  const { isMobile } = useSidebar()
+  const { observer, dj } = useSession()
+  const pathname = useLocation({ select: (s) => s.pathname })
+  const row = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const nav = row.current
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (nav && active) nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
+  }, [isMobile, pathname])
+  if (!isMobile || observer || dj) return null
+  return (
+    <nav className="console-compact" ref={row} aria-label="Console pages">
+      {NAV.map(({ path, hash, name, icon: Icon }) => (
+        <Link
+          key={path}
+          to={path}
+          hash={hash}
+          aria-current={isCurrent(pathname, path) ? "page" : undefined}
+          activeOptions={{ includeHash: true }}
+        >
+          <Icon aria-hidden size={16} />
+          {name}
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
 export function AppSidebar() {
   const pathname = useLocation({ select: (s) => s.pathname })
   const { logout, observer } = useSession()
@@ -196,8 +229,8 @@ export function AppSidebar() {
   const signOut = () => logout()
 
   return (
-    <Sidebar className="border-sidebar-border">
-      <SidebarHeader className="h-16 justify-center px-5">
+    <Sidebar className="border-none">
+      <SidebarHeader className="h-16 justify-center px-6">
         {observer ? (
           <BrandMark />
         ) : (
@@ -206,21 +239,20 @@ export function AppSidebar() {
           </Link>
         )}
       </SidebarHeader>
-      <SidebarContent className="gap-2 pb-4">
+      <SidebarContent className="gap-0 pb-4">
         {!observer && (
-          <Link
-            to="/console"
-            className="mx-3 flex items-center gap-2.5 rounded-md border border-sidebar-border px-3 py-2.5 text-sm font-medium hover:bg-sidebar-accent"
-          >
-            <Radio size={17} className="text-sidebar-primary" />
+          <Link to="/console" className="console-studio-link">
+            <span>
+              <Radio size={15} aria-hidden />
+            </span>
             Broadcast studio <ArrowUpRight size={15} className="ml-auto opacity-60" />
           </Link>
         )}
         {groups
           .filter((group) => !observer || group === "Observe")
           .map((group) => (
-            <SidebarGroup key={group} className="px-3 py-1">
-              <SidebarGroupLabel className="h-7 px-3 font-mono text-[10px] font-medium tracking-[.12em] text-sidebar-foreground/65 uppercase">
+            <SidebarGroup key={group} className="px-4 pt-4 pb-0">
+              <SidebarGroupLabel className="h-7 px-2 text-[13px] font-medium text-muted-foreground">
                 {group}
               </SidebarGroupLabel>
               <SidebarGroupContent>
@@ -228,13 +260,7 @@ export function AppSidebar() {
                   {NAV.filter((n) => n.group === group && (!observer || n.path === "/console/network")).map(
                     (n) => (
                       <SidebarMenuItem key={n.path}>
-                        <SidebarMenuButton
-                          asChild
-                          isActive={
-                            pathname === n.path ||
-                            (n.path === "/playlists" && pathname.startsWith("/playlists/"))
-                          }
-                        >
+                        <SidebarMenuButton asChild isActive={isCurrent(pathname, n.path)}>
                           <Link to={n.path} hash={n.hash} onClick={() => setOpenMobile(false)}>
                             <n.icon aria-hidden />
                             {n.name}
@@ -248,7 +274,7 @@ export function AppSidebar() {
             </SidebarGroup>
           ))}
       </SidebarContent>
-      <SidebarGroup className="mt-auto border-t border-sidebar-border px-3 py-3">
+      <SidebarGroup className="mt-auto border-t border-sidebar-border px-4 py-3">
         <SidebarGroupContent>
           <SidebarMenu>
             <SidebarMenuItem>

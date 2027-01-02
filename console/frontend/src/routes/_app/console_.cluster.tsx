@@ -1,6 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { useState } from "react"
-import { ArrowUpRight, Copy, Plus, RefreshCw, Server, Waypoints } from "lucide-react"
+import {
+  ArrowUpRight,
+  Copy,
+  Plus,
+  RefreshCw,
+  Server,
+  Waypoints,
+  RadioTower,
+  UserRoundCheck,
+} from "lucide-react"
 import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
@@ -144,9 +153,17 @@ function ClusterPage() {
             <div className="min-w-0 flex-1 basis-[28rem]">
               <Metrics
                 items={[
-                  ["Connected peers", network ? network.peers.filter((p) => p.connected).length : "—"],
-                  ["Mounts", network?.mounts.length ?? "—"],
-                  ["Pending approval", data.members.filter((m) => m.phase === "pending").length],
+                  [
+                    "Connected peers",
+                    network ? network.peers.filter((p) => p.connected).length : "—",
+                    Waypoints,
+                  ],
+                  ["Mounts", network?.mounts.length ?? "—", RadioTower],
+                  [
+                    "Pending approval",
+                    data.members.filter((m) => m.phase === "pending").length,
+                    UserRoundCheck,
+                  ],
                 ]}
               />
             </div>
@@ -311,9 +328,13 @@ function MemberRow({
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h3 className="font-mono text-sm font-semibold break-all">{m.node}</h3>
           <span
-            className={
-              "rounded-sm px-2 py-1 font-mono text-xs capitalize " +
-              (m.phase === "pending" ? "bg-orange-400/15 text-warning" : "bg-muted")
+            className="console-state capitalize"
+            data-tone={
+              m.phase === "pending" || m.phase === "draining"
+                ? "wait"
+                : m.phase === "active"
+                  ? "ok"
+                  : "neutral"
             }
           >
             {membershipLabel(m)}
@@ -329,7 +350,7 @@ function MemberRow({
             <Button
               size="sm"
               key={action}
-              variant={action === "approve" ? "default" : action === "revoke" ? "ghost" : "outline"}
+              variant={action === "revoke" ? "ghost" : "outline"}
               className={action === "revoke" ? "text-destructive" : ""}
               onClick={() => open({ member: m, action })}
             >

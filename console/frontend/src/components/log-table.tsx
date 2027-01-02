@@ -1,9 +1,9 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { LogLine } from "@/lib/types"
 
-const TEXT_TONE: Record<string, string> = {
-  ERROR: "text-destructive",
-  WARN: "text-warning",
+const LEVEL_TONE: Record<string, { badge: string; text: string }> = {
+  ERROR: { badge: "bad", text: "text-destructive" },
+  WARN: { badge: "wait", text: "text-warning" },
 }
 
 export function LogTable({ lines }: { lines: LogLine[] }) {
@@ -23,9 +23,13 @@ export function LogTable({ lines }: { lines: LogLine[] }) {
               {l.at.replace(/^\[|\]$/g, "")}
             </TableCell>
             <TableCell>
-              <span className={`font-mono text-xs font-semibold ${TEXT_TONE[l.level] ?? "text-muted-foreground"}`}>{l.level || "—"}</span>
+              <span className="console-state" data-tone={LEVEL_TONE[l.level]?.badge}>
+                {l.level || "—"}
+              </span>
             </TableCell>
-            <TableCell className={`font-mono text-[13px] wrap-anywhere whitespace-pre-wrap ${TEXT_TONE[l.level] ?? ""}`}>
+            <TableCell
+              className={`font-mono text-[13px] wrap-anywhere whitespace-pre-wrap ${LEVEL_TONE[l.level]?.text ?? ""}`}
+            >
               {l.text.replace(/^\[[^\]]*\]\s*\S+\s*/, "")}
             </TableCell>
           </TableRow>

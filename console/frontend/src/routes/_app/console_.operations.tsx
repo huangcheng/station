@@ -1,3 +1,11 @@
+import {
+  Activity,
+  ArrowUpRight,
+  ChartNoAxesColumn,
+  Headphones,
+  RadioTower,
+  TriangleAlert,
+} from "lucide-react"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
 import { useStationQuery } from "@/hooks/use-station-query"
@@ -36,8 +44,8 @@ function Operations() {
       title="Operations"
       group="Observe"
       actions={
-        <Link className="text-sm text-link" to="/availability">
-          Public availability ↗
+        <Link className="inline-flex items-center gap-1 text-sm text-link" to="/availability">
+          Public availability <ArrowUpRight aria-hidden size={16} />
         </Link>
       }
     >
@@ -51,10 +59,10 @@ function Operations() {
         <>
           <Metrics
             items={[
-              ["Open incidents", data.incidents.filter((i) => !i.closed).length],
-              ["Peak listeners", data.peak ?? "—"],
-              ["Mean listeners", data.average?.toFixed(1) ?? "—"],
-              ["24h samples", data.samples],
+              ["Open incidents", data.incidents.filter((i) => !i.closed).length, TriangleAlert],
+              ["Peak listeners", data.peak ?? "—", Headphones],
+              ["Mean listeners", data.average?.toFixed(1) ?? "—", ChartNoAxesColumn],
+              ["24h samples", data.samples, Activity],
               [
                 "Observed delivery",
                 data.bytes_sent == null ? (
@@ -65,6 +73,7 @@ function Operations() {
                     <small>MiB</small>
                   </>
                 ),
+                RadioTower,
               ],
             ]}
           />
@@ -82,14 +91,9 @@ function Operations() {
               </p>
             )}
             {data.checks.map((c) => (
-              <div key={c.subject} className="grid gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
+              <div key={c.subject} className="grid items-center gap-2 sm:grid-cols-[1fr_1fr_auto]">
                 <h3 className="font-medium wrap-anywhere">{c.subject}</h3>
-                <span
-                  className={
-                    "flex items-center gap-2 wrap-anywhere " + (c.issue ? "text-warning" : "text-success")
-                  }
-                >
-                  <span className="size-1.5 shrink-0 rounded-full bg-current" />
+                <span className="console-state" data-tone={c.issue ? "wait" : "ok"}>
                   {c.issue ?? "Healthy"}
                 </span>
                 <time className="font-mono text-xs text-muted-foreground">{time(c.at)}</time>

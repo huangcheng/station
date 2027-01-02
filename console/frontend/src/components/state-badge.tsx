@@ -8,13 +8,7 @@ const LABEL: Record<PlaylistStatus, string> = {
 
 export function StateBadge({ status }: { status: PlaylistStatus }) {
   return (
-    <span
-      className={
-        "inline-flex items-center gap-2 text-xs font-medium " +
-        (status === "playing" ? "text-success" : "text-warning")
-      }
-    >
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+    <span className="console-state" data-tone={status === "playing" ? "ok" : "wait"}>
       {LABEL[status]}
     </span>
   )

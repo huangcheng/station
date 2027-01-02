@@ -27,14 +27,12 @@ export function SampleChart({
 
   const width = Math.max(samples.length, 30)
   const offset = width - samples.length
-  const { bars, peak } = useMemo(() => {
+  const { ticks, bars, peak } = useMemo(() => {
     const peak = Math.max(0, ...samples.map((s) => s.value ?? 0))
-    const bars = samples
-      .map(({ value }, i) =>
-        value === null ? "" : `M${i + offset + 0.5} 101V${99 - (value / Math.max(1, peak)) * 98}`,
-      )
-      .join("")
-    return { bars, peak }
+    const ticks = samples.map(({ value }, i) =>
+      value === null ? "" : `M${i + offset + 0.5} 101V${99 - (value / Math.max(1, peak)) * 98}`,
+    )
+    return { ticks, bars: ticks.join(""), peak }
   }, [samples, offset])
   if (!samples.length) return <p className="py-4 text-sm text-muted-foreground">No recorded counts yet.</p>
   const first = samples[0].at,
@@ -62,23 +60,31 @@ export function SampleChart({
         </div>
         <div
           className={
-            "relative border-y bg-muted/50 focus-within:ring-2 focus-within:ring-ring " +
+            "@container relative border-y focus-within:ring-2 focus-within:ring-ring " +
             (compact ? "h-16" : "h-32")
           }
         >
           <svg
             aria-hidden="true"
-            className="h-full w-full text-link"
+            className="h-full w-full"
             viewBox={`0 0 ${width} 101`}
             preserveAspectRatio="none"
           >
-            <path d={bars} stroke="currentColor" strokeWidth={width < 160 ? 0.74 : 1} />
             <path
-              d={`M${offset + index + 0.5} 0V101`}
-              stroke="var(--signal)"
-              strokeWidth="2"
+              d={bars}
+              stroke="var(--chart-tick)"
+              style={{ strokeWidth: `min(3px, ${65 / width}cqi)` }}
               vectorEffect="non-scaling-stroke"
             />
+            <path
+              d={`M${offset + index + 0.5} 0V101`}
+              stroke="var(--link)"
+              strokeDasharray="3 3"
+              vectorEffect="non-scaling-stroke"
+            />
+            {current.value !== null && (
+              <path d={ticks[index]} stroke="var(--link)" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+            )}
           </svg>
           <input
             type="range"

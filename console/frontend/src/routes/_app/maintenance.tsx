@@ -81,7 +81,9 @@ export function MaintenancePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle><FileWarning /> Could not play {problems && <small className="ml-2 text-muted-foreground">{problems.length}</small>}</CardTitle>
+          <CardTitle>
+            <FileWarning /> Could not play {problems && <small className="console-state">{problems.length}</small>}
+          </CardTitle>
         </CardHeader>
         <CardContent className="file-list">
           {problems && problems.length === 0 && (
@@ -115,7 +117,9 @@ export function MaintenancePage() {
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between">
-          <CardTitle><Trash2 /> Trash {trash && <small className="text-muted-foreground">{trash.length}</small>}</CardTitle>
+          <CardTitle>
+            <Trash2 /> Trash {trash && <small className="console-state">{trash.length}</small>}
+          </CardTitle>
           {trash && trash.length > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>

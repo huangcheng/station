@@ -1,6 +1,6 @@
 import { createContext, useCallback, useEffect, useContext, useMemo, useState, type ReactNode } from "react"
-import { Moon, Sun } from "lucide-react"
-import { AppSidebar, PageFinder, type NavGroup } from "@/components/navigation"
+import { Moon, Sun, type LucideIcon } from "lucide-react"
+import { AppSidebar, CompactNavigation, PageFinder, type NavGroup } from "@/components/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -78,22 +78,23 @@ export function LocalClock() {
     <time
       title={clockFormat.resolvedOptions().timeZone}
       dateTime={now.toISOString()}
-      className="flex items-center gap-2 font-mono text-sm"
+      className="flex items-center gap-2 text-[13px] tabular-nums"
     >
-      <span className="hidden text-[10px] tracking-wider text-muted-foreground uppercase sm:inline">
-        Local
-      </span>
+      <span className="hidden font-sans text-xs text-muted-foreground sm:inline">Local</span>
       {clockFormat.format(now)}
     </time>
   )
 }
 
-export function Metrics({ items }: { items: [string, ReactNode][] }) {
+export function Metrics({ items }: { items: [string, ReactNode, LucideIcon][] }) {
   return (
     <dl className="console-metrics">
-      {items.map(([label, value]) => (
+      {items.map(([label, value, Icon]) => (
         <div key={label}>
-          <dt>{label}</dt>
+          <dt>
+            <Icon aria-hidden size={16} />
+            {label}
+          </dt>
           <dd>{value}</dd>
         </div>
       ))}
@@ -130,27 +131,23 @@ export function Layout({
       </a>
       <AppSidebar />
       <SidebarInset>
-        <header className="sticky top-0 z-20 flex min-h-14 shrink-0 items-center gap-2 border-b bg-card px-4 sm:gap-4 md:px-8">
-          <SidebarTrigger className="-ml-1" />
-          <span className="mr-auto border-l pl-3 text-[13px] font-medium text-muted-foreground">{group}</span>
-          <PageFinder />
-          <LocalClock />
-          <ThemeToggle />
+        <header className="console-top">
+          <div className="console-bar">
+            <SidebarTrigger />
+            <span className="mr-auto border-l pl-3 text-[13px] font-medium text-muted-foreground">
+              {group}
+            </span>
+            <PageFinder />
+            <LocalClock />
+            <ThemeToggle />
+          </div>
+          <CompactNavigation />
         </header>
-        <div
-          id="main-content"
-          tabIndex={-1}
-          className="mx-auto flex w-full max-w-[1232px] min-w-0 scroll-mt-20 flex-none flex-col gap-6 px-4 py-6 pb-14 md:px-8 md:pt-8 xl:px-10"
-        >
+        <div id="main-content" tabIndex={-1} className="mx-auto flex w-full min-w-0 flex-none flex-col gap-5">
           <section className="flex flex-wrap items-center justify-between gap-3" aria-labelledby="page-title">
-            <div className="min-w-0">
-              <h1
-                id="page-title"
-                className="text-[28px] leading-tight font-semibold tracking-[-.04em] sm:text-[32px]"
-              >
-                {title}
-              </h1>
-            </div>
+            <h1 id="page-title" className="min-w-0 text-lg leading-tight font-semibold tracking-tight">
+              {title}
+            </h1>
             {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
           </section>
           {children}

@@ -89,7 +89,7 @@ function Fleet() {
           <div className="console-split fleet-view">
             <section className="min-w-0">
               <div className="console-panel">
-                <h2 className="mb-5 text-lg font-semibold">Topology</h2>
+                <h2 className="mb-4 text-lg font-semibold">Topology</h2>
                 {names.length === 0 && <p>No node observations.</p>}
                 {names.map((name, i) => {
                   const local = net?.node === name
@@ -209,7 +209,7 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
               : "Unmanaged peer"}
         </p>
       </div>
-      <dl className="grid grid-cols-2 gap-x-2 gap-y-4 border-y py-4 text-sm sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-4 border-y py-4 text-sm sm:grid-cols-3">
         {[
           ["Release", metrics?.version ?? "—"],
           ["Uptime", fmt(metrics?.uptime, 3600, " h")],
@@ -226,7 +226,7 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
         ].map(([key, value]) => (
           <div key={key}>
             <dt className="text-xs text-muted-foreground">{key}</dt>
-            <dd className="mt-1 font-mono text-[13px] wrap-anywhere">{value}</dd>
+            <dd className="mt-1 text-base font-medium wrap-anywhere">{value}</dd>
           </div>
         ))}
       </dl>

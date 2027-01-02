@@ -31,7 +31,7 @@ function DJ() {
     }
   }
   return (
-    <main className="station-console mx-auto max-w-3xl space-y-6 p-4 sm:p-8">
+    <main className="station-console mx-auto max-w-3xl space-y-5 p-4 sm:p-8">
       <title>DJ desk · Station Console</title>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
         <BrandMark />
@@ -43,7 +43,7 @@ function DJ() {
         </div>
       </header>
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-semibold tracking-tight">DJ desk</h1>
+        <h1 className="text-lg font-semibold tracking-tight">DJ desk</h1>
         <LocalClock />
       </div>
       <p role="status" className="text-sm text-muted-foreground empty:hidden">
@@ -51,12 +51,18 @@ function DJ() {
       </p>
       {!data && !error && <Loading />}
       {data?.map((row) => (
-        <section key={row.mount} className="console-panel flex flex-wrap items-center justify-between gap-4">
+        <section key={row.mount} className="console-panel flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-mono text-sm wrap-anywhere text-muted-foreground">
-              {row.mount} · {error ? "Unavailable" : row.status}
+            <p className="flex flex-wrap items-center gap-2">
+              <code className="text-xs wrap-anywhere text-muted-foreground">{row.mount}</code>
+              <span
+                className="console-state"
+                data-tone={error ? "bad" : row.status === "playing" ? "ok" : "wait"}
+              >
+                {error ? "Unavailable" : row.status}
+              </span>
             </p>
-            <h2 className="mt-2 text-xl leading-snug font-medium tracking-tight wrap-anywhere">
+            <h2 className="mt-2 text-lg leading-snug font-medium tracking-tight wrap-anywhere">
               {row.title || "No track information"}
             </h2>
           </div>

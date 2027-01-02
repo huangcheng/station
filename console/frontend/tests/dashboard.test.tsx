@@ -39,6 +39,7 @@ function visit(role: string) {
 }
 
 it("keeps live counts, zero observations and missing reports distinct for an observer", async () => {
+  vi.stubGlobal("innerWidth", 800)
   const user = userEvent.setup()
   visit("observer")
   const chart = await screen.findByRole("slider", { name: "Recent listener counts" })
@@ -57,6 +58,20 @@ it("keeps live counts, zero observations and missing reports distinct for an obs
   expect(screen.queryByRole("dialog")).toBeNull()
   expect(screen.queryByRole("button", { name: "Find a page" })).toBeNull()
   expect(screen.queryByRole("link", { name: "Manage cluster" })).toBeNull()
+  expect(screen.queryByRole("navigation", { name: "Console pages" })).toBeNull()
+})
+
+it("marks only the current page in compact navigation and opens Status with its hash", async () => {
+  vi.stubGlobal("innerWidth", 800)
+  const user = userEvent.setup()
+  const router = visit("operator")
+  const pages = () => within(screen.getByRole("navigation", { name: "Console pages" }))
+  await screen.findByRole("navigation", { name: "Console pages" })
+  expect(pages().getByRole("link", { current: "page" })).toHaveTextContent("Network")
+  await user.click(pages().getByRole("link", { name: "Status" }))
+  expect(await screen.findByRole("heading", { name: "Status" })).toBeVisible()
+  expect(router.state.location.href).toBe("/console#status")
+  expect(pages().getByRole("link", { current: "page" })).toHaveTextContent("Status")
 })
 
 it("navigates by keyboard to the status hash and retains the collapsed sidebar", async () => {

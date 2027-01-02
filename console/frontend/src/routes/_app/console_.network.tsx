@@ -1,3 +1,4 @@
+import { Headphones, MemoryStick, RadioTower, Settings2 } from "lucide-react"
 import { SampleChart } from "@/components/sample-chart"
 import { Button } from "@/components/ui/button"
 import { createFileRoute, Link } from "@tanstack/react-router"
@@ -51,8 +52,11 @@ function NetworkPage() {
       actions={
         !observer &&
         !dj && (
-          <Button variant="outline" asChild>
-            <Link to="/console/cluster">Manage cluster</Link>
+          <Button asChild>
+            <Link to="/console/cluster">
+              <Settings2 aria-hidden />
+              Manage cluster
+            </Link>
           </Button>
         )
       }
@@ -65,26 +69,27 @@ function NetworkPage() {
         <>
           <Metrics
             items={[
-              ["Listeners", total ?? "—"],
-              ["Mounts", data.mounts.length],
+              ["Listeners", total ?? "—", Headphones],
+              ["Mounts", data.mounts.length, RadioTower],
               [
                 "VM memory",
                 <>
                   {(data.memory_bytes / 1048576).toFixed(1)} <small>MiB</small>
                 </>,
+                MemoryStick,
               ],
             ]}
           />
           <section className="console-panel space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="wrap-anywhere">{data.node}</h2>
-              <div className="flex gap-1" role="group" aria-label="Listener history">
+              <div className="console-segments" role="group" aria-label="Listener history">
                 {["Last 24 hours", "This tab"].map((text) => (
                   <Button
                     key={text}
                     size="sm"
                     aria-pressed={period === text}
-                    variant={period === text ? "default" : "ghost"}
+                    variant="ghost"
                     onClick={() => setPeriod(text)}
                   >
                     {text}
@@ -132,7 +137,7 @@ function NetworkPage() {
               {data.peers.map((p) => (
                 <div className="flex flex-wrap items-center justify-between gap-2" key={p.node}>
                   <span className="font-mono text-[13px] wrap-anywhere">{p.node}</span>
-                  <span className={p.connected ? "text-success" : "text-warning"}>
+                  <span className="console-state" data-tone={p.connected ? "ok" : "wait"}>
                     {p.connected ? "Connected" : "Disconnected"}
                   </span>
                 </div>
