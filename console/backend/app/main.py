@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .state import State
-from . import cluster, operations, imports, telemetry, fleet, monitor, routing
+from . import cluster, operations, imports, telemetry, fleet, monitor, routing, devices, tasks
 from .auth import Auth, clear_cookie, set_cookie, station_error
 from .proxy import router as proxy_router
 from .config import Settings
@@ -66,11 +66,14 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
                           state=app.state.store, accounts=settings.accounts, admin_totp=settings.admin_totp)
     app.include_router(proxy_router)
     app.include_router(cluster.operator)
+    app.state.bridge = devices.Bridge()
+    app.include_router(devices.operator)
     app.include_router(cluster.agent)
     app.state.routes = []
     app.state.route_network = {}
     app.state.route_seen = 0
     app.include_router(fleet.router)
+    app.include_router(tasks.router)
     app.include_router(monitor.router)
     app.include_router(routing.operator)
     app.include_router(routing.router)
@@ -86,7 +89,9 @@ def create_app(settings: Settings | None = None, tracer_provider=None) -> FastAP
             name = request.path_params.get("name", "")
             if re.fullmatch("[a-z0-9-]{1,32}", name):
                 route = route.replace("{name}", name)
-            app.state.store.record(actor, request.method + " " + route, response.status_code)
+            route = route.replace("{member_id}", str(request.path_params.get("member_id", "")))
+            operation = getattr(request.state, "operation", request.method + " " + route)
+            app.state.store.record(actor, operation, response.status_code)
         return response
 
     @app.get("/api/radio/{name}")

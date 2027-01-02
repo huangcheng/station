@@ -12,6 +12,7 @@ type Schedule = {
   timezone: string
   enabled?: boolean
   public?: boolean
+  standby_source?: string
   daily: unknown[]
   weekly?: Record<string, unknown[]>
 }
@@ -29,20 +30,48 @@ type Preview = {
 }
 
 function Programming() {
-  const { put, post } = useSession()
+  const { put, post, device } = useSession()
   const { data, error, refresh } = useStationQuery<{
+    revision?: number
     available: boolean
     schedule: Schedule | null
     status: string
   }>("/api/schedule", { intervalMs: 30000, pauseWhenHidden: true })
   const [preview, setPreview] = useState<{ text: string; data: Preview } | null>(null)
+  const [revision, setRevision] = useState<number>()
   const [draft, setDraft] = useState<string | null>(null)
   const [message, update] = useState("")
   const [pending, setPending] = useState<"preview" | "save" | null>(null)
   const busy = pending !== null
-  const text = draft ?? JSON.stringify(data?.schedule ?? example, null, 2)
+  const mirror = data?.schedule?.standby_source
+  const text = draft ?? JSON.stringify((mirror ? null : data?.schedule) ?? example, null, 2)
+  async function assign(form: FormData) {
+    if (
+      !window.confirm(
+        "Replace automatic programming on this device and follow the gateway playlist for all listeners?",
+      )
+    )
+      return
+    setPending("save")
+    try {
+      await put("/api/devices/" + device + "/standby", {
+        source: form.get("source"),
+        target: form.get("target"),
+        revision: data?.revision,
+      })
+      setDraft(null)
+      setPreview(null)
+      await refresh()
+      update("Standby assigned")
+    } catch (e) {
+      update(e instanceof Error ? e.message : "Assignment failed")
+    } finally {
+      setPending(null)
+    }
+  }
   function changeSchedule(value: string | null) {
     setPreview(null)
+    if (draft === null) setRevision(data?.revision)
     setDraft(value)
     update("")
   }
@@ -64,14 +93,17 @@ function Programming() {
     try {
       const value = JSON.parse(text)
       if (
-        value.enabled &&
+        (value.enabled || mirror) &&
         !window.confirm(
-          "Update the selection and playback order on /" +
-            value.playlist +
-            " at each scheduled change for everyone?",
+          mirror
+            ? "Stop following the gateway and save this weekly schedule?"
+            : "Update the selection and playback order on /" +
+                value.playlist +
+                " at each scheduled change for everyone?",
         )
       )
         return
+      if (device) value.revision = draft === null ? data?.revision : revision
       await put("/api/schedule", value)
       await refresh()
       setPreview(null)
@@ -99,8 +131,49 @@ function Programming() {
             <p>Configure persistent console storage to enable programming.</p>
           ) : (
             <>
+              {device && (
+                <details key={data.revision} open={!!mirror}>
+                  <summary className="cursor-pointer text-sm font-medium">Standby playlist</summary>
+                  <p className="my-2 text-sm text-muted-foreground">
+                    Follow a gateway playlist instead of the weekly schedule. Use albums, artists or genres
+                    available on both devices. Audio files stay on each device. Save a weekly schedule to stop
+                    following.
+                  </p>
+                  <form
+                    className="flex flex-wrap items-end gap-3"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void assign(new FormData(event.currentTarget))
+                    }}
+                  >
+                    <label className="grid gap-1 text-sm">
+                      Gateway playlist
+                      <input
+                        className="rounded border p-2"
+                        name="source"
+                        pattern="[a-z0-9\-]{1,32}"
+                        defaultValue={mirror}
+                        required
+                      />
+                    </label>
+                    <label className="grid gap-1 text-sm">
+                      Existing standby playlist
+                      <input
+                        className="rounded border p-2"
+                        name="target"
+                        pattern="[a-z0-9\-]{1,32}"
+                        defaultValue={mirror ? data.schedule?.playlist : ""}
+                        required
+                      />
+                    </label>
+                    <Button disabled={busy || draft !== null} variant="outline">
+                      Follow playlist
+                    </Button>
+                  </form>
+                </details>
+              )}
               <fieldset disabled={busy}>
-                <WeekEditor text={text} update={changeSchedule} />
+                <WeekEditor remote={!!device} text={text} update={changeSchedule} />
               </fieldset>
               <details>
                 <summary className="mb-2 cursor-pointer text-sm">Advanced schedule JSON</summary>

@@ -13,7 +13,15 @@ type Week = {
   public?: boolean
 }
 const selectStyle = "w-36 rounded-md border px-3 py-2"
-export function WeekEditor({ text, update }: { text: string; update: (value: string) => void }) {
+export function WeekEditor({
+  text,
+  update,
+  remote,
+}: {
+  remote?: boolean
+  text: string
+  update: (value: string) => void
+}) {
   const [day, select] = useState("daily")
   let week: Week
   try {
@@ -23,8 +31,10 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
       typeof week.playlist !== "string" ||
       typeof week.timezone !== "string" ||
       (week.weekly !== undefined &&
-        (!week.weekly || typeof week.weekly !== "object" ||
-          Array.isArray(week.weekly) || Object.keys(week.weekly).some((key) => !days.includes(key)))) ||
+        (!week.weekly ||
+          typeof week.weekly !== "object" ||
+          Array.isArray(week.weekly) ||
+          Object.keys(week.weekly).some((key) => !days.includes(key)))) ||
       [week.daily, ...Object.values(week.weekly ?? {})].some(
         (list) =>
           !Array.isArray(list) ||
@@ -76,14 +86,16 @@ export function WeekEditor({ text, update }: { text: string; update: (value: str
           />{" "}
           Run automatically
         </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={week.public ?? false}
-            onChange={(e) => patch({ public: e.target.checked })}
-          />{" "}
-          Publish labels and recent titles
-        </label>
+        {!remote && (
+          <label>
+            <input
+              type="checkbox"
+              checked={week.public ?? false}
+              onChange={(e) => patch({ public: e.target.checked })}
+            />{" "}
+            Publish labels and recent titles
+          </label>
+        )}
       </div>
       <div className="week-days console-segments">
         {["daily", ...days].map((key) => {

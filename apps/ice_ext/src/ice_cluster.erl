@@ -99,7 +99,7 @@ init([]) ->
     %% exchange mounts, so neither side can be left out of date.
     {_PgRef, Existing} = pg:monitor(?SCOPE, ?GROUP),
     ok = net_kernel:monitor_nodes(true),
-    [erlang:disconnect_node(N) || N <- nodes(), not ice_peer_policy:allowed(N)],
+    [reject_peer(N) || N <- nodes(), not ice_peer_policy:allowed(N)],
     case ice_edge:connected() of
         true -> [exchange(P) || P <- lists:delete(self(), Existing), ice_peer_policy:allowed(node(P))];
         false -> [erlang:disconnect_node(N) || N <- nodes()]
@@ -111,21 +111,41 @@ init([]) ->
     {ok, #{nodes => Nodes}}.
 
 handle_call({set_removed, Name, Remove}, _, S) ->
-    {reply, ice_peer_policy:update(Name, Remove), S};
+    apply_policy(ice_peer_policy:update(Name, Remove), S);
 handle_call({sync_removed, Names}, _, S) ->
-    {reply, ice_peer_policy:sync(Names), S};
+    apply_policy(ice_peer_policy:sync(Names), S);
 handle_call(_Request, _From, S) ->
     {reply, ok, S}.
+
+apply_policy(ok, S) ->
+    [reject_peer(N) || N <- nodes(), not ice_peer_policy:allowed(N)],
+    {reply, ok, S};
+apply_policy(Error, S) ->
+    {reply, Error, S}.
+
+%% A peer with a live grant can retry while the previous distribution
+%% connection is closing. Recheck after nodeup and pg have converged.
+%% Always consult the latest policy so reapproval cancels a pending cut.
+reject_peer(Node) ->
+    erlang:disconnect_node(Node),
+    erlang:send_after(250, self(), {verify_disconnect, Node}).
 
 handle_cast(_Msg, S) ->
     {noreply, S}.
 
+handle_info({verify_disconnect, Node}, S) ->
+    case lists:member(Node, nodes()) andalso
+         (not ice_edge:connected() orelse not ice_peer_policy:allowed(Node)) of
+        true -> reject_peer(Node);
+        false -> ok
+    end,
+    {noreply, S};
 handle_info(Msg, S) ->
     case ice_edge:connected() of
         true -> dispatch(Msg, S);
         false ->
             case Msg of
-                {nodeup, Peer} -> erlang:disconnect_node(Peer);
+                {nodeup, Peer} -> reject_peer(Peer);
                 _ -> ok
             end,
             {noreply, S}
@@ -134,14 +154,17 @@ handle_info(Msg, S) ->
 dispatch({nodeup, Node}, S) ->
     case ice_peer_policy:allowed(Node) of
         true -> joined(Node, S);
-        false -> erlang:disconnect_node(Node), {noreply, S}
+        false -> reject_peer(Node), {noreply, S}
     end;
 dispatch(connect, S) ->
     {noreply, connect_missing(S)};
 %% A peer's ice_cluster joined the group (or left): exchange mounts so a
 %% lost announcement is repaired from either side.
 dispatch({_PgRef, join, _Group, Pids}, S) ->
-    [exchange(P) || P <- Pids, P =/= self(), ice_peer_policy:allowed(node(P))],
+    [case ice_peer_policy:allowed(node(P)) of
+         true -> exchange(P);
+         false -> reject_peer(node(P))
+     end || P <- Pids, P =/= self()],
     {noreply, S};
 dispatch({_PgRef, leave, _Group, _Pids}, S) ->
     {noreply, S};

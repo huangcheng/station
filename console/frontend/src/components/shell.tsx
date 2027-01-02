@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useContext, useMemo, useState, type ReactNode } from "react"
 import { Moon, Sun, type LucideIcon } from "lucide-react"
 import { AppSidebar, CompactNavigation, PageFinder, SectionLinks } from "@/components/navigation"
+import { DevicePicker } from "./device-picker"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -147,6 +148,7 @@ export function Layout({
         <div id="main-content" tabIndex={-1} className="mx-auto flex w-full min-w-0 flex-none flex-col gap-5">
           <div className="console-view-tools">
             <SectionLinks />
+            <DevicePicker />
             {actions && <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
           </div>
           {children}

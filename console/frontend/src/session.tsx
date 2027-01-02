@@ -4,6 +4,7 @@ import { api, SessionLost } from "./api"
 export type SessionState = "loading" | "anonymous" | "signed-in"
 
 type SessionValue = {
+  device?: string
   observer: boolean
   dj: boolean
   state: SessionState
@@ -86,4 +87,33 @@ export function useSession(): SessionValue {
   const v = useContext(Ctx)
   if (!v) throw new Error("useSession must be used inside <SessionProvider>")
   return v
+}
+
+export function devicePage(path: string) {
+  return /^\/(playlists(\/.*)?|library|console\/programming)$/.test(path)
+}
+
+export function DeviceSession({ device, children }: { device: string; children: ReactNode }) {
+  const parent = useSession()
+  const scoped = useMemo<SessionValue>(() => {
+    if (!device) return parent
+    const url = (path: string) =>
+      /^\/api\/(library|playlists|schedule)(\/|\?|$)/.test(path)
+        ? "/api/devices/" + device + path.slice(4)
+        : path
+    return {
+      ...parent,
+      device,
+      get: (path) => parent.get(url(path)),
+      post: (path, body) => parent.post(url(path), body),
+      put: (path, body) => parent.put(url(path), body),
+      del: (path, body) => parent.del(url(path), body),
+    }
+  }, [parent, device])
+  return <Ctx.Provider value={scoped}>{children}</Ctx.Provider>
+}
+
+export function useDeviceHash() {
+  const { device } = useSession()
+  return (path: string) => (device && devicePage(path) ? "device-" + device : undefined)
 }

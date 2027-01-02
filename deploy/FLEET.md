@@ -12,6 +12,130 @@ in sync. The Console serves `/availability`, `/radio-sw.js`,
 The station serves `/status`, `/status-json.xsl` and the actual mounts.
 Use a different path for each mount and Console resource.
 
+## Connect a device
+
+Use **Fleet → Connect device** for Linux with systemd credentials, Python 3,
+curl, sha256sum and sudo. The command installs the agent on a prepared host.
+It can also start a new Docker release using a local profile. Use one Console
+worker and persistent storage. Keep the worker reachable by HTTPS from the
+device. Forward `/api/edge/*` to Console with the Authorization header intact,
+no caching, and enough time for a three-second poll. Allow request bodies
+up to 10 MiB for library reports. Only trust the Console you administer,
+as it supplies both the installer and its checksum.
+
+Prepare **one** of these configurations before creating the invitation.
+
+- **Existing managed release** — start isolated, listening for management
+  on loopback port 9101. Store its admin password in root-owned
+  `/etc/station-agent/admin` with mode 0600. The command asks which absolute
+  paths inside the release may be mounted. Separate them with spaces.
+  Use simple paths without whitespace. A blank answer keeps the folder
+  list read-only. To use a different management port append `--port NUMBER`.
+- **New Docker release** — install Docker Engine, prepare an image built from
+  `deploy/Dockerfile` for the target CPU (Linux amd64 or arm64), and pin its
+  registry digest. Create root-owned `/etc/station-agent` with mode 0700.
+  Put `ca.pem`, `node.pem` and `node.key` in its `tls` subdirectory, readable
+  by container UID 10001. Follow [the transport guide](README.md#distribution-over-public-ips)
+  for certificate identity, host firewall and security groups. The new
+  device initiates the connection. Allow its address at the gateway on the
+  fixed distribution port. Keep EPMD private. Write the following profile
+  outside the checkout to `/etc/station-agent/transport.json` with mode 0600.
+  Replace the example values, including the image digest, gateway IPv4 address
+  and shared cookie. Use short hostnames and a 20–255 character cookie made
+  from letters, digits, underscores or dashes.
+
+```json
+{
+  "node": "studio@studio",
+  "role": "hybrid",
+  "gateway": "radio@radio",
+  "address": "192.0.2.1",
+  "port": 24861,
+  "image": "registry.example.com/station@sha256:REPLACE_WITH_IMAGE_DIGEST",
+  "cookie": "REPLACE_WITH_THE_FLEET_COOKIE",
+  "media": ["/srv/music"]
+}
+```
+
+Docker binds listener port 8000 and the admin port to host loopback.
+Arrange an HTTPS listener proxy separately if this node serves the public.
+Use an empty media list for listener-only edges. Each local media folder
+is mounted read-only as `/media/library-1`, `/media/library-2` and so on.
+Grant UID 10001 read and search access. Keep the generated admin password,
+container settings and persistent playlists under `/etc/station-agent` private
+and backed up. Never rename a running node or reuse its database on a new identity.
+
+1. Enter the exact node name and role. Copy the generated command onto
+   the host. It checks the package checksum before running the installer.
+   Enter the invitation at the hidden prompt. Keep it out of shell history.
+2. Return to **Cluster**, open **Approve**, verify the identity and enter
+   the eight digits printed on the host. Both steps share a 15-minute
+   window. After five wrong answers or expiry, revoke the request and
+   issue a new invitation. Stop the agent before replacing an expired
+   credential. Preserve its configuration, move the previous membership
+   file aside privately and run the matching agent with `--claim-only`
+   as in [manual enrollment](README.md#managed-cluster-nodes). The installer
+   refuses to overwrite an installed service.
+3. Check `systemctl status station-agent` and the agent report in **Fleet**.
+   Verify the gateway sees the peer separately. For a failed fresh boot,
+   check `docker logs station-device` and the private `node/run.json` before
+   retrying. Keep the volume and credentials. The installer leaves a
+   provisioned node isolated until approval.
+4. On an active hybrid or origin choose **Library**, mount an approved
+   folder, then check the scanned tracks. Use **Playlists** on the same
+   device to compose and preview a selection. A new playlist creates a
+   mount for everyone. Choose a unique name across the fleet. Confirm the
+   owner in **Network** and decode audio through the listener URL. The
+   duplicate check covers mounts visible at creation time. Concurrent
+   creators and disconnected nodes still require operator coordination.
+5. **Programming** assigns one weekly schedule or one standby selection
+   per device. The standby follows a distinct existing gateway playlist
+   every 30 seconds using genre, artist or album selectors. Supply the
+   media on both nodes first. Empty selections leave playback unchanged.
+   Configure listener failover separately in **Routing**. Disable automation
+   before editing its target. Keep file-based standby assignments separate.
+
+For an already enrolled agent, update the script and add `--manage` and
+one `--allow-root PATH` per approved directory to its service command.
+Preserve the existing credentials. Remote programming uses outbound HTTPS
+independently of lease renewal. It cannot upload or delete tracks, execute
+commands or browse arbitrary paths. A stale report, drain or revoked grant
+blocks new operations. A timeout after a change may mean the response was
+lost. Reload before retrying. Revision checks protect against stale Console
+drafts. Concurrent edits directly through the node API bypass that protection.
+
+## Request a maintenance task
+
+Use `scripts/fleet-task.py` on a trusted administration host with access to
+the live Console SQLite file. Keep the plan outside git with mode 0600.
+The member ID is the number in the device link or the authenticated
+`/api/fleet` result. For example, publish generated audio to a new
+directory on a shared filesystem visible to that device.
+
+```json
+{"member_id":7,"node":"studio@studio","label":"Morning rotation","kind":"Publish",
+ "source":"/srv/approved/morning","destination":"/srv/shared/morning-v2"}
+```
+
+1. Advertise the plan with `python3 scripts/fleet-task.py /path/console.sqlite3 /private/plan.json`.
+   Fleet shows the task label and state. Paths, SSH configuration and
+   image references remain local.
+2. Select the member in **Fleet**, review the task and choose **Request**.
+3. Review the private plan independently. Within five minutes, repeat the
+   command with `--apply` to run it once. Review the result and verify
+   playback. Advertise again for a new request. Investigate interrupted
+   tasks marked Running before clearing their state.
+
+For a Compose-managed service use `Upgrade` or `Rollback` and replace
+`source` and `destination` with a `deployment` object containing one
+[rollout inventory entry](#controlled-changes), including its pinned target
+image and explicit maintenance confirmation. Stage the image first. Set
+maintenance with at least five minutes left, drain listener nodes, move
+hosted sources and verify zero local listeners. Wait for fresh gateway and
+agent observations. A healthy container still requires listener verification.
+The standalone Docker bootstrap uses a different lifecycle. Its image and
+data paths are recorded locally for administrator-managed replacement.
+
 ## Enroll and inspect
 
 1. Provision the station host and its [distribution transport](README.md#distribution-over-public-ips).

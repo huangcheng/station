@@ -1,5 +1,7 @@
 """Local rehearsal. No SSH, systemd changes or real library."""
 import importlib.util
+import json
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import subprocess
@@ -68,6 +70,65 @@ class FleetTools(unittest.TestCase):
         self.assertIn("--port 9101 --state %d/membership", data)
         self.assertNotIn("PASSWORD", data)
 
+    def test_device_installer(self):
+        self.assertIn("--manage --allow-root /media/test",
+                      installer.unit("https://radio.example.com", 9101, True, ["/media/test"]))
+        for path in ("/a/../b", "relative", "/a --claim", "/%d"):
+            with self.assertRaises(ValueError):
+                installer.unit("https://radio.example.com", 9101, True, [path])
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            tls = base / "tls"
+            tls.mkdir()
+            for name in ("ca.pem", "node.key", "node.pem"):
+                (tls / name).touch()
+            (base / "audio").mkdir()
+            value = dict(node="studio@studio", gateway="radio@radio", role="hybrid", cookie="a"*32, port=24861,
+                         image=TARGET["image"], media=[str(base / "audio")], address="192.0.2.1")
+            profile = base / "transport.json"
+            profile.write_text(json.dumps(value))
+            profile.chmod(0o600)
+            original = Path.stat
+            def stat(path, *args, **kwargs):
+                info = original(path, *args, **kwargs)
+                if path != profile:
+                    return info
+                return type(info)((*info[:4], 0, *info[5:]))
+            with patch.object(Path, "stat", stat), patch.object(installer.os, "chown"), \
+                    patch.object(installer.subprocess, "run") as docker, \
+                    patch.object(installer.http.client, "HTTPConnection") as client:
+                response = client.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = json.dumps(dict(node=value["node"], edge=dict(role="hybrid", mode="isolated")))
+                self.assertEqual(installer.bootstrap(base, 9101), ["/media/library-1"])
+                command = docker.call_args.args[0]
+                self.assertEqual(command[-1], value["image"])
+                self.assertIn("127.0.0.1:9101:9101", command)
+                self.assertTrue(any("dst=/media/library-1,readonly" in arg for arg in command))
+                self.assertNotIn(value["cookie"], " ".join(command))
+                self.assertIn("STATION_MANAGED_ROLE=hybrid", (base / "node/container.env").read_text())
+                with self.assertRaises(SystemExit):
+                    installer.bootstrap(base, 9101)
+
+    def test_remote_management_is_scoped(self):
+        calls = []
+        def call(method, path, body=None):
+            calls.append((method, path, body))
+            if path == "/library/roots":
+                return 200, {"roots": []}
+            if path == "/playlists/preview":
+                return 200, {"tracks": 0}
+            raise AssertionError(path)
+        roots = {"method": "PUT", "path": "/library/roots", "body": {
+            "roots": ["/private"], "revision": agent.version({"roots": []})}}
+        self.assertEqual(agent.manage(roots, call, {"/media"})[0], 409)
+        draft = dict(name="test", order="shuffle", entries=[dict(type="genre", value="Jazz")])
+        self.assertEqual(agent.manage(dict(method="POST", path="/playlists", body=draft), call, set())[0], 409)
+        self.assertEqual(calls[-1][1], "/playlists/preview")
+        with self.assertRaises(ValueError):
+            agent.manage(dict(method="PUT", path="/network/lease"), call, set())
+        self.assertEqual(len(calls), 2)
+
     def test_metrics(self):
         info = {"peers": [{"node": "peer", "connected": False}], "mounts": [{"mount": "/live"}]}
         before = (1, 100, 30, 400, 200)
@@ -76,6 +137,11 @@ class FleetTools(unittest.TestCase):
         self.assertEqual((sample["cpu"], sample["tx_bps"], sample["rx_bps"]), (50, 400, 800))
         self.assertEqual(sample["peers"], [])
         self.assertEqual(sample["mounts"], ["/live"])
+        self.assertNotIn("hosted", sample)
+        info.update(node="local", mounts=[dict(mount="/live", owner="peer")])
+        self.assertEqual(agent.measurements(info, None, None, None, None)["hosted"], 0)
+        info["mounts"].append(dict(mount="/local", owner="local"))
+        self.assertEqual(agent.measurements(info, None, None, None, None)["hosted"], 1)
         self.assertNotIn("cpu", agent.measurements(info, None, None, None, None))
 
     def test_standby_writes_only_previewed_selection(self):

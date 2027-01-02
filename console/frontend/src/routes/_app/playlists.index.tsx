@@ -1,3 +1,4 @@
+import { useDeviceHash } from "@/session"
 import { useState } from "react"
 import { Link, createFileRoute } from "@tanstack/react-router"
 import { Plus, Search } from "lucide-react"
@@ -14,6 +15,7 @@ export const Route = createFileRoute("/_app/playlists/")({ component: PlaylistsP
 
 /** Configure › Playlists: what plays, on which mount. */
 export function PlaylistsPage() {
+  const deviceHash = useDeviceHash()
   const { data: playlists, error } = useStationQuery<Playlist[]>("/api/playlists")
   const [search, setSearch] = useState("")
   const query = search.trim().toLowerCase()
@@ -27,7 +29,7 @@ export function PlaylistsPage() {
       title="Playlists"
       actions={
         <Button asChild>
-          <Link to="/playlists/$name" params={{ name: "new" }}>
+          <Link to="/playlists/$name" hash={deviceHash("/playlists")} params={{ name: "new" }}>
             <Plus className="size-4" aria-hidden /> New playlist
           </Link>
         </Button>
@@ -40,6 +42,7 @@ export function PlaylistsPage() {
           No playlists yet.{" "}
           <Link
             to="/playlists/$name"
+            hash={deviceHash("/playlists")}
             params={{ name: "new" }}
             className="text-link underline underline-offset-4"
           >
@@ -92,6 +95,7 @@ export function PlaylistsPage() {
                 <TableCell>
                   <Link
                     to="/playlists/$name"
+                    hash={deviceHash("/playlists")}
                     params={{ name: p.name }}
                     className="font-semibold text-link after:absolute after:inset-0 hover:underline"
                   >

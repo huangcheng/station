@@ -21,7 +21,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react"
-import { useSession } from "@/session"
+import { useSession, useDeviceHash } from "@/session"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import {
@@ -121,8 +121,9 @@ function usePage() {
 }
 
 export function SectionLinks() {
+  const deviceHash = useDeviceHash()
   const page = usePage()
-  const { observer, dj } = useSession()
+  const { observer, dj, device } = useSession()
   if (!page || observer || dj) return null
   const links = NAV.filter((item) => item.section === page.section)
   if (links.length < 2) return null
@@ -131,11 +132,11 @@ export function SectionLinks() {
       {links.map((item) => (
         <Link
           key={item.path}
-          to={item.path}
+          to={item.path} hash={deviceHash(item.path)}
           aria-current={page === item ? "page" : undefined}
           aria-label={item.name === "Cluster" ? "Manage cluster" : undefined}
         >
-          {item.tab ?? item.name}
+          {device && item.path === "/maintenance" ? "Gateway maintenance" : item.tab ?? item.name}
         </Link>
       ))}
     </nav>
@@ -143,6 +144,7 @@ export function SectionLinks() {
 }
 
 export function StudioMenu({ className }: { className: string }) {
+  const deviceHash = useDeviceHash()
   const { logout } = useSession()
   return (
     <Sheet>
@@ -156,7 +158,7 @@ export function StudioMenu({ className }: { className: string }) {
             <Link
               key={path}
               to={path}
-              hash={hash}
+              hash={hash ?? deviceHash(path)}
               className="flex items-center gap-3 rounded-lg p-3 text-sm hover:bg-muted"
             >
               <Icon size={17} />
@@ -185,6 +187,7 @@ export function BrandMark() {
 }
 
 export function PageFinder() {
+  const deviceHash = useDeviceHash()
   const { observer, dj } = useSession()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
@@ -229,7 +232,7 @@ export function PageFinder() {
                 value={name}
                 onSelect={() => {
                   setOpen(false)
-                  void navigate({ to: path, hash })
+                  void navigate({ to: path, hash: hash ?? deviceHash(path) })
                 }}
               >
                 <Icon /> {name}
@@ -254,6 +257,7 @@ export function PageFinder() {
 }
 
 export function CompactNavigation() {
+  const deviceHash = useDeviceHash()
   const { isMobile } = useSidebar()
   const { observer, dj } = useSession()
   const page = usePage()
@@ -270,7 +274,7 @@ export function CompactNavigation() {
         <Link
           key={path}
           to={path}
-          hash={hash}
+          hash={hash ?? deviceHash(path)}
           aria-current={page?.section === name ? "page" : undefined}
           activeOptions={{ includeHash: true }}
         >
@@ -283,6 +287,7 @@ export function CompactNavigation() {
 }
 
 export function AppSidebar() {
+  const deviceHash = useDeviceHash()
   const page = usePage()
   const { logout, observer } = useSession()
   const { setOpenMobile } = useSidebar()
@@ -326,7 +331,7 @@ export function AppSidebar() {
                   ).map((n) => (
                     <SidebarMenuItem key={n.path}>
                       <SidebarMenuButton asChild isActive={observer ? n === page : page?.section === n.name}>
-                        <Link to={n.path} hash={n.hash} onClick={() => setOpenMobile(false)}>
+                        <Link to={n.path} hash={n.hash ?? deviceHash(n.path)} onClick={() => setOpenMobile(false)}>
                           <n.icon aria-hidden />
                           {n.name}
                         </Link>

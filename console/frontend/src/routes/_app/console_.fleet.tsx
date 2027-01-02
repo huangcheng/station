@@ -1,5 +1,5 @@
 import { SampleChart } from "@/components/sample-chart"
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { Server, RadioTower } from "lucide-react"
 import { ErrorFlash, Layout, Loading } from "@/components/shell"
@@ -19,6 +19,7 @@ type Profile = {
   maintenance_until: number
 }
 type Metrics = {
+  manage?: boolean
   memory_bytes?: number
   cpu?: number
   uptime?: number
@@ -30,7 +31,9 @@ type Metrics = {
   cert_expires?: number
   peers?: string[]
 }
+type FleetTask = { member_id: number; label: string; kind: string; status: string; revision: string }
 type Snapshot = {
+  tasks?: FleetTask[]
   network:
     | (Omit<Metrics, "peers"> & {
         node: string
@@ -41,6 +44,7 @@ type Snapshot = {
   members: Record<
     string,
     {
+      id: number
       metrics: Metrics | null
       mode: string | null
       phase: string
@@ -70,7 +74,16 @@ function Fleet() {
   )
   const node = names.includes(selected) ? selected : names[0]
   return (
-    <Layout title="Fleet">
+    <Layout
+      title="Fleet"
+      actions={
+        <Button asChild>
+          <Link to="/console/cluster" hash="connect">
+            Connect device
+          </Link>
+        </Button>
+      }
+    >
       {error ? (
         <ErrorFlash message={error} />
       ) : !data ? (
@@ -147,7 +160,23 @@ function Fleet() {
 }
 
 function Details({ data, node, refresh }: { data: Snapshot; node: string; refresh: () => Promise<void> }) {
-  const { put } = useSession()
+  const { put, post } = useSession()
+  const [taskMessage, setTaskMessage] = useState("")
+  async function requestTask(task: FleetTask) {
+    if (
+      !window.confirm(
+        "Request " + task.kind + " · " + task.label + " on " + node + "? A host administrator must approve.",
+      )
+    )
+      return
+    try {
+      await post("/api/fleet/" + task.member_id + "/task", { label: task.label, revision: task.revision })
+      await refresh()
+      setTaskMessage("Requested. Host approval expires in five minutes.")
+    } catch (error) {
+      setTaskMessage(error instanceof Error ? error.message : "Task unavailable")
+    }
+  }
   const net = data.network,
     member = data.members[node],
     local = net?.node === node
@@ -230,6 +259,42 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
           {hosted?.map((m) => m.mount + " (" + fmt(m.listeners) + ")").join(", ") ||
             (hosted ? "None" : "Unknown")}
         </p>
+        {member?.metrics?.manage && member.phase === "active" && member.mode === "active" && (
+          <nav className="flex flex-wrap gap-2" aria-label="Manage broadcasts">
+            <Button variant="outline" asChild>
+              <Link to="/library" hash={"device-" + member.id}>
+                Library
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link to="/playlists" hash={"device-" + member.id}>
+                Playlists
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link to="/console/programming" hash={"device-" + member.id}>
+                Schedule
+              </Link>
+            </Button>
+          </nav>
+        )}
+        {data.tasks
+          ?.filter((task) => task.member_id === member?.id)
+          .map((task) => (
+            <div key={task.label} className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {task.kind} · {task.label}
+              </span>
+              {task.status === "Ready" ? (
+                <Button variant="outline" onClick={() => requestTask(task)}>
+                  Request
+                </Button>
+              ) : (
+                <span className="text-muted-foreground">{task.status}</span>
+              )}
+            </div>
+          ))}
+        {taskMessage && <p role="status">{taskMessage}</p>}
         {member?.seen && <p className="text-muted-foreground">Last heartbeat · {time(member.seen)}</p>}
       </div>
       {history.error && <ErrorFlash message={history.error} />}

@@ -17,6 +17,7 @@ export interface NowPlaying {
 export type PlaylistStatus = "playing" | "stopped" | "empty"
 
 export interface Playlist {
+  revision?: string
   name: string
   mount: string
   order: "sorted" | "shuffle"

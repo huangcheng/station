@@ -42,7 +42,7 @@ def exercise(c):
     wait_for(lambda: c.get("/api/health").status_code == 200)
     c.post("/api/login", json={"username": "admin", "password": password}).raise_for_status()
     assert c.post("/api/cluster/invite", json={"node": "a@localhost"}).status_code == 409
-    ticket = c.post("/api/cluster/invite", json={"node": "b@localhost", "role": "hybrid"}).raise_for_status().json()
+    ticket = c.post("/api/cluster/invite", json={"node": "b@localhost", "role": "hybrid", "paired": True}).raise_for_status().json()
     state = work / "agent.json"
 
     def status():
@@ -56,14 +56,19 @@ def exercise(c):
         c.post(f"/api/cluster/{edge['id']}/{action}", json={"revision": edge["revision"]}).raise_for_status()
 
     agent = Path(__file__).with_name("station-edge.py")
-    command = [agent, url, "--port", "18022", "--state", state]
+    command = [agent, url, "--port", "18022", "--state", state, "--manage", "--allow-root", str(work / "album")]
     env = dict(os.environ, STATION_ADMIN_PASSWORD=password, SSL_CERT_FILE=str(cert))
-    subprocess.run([sys.executable, *command, "--claim-only"], env=env, check=True, timeout=15,
+    claim = subprocess.run([sys.executable, *command, "--claim-only"], stdout=subprocess.PIPE, env=env, check=True, timeout=15,
                    input=(ticket["token"] + "\n").encode())
     with process(command, env=env) as child:
         wait_for(lambda: member()["mode"] == "isolated")
         assert member()["phase"] == "pending" and state.stat().st_mode & 0o777 == 0o600
-        change("approve")
+        assert member()["paired"]
+        approval = f"/api/cluster/{member()['id']}/approve"
+        revision = member()["revision"]
+        assert c.post(approval, json=dict(revision=revision)).status_code == 409
+        code = claim.stdout.decode().split("Pairing code: ")[1][:8]
+        c.post(approval, json=dict(revision=revision, code=code)).raise_for_status()
         wait_for(lambda: member()["mode"] == "active" and any(
             p["connected"] for p in status()["network"]["peers"]))
         assert member()["role"] == "hybrid"
@@ -72,6 +77,39 @@ def exercise(c):
         metrics = c.get("/api/fleet").raise_for_status().json()["members"]["b@localhost"]["metrics"]
         assert metrics["memory_bytes"] > 0 and metrics["uptime"] >= 0 and metrics["version"]
         assert metrics["rtt_ms"] is not None and "/album" in metrics["mounts"]
+        device = c.get("/api/devices").raise_for_status().json()[0]
+        assert device["ready"] and device["node"] == "b@localhost"
+        prefix = f"/api/devices/{device['id']}"
+        roots = c.get(prefix + "/library/roots").raise_for_status().json()
+        assert roots["allowed"] == [str(work / "album")]
+        c.put(prefix + "/library/roots", json=dict(roots=roots["allowed"],
+                                                  revision=roots["revision"])).raise_for_status()
+        wait_for(lambda: c.get(prefix + "/library/tracks").raise_for_status().json())
+        draft = dict(name="device-test", order="sorted", entries=[dict(type="folder", value=roots["allowed"][0])])
+        playlists = prefix + "/playlists"
+        target = playlists + "/device-test"
+        assert c.post(playlists + "/preview", json=draft).raise_for_status().json()["tracks"] == 1
+        assert c.post(playlists, json=draft).raise_for_status().status_code == 201
+        wait_for(lambda: any(m["mount"] == "/device-test" and m["owner"] == "b@localhost"
+                             for m in status()["network"]["mounts"]))
+        with httpx.stream("GET", "http://127.0.0.1:18001/device-test", timeout=10) as stream:
+            capture = work / "device-test.mp3"
+            capture.write_bytes(next(stream.raise_for_status().iter_bytes(chunk_size=48000)))
+            subprocess.run([sys.executable, Path(__file__).with_name("check-tone.py"), capture, "880"], check=True)
+        draft.update(revision=c.get(target).raise_for_status().json()["revision"], order="shuffle")
+        c.put(target, json=draft).raise_for_status()
+        assert c.put(target, json=draft).status_code == 409
+        c.post(target + "/skip").raise_for_status()
+        program = dict(playlist="device-test", enabled=False, timezone="UTC", revision=0,
+                       daily=[dict(start="00:00", entries=draft["entries"])])
+        c.post(prefix + "/schedule/preview", json=program).raise_for_status()
+        c.put(prefix + "/schedule", json=program).raise_for_status()
+        assert c.put(prefix + "/schedule", json=program).status_code == 409
+        assert c.get(prefix + "/schedule").json()["revision"] == 1
+        current = c.get(target).raise_for_status().json()
+        assert current["order"] == "shuffle"
+        c.request("DELETE", target, json={"revision": current["revision"]}).raise_for_status()
+        wait_for(lambda: all(m["mount"] != "/device-test" for m in status()["network"]["mounts"]))
         assert "/album" in c.get("/api/routes").raise_for_status().json()["known"]
         c.put("/api/routes", json=dict(name="fm", label="FM", primary="/album", standby="/playout",
                                        enabled=True, revision=0)).raise_for_status()
@@ -161,16 +199,27 @@ def exercise(c):
     }).raise_for_status()
     # Outlast a five-second retry while the other node still holds its lease.
     time.sleep(6)
-    gateway = status()
+    # pg can observe a retry between nodeup and the policy disconnect.
+    # Require exclusion throughout and sustained disconnection on both
+    # sides before the agent lease could expire on its own.
+    consecutive = 0
+    for _ in range(12):
+        gateway = status()
+        assert gateway["members"] == [] and gateway["network"]["removed"] == ["b@localhost"]
+        assert not any(m["owner"] == "b@localhost" for m in gateway["network"]["mounts"])
+        edge = httpx.get("http://127.0.0.1:18022/network",
+                         headers={"Authorization": "Bearer " + password}).raise_for_status().json()
+        assert edge["edge"]["mode"] == "active"
+        assert any(m["mount"] == "/album" for m in edge["mounts"])
+        if gateway["network"]["peers"] or any(p["connected"] for p in edge["peers"]):
+            consecutive = 0
+        else:
+            consecutive += 1
+            if consecutive == 3:
+                break
+        time.sleep(0.12)
+    assert consecutive == 3, (gateway["network"]["peers"], edge["peers"])
     wait_for(lambda: destination() == "/playout")
-    assert gateway["members"] == [] and gateway["network"]["removed"] == ["b@localhost"]
-    assert not gateway["network"]["peers"]
-    assert not any(m["owner"] == "b@localhost" for m in gateway["network"]["mounts"])
-    edge = httpx.get("http://127.0.0.1:18022/network",
-                     headers={"Authorization": "Bearer " + password}).raise_for_status().json()
-    assert edge["edge"]["mode"] == "active"
-    assert not any(p["connected"] for p in edge["peers"])
-    assert any(m["mount"] == "/album" for m in edge["mounts"])
     print("Console, HTTPS agent and two releases completed the membership lifecycle")
 
 
@@ -183,5 +232,5 @@ with process(["-m", "uvicorn", "app.main:create_app", "--factory", "--host", "12
                       SESSION_SECRET=secrets.token_urlsafe(32), CONSOLE_USERNAME="admin",
                       CONSOLE_DATABASE=str(work / "console.db"), CONSOLE_ACCOUNTS="[]",
                       CONSOLE_ADMIN_TOTP="", OTEL_EXPORTER_OTLP_ENDPOINT="")):
-    with httpx.Client(base_url=url, verify=ssl.create_default_context(cafile=str(cert))) as client:
+    with httpx.Client(base_url=url, timeout=22, verify=ssl.create_default_context(cafile=str(cert))) as client:
         exercise(client)

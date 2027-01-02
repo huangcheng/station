@@ -1,4 +1,14 @@
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS fleet_tasks (
+    member_id INTEGER, label TEXT, kind TEXT, revision TEXT, status TEXT,
+    requested INTEGER, membership_revision INTEGER, PRIMARY KEY(member_id,label)
+);
+CREATE TABLE IF NOT EXISTS device_programs (
+    member_id INTEGER PRIMARY KEY, data TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pairings (
+    member_id INTEGER PRIMARY KEY, code TEXT, attempts INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS profiles (
     node TEXT PRIMARY KEY, data TEXT NOT NULL
 );

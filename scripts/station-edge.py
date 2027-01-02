@@ -2,6 +2,7 @@
 """Claim an invitation once and renew a managed node's grant."""
 import argparse
 import getpass
+import hashlib
 import http.client
 import json
 import os
@@ -12,7 +13,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 
 def request(conn, method, path, token, data=None):
@@ -49,6 +50,8 @@ def measurements(info, previous, sample, rtt, expiry):
     result.update(peers=[p["node"] for p in info["peers"] if p["connected"]][:256],
                   mounts=[m["mount"] for m in info["mounts"] if len(m["mount"]) <= 256][:256],
                   rtt_ms=rtt, cert_expires=expiry)
+    if info.get("node") and all(m.get("owner") for m in info["mounts"]):
+        result["hosted"] = sum(m["owner"] == info["node"] for m in info["mounts"])
     if previous and sample:
         elapsed, total, idle, rx, tx = [a-b for a, b in zip(sample, previous)]
         if total > 0 and 0 <= idle <= total:
@@ -87,11 +90,136 @@ def mirror(target, selection, call):
     return "Updated"
 
 
+def version(data):
+    fields = ("roots",) if "roots" in data else ("name", "order", "entries")
+    selected = {key: data[key] for key in fields}
+    return hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()
+
+
+def manage(command, call, allowed, standby=None):
+    """Only known playlist and media operations may reach the loopback API."""
+    method, path = command["method"], command["path"]
+    body = command.get("body") or {}
+    if not isinstance(body, dict):
+        raise ValueError("Invalid selection")
+    playlist = re.fullmatch(r"/playlists/([a-z0-9-]{1,32})", path)
+
+    def failure(message):
+        return 409, {"detail": message}
+
+    if method == "GET":
+        if path in ("/library/genres", "/library/artists", "/library/albums", "/playlists"):
+            return call(method, path)
+        if path == "/library/tracks":
+            query = command.get("query", "")
+            return call(method, path + ("?" + urlencode({"q": query}) if query else ""))
+        if playlist or path == "/library/roots":
+            status, data = call(method, path)
+            if status == 200:
+                data["revision"] = version(data)
+                if not playlist:
+                    data["allowed"] = sorted(allowed)
+            return status, data
+        raise ValueError("Unavailable operation")
+
+    if method == "PUT" and path == "/library/roots":
+        status, current = call("GET", path)
+        if status != 200 or version(current) != body.get("revision"):
+            return failure("Folders changed. Reload before editing.")
+        roots = body.get("roots")
+        if (not allowed or not isinstance(roots, list) or any(r not in allowed for r in roots)
+                or not set(current["roots"]).issubset(allowed)):
+            return failure("Use only folders approved on the device.")
+        status, saved = call("PUT", path, {"roots": roots})
+        if status == 200:
+            saved.update(revision=version(saved), allowed=sorted(allowed))
+        return status, saved
+
+    if method == "POST" and re.fullmatch(r"/playlists/[a-z0-9-]{1,32}/skip", path):
+        return call(method, path)
+    if method in ("PUT", "DELETE") and playlist:
+        if playlist[1] == standby:
+            return failure("This playlist is managed by a standby assignment.")
+        status, current = call("GET", path)
+        if status != 200 or body.get("revision") != version(current):
+            return failure("Playlist changed. Reload before editing.")
+        if method == "DELETE":
+            return call(method, path)
+        if body.get("name") != playlist[1]:
+            raise ValueError("Playlist name mismatch")
+    elif method == "POST" and path == "/playlists":
+        if not re.fullmatch(r"[a-z0-9-]{1,32}", body.get("name", "")):
+            raise ValueError("Invalid playlist name")
+        if body["name"] == standby:
+            return failure("Reserved for standby playout.")
+    elif method != "POST" or path != "/playlists/preview":
+        raise ValueError("Unavailable operation")
+
+    entries = body.get("entries")
+    if (body.get("order") not in ("shuffle", "sorted") or not isinstance(entries, list)
+            or any(not isinstance(e, dict) or e.get("type") not in ("genre", "artist", "album", "track", "folder")
+                   or not isinstance(e.get("value"), str) or not e["value"].strip() for e in entries)):
+        raise ValueError("Invalid playlist selection")
+    draft = {"order": body["order"], "entries": entries}
+    status, preview = call("POST", "/playlists/preview", draft)
+    if path == "/playlists/preview" or status != 200:
+        return status, preview
+    if preview["tracks"] < 1:
+        return failure("No playable tracks on this device. Current selection preserved.")
+    return call(method, path, dict(draft, name=body["name"]))
+
+
+def control_loop(state, console, local, port, password, allowed, standby):
+    """Separate from lease renewal. A missing reply never retries a live operation."""
+    identity = {"node": state["node"], "role": state["role"]}
+
+    def call(method, path, data=None):
+        if method != "GET" and path != "/playlists/preview":
+            check = console("work", state["token"], dict(identity, confirm=packet["nonce"]))
+            if check.get("confirmed") != packet["nonce"] or local()["edge"]["mode"] != "active":
+                return 409, {"detail": "Command expired"}
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request(method, path, None if data is None else json.dumps(data),
+                         {"Authorization": "Bearer " + password, "Content-Type": "application/json"})
+            reply = conn.getresponse()
+            payload = reply.read(8*1024*1024 + 1)
+            if len(payload) > 8*1024*1024:
+                return 422, {"detail": "Library too large. Narrow the search."}
+            if reply.status not in (200, 201, 204, 400, 404, 409, 422):
+                return 502, {"detail": "Local station unavailable"}
+            return reply.status, json.loads(payload) if payload else None
+        finally:
+            conn.close()
+
+    while True:
+        try:
+            packet = console("work", state["token"], identity)
+            if not packet:
+                continue
+            info = local()
+            if (info.get("node") != identity["node"] or info["edge"]["mode"] != "active"
+                    or info["edge"]["role"] != identity["role"]):
+                return
+            try:
+                status, body = manage(packet["command"], call, allowed, standby)
+            except (ValueError, KeyError, TypeError):
+                status, body = 422, {"detail": "Device rejected this request"}
+            console("work", state["token"], dict(identity, result={
+                "nonce": packet["nonce"], "status": status, "body": body}))
+        except PermissionError:
+            return
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            time.sleep(2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("console", help="https://radio.example.com")
     parser.add_argument("--port", type=int, default=9101, help="Loopback station management port")
     parser.add_argument("--state", type=Path, required=True, help="Private node credential file")
+    parser.add_argument("--manage", action="store_true", help="Allow remote playlist control and catalog reads")
+    parser.add_argument("--allow-root", action="append", default=[], help="Exact station-visible media root")
     enroll = parser.add_mutually_exclusive_group()
     enroll.add_argument("--claim", action="store_true", help="Read the invitation at a hidden prompt")
     enroll.add_argument("--claim-only", action="store_true",
@@ -129,6 +257,8 @@ def main():
         claim = console("claim", token.strip(), {"node": node, "role": role})
         with os.fdopen(os.open(args.state, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
             json.dump({"node": node, "role": role, "origin": base.netloc, "token": claim["credential"]}, f)
+        if "code" in claim:
+            print("Pairing code:", claim["code"], flush=True)
         print("Awaiting operator approval.", flush=True)
         if args.claim_only:
             return
@@ -139,6 +269,8 @@ def main():
         parser.error("Credential is bound to a different console")
     standby = os.getenv("STATION_STANDBY_PLAYLIST")
     mirror_result = None
+    managed = args.manage and state.get("role") in ("hybrid", "origin")
+    controller = None
     worker = None
     next_sync = 0
 
@@ -170,6 +302,7 @@ def main():
             sample = host_sample()
             metrics = measurements(info, previous, sample, rtt, expiry)
             metrics["mirror"] = mirror_result
+            metrics["manage"] = managed
             previous = sample
             try:
                 started = time.monotonic()
@@ -180,6 +313,10 @@ def main():
                 local("isolated")
                 sys.exit("Membership revoked or expired")
             local(decision["mode"], decision.get("removed"))
+            if managed and decision["mode"] == "active" and (not controller or not controller.is_alive()):
+                controller = threading.Thread(target=control_loop, daemon=True, args=(
+                    state, console, local, args.port, password, set(args.allow_root), standby))
+                controller.start()
             if (standby and decision["mode"] in ("active", "draining") and time.monotonic() >= next_sync
                     and (worker is None or not worker.is_alive())):
                 next_sync = time.monotonic() + 30

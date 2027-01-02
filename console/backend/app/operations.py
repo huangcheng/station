@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager, suppress
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from . import monitor, routing
+from . import monitor, routing, devices
 from .program import current, guide, selection, timeline
 from .auth import Session
 
@@ -62,8 +62,11 @@ async def validated_schedule(request):
 @router.post("/schedule/preview")
 async def preview_schedule(request: Request):
     """Read-only selection preview, bounded independently of the number of slots."""
+    return await preview(request, request.app.state.station)
+
+
+async def preview(request, station):
     value = await validated_schedule(request)
-    station = request.app.state.station
     now = dt.datetime.now(dt.timezone.utc)
     windows = list(timeline(value, now))
     result = []
@@ -102,11 +105,12 @@ def public_guide(state, name):
     return {**guide(value, dt.datetime.now(dt.timezone.utc)), "recent": state.store.recent(name)}
 
 
-async def reconcile(state, schedule, now):
+async def reconcile(state, schedule, now, station=None):
+    station = station or state.station
     name, slot = selection(schedule, now)
     start, entries = slot["start"], slot["entries"]
     path = "/playlists/" + name
-    live = (await state.station.get(path)).raise_for_status().json()
+    live = (await station.get(path)).raise_for_status().json()
     title = (live.get("now") or {}).get("title")
     if (schedule.get("public") and live.get("status") == "playing" and isinstance(title, str)
             and title and not re.search(r"[/\\@]|://", title)):
@@ -114,11 +118,12 @@ async def reconcile(state, schedule, now):
     order = slot.get("order", live["order"])
     if live["entries"] != entries or live["order"] != order:
         draft = {"order": order, "entries": entries}
-        preview = (await state.station.send("POST", "/playlists/preview", json=draft)).raise_for_status()
+        preview = (await station.send("POST", "/playlists/preview", json=draft)).raise_for_status()
         if preview.json()["tracks"] < 1:
             return "Empty selection · keeping current playlist"
-        result = await state.station.send("PUT", path, json={"name": name, **draft})
-        state.store.record("scheduler", "PUT " + path, result.status_code)
+        result = await station.send("PUT", path, json={"name": name, **draft})
+        target = f"device {station.id} " if isinstance(station, devices.Device) else ""
+        state.store.record("scheduler", "PUT " + target + path, result.status_code)
         result.raise_for_status()
     return f"{name} · {start} selected"
 
@@ -157,7 +162,8 @@ async def lifespan(app):
     state = app.state
     tasks = []
     if state.settings.database != ":memory:":
-        tasks = [asyncio.create_task(observe(state)), asyncio.create_task(monitor.watch(state))]
+        tasks = [asyncio.create_task(observe(state)), asyncio.create_task(monitor.watch(state)),
+                 asyncio.create_task(devices.run_schedules(state))]
     try:
         yield
     finally:

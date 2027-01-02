@@ -18,7 +18,10 @@ export const Route = createFileRoute("/_app/library")({ component: LibraryPage }
 
 /** Configure › Library: the folders the station scans, and the tracks in them. */
 export function LibraryPage() {
-  const { get, put, del } = useSession()
+  const { get, put, del, device } = useSession()
+  type Folders = { roots: string[]; revision?: string; allowed?: string[] }
+  const [catalog, setCatalog] = useState<Folders>()
+  const allowed = catalog?.allowed ?? []
   const [roots, setRoots] = useState<string[] | null>(null)
   const [tracks, setTracks] = useState<Track[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -30,9 +33,10 @@ export function LibraryPage() {
   const load = async () => {
     try {
       const [r, t] = await Promise.all([
-        get<{ roots: string[] }>("/api/library/roots"),
+        get<Folders>("/api/library/roots"),
         get<Track[]>("/api/library/tracks"),
       ])
+      setCatalog(r)
       setRoots(r.roots)
       setTracks(t)
       setError(null)
@@ -48,7 +52,9 @@ export function LibraryPage() {
     setPending(true)
     setRootError(null)
     try {
-      const r = await put<{ roots: string[] }>("/api/library/roots", { roots: next })
+      const r = await put<Folders>("/api/library/roots", device ? { roots: next, revision: catalog?.revision } : { roots: next })
+      setNewRoot("")
+      setCatalog(r)
       setRoots(r.roots)
       // the index follows the files on the next scan
       setTimeout(() => void load(), 1500)
@@ -117,8 +123,11 @@ export function LibraryPage() {
                     variant="ghost"
                     size="sm"
                     aria-label={`Unmount ${r}`}
-                    disabled={pending}
-                    onClick={() => void setRootsOn(roots.filter((x) => x !== r))}
+                    disabled={pending || (!!device && roots.some((path) => !allowed.includes(path)))}
+                    onClick={() => {
+                      if (!device || window.confirm("Unmount " + r + "? Playlists may lose tracks. Files stay on the device."))
+                        void setRootsOn(roots.filter((x) => x !== r))
+                    }}
                   >
                     <X className="size-4" aria-hidden /> Unmount
                   </Button>
@@ -134,13 +143,20 @@ export function LibraryPage() {
                 void setRootsOn([...roots, newRoot.trim()])
             }}
           >
-            <Input
+            {device ? (
+              <select aria-label="Folder to mount" className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
+                value={newRoot} disabled={pending || !allowed.length}
+                onChange={(e) => setNewRoot(e.target.value)}>
+                <option value="">{allowed.length ? "Choose an approved folder" : "No folders approved on device"}</option>
+                {allowed.map((path) => <option key={path} value={path} disabled={roots?.includes(path)}>{path}</option>)}
+              </select>
+            ) : <Input
               className="flex-1 font-mono text-xs"
               aria-label="Folder to mount"
               placeholder="/srv/music/album"
               value={newRoot}
               onChange={(e) => setNewRoot(e.target.value)}
-            />
+            />}
             <Button
               type="submit"
               variant="outline"
@@ -156,7 +172,7 @@ export function LibraryPage() {
           )}
         </CardContent>
       </Card>
-      <AudioImport />
+      {!device && <AudioImport />}
       </div>
       <div className="console-toolbar">
         <Button
@@ -220,11 +236,11 @@ export function LibraryPage() {
                 <TableCell data-label="Album">{t.album ?? "—"}</TableCell>
                 <TableCell data-label="Genre">{t.genre ?? "—"}</TableCell>
                 <TableCell className="w-0">
-                  <DeleteDialog file={t.ref} pending={pending} onConfirm={() => void removeTrack(t.ref)}>
+                  {!device && <DeleteDialog file={t.ref} pending={pending} onConfirm={() => void removeTrack(t.ref)}>
                     <Button variant="ghost" size="sm" aria-label={`Delete ${base(t.ref)}`}>
                       <Trash2 className="size-4" aria-hidden /> Delete
                     </Button>
-                  </DeleteDialog>
+                  </DeleteDialog>}
                 </TableCell>
               </TableRow>
             ))}

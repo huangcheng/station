@@ -54,6 +54,7 @@ weekly schedules, public labels and offline program rendering.
 | v0.8 | Verify the optional studio on mobile and desktop. |
 | v0.9 | Measure compatibility and sustained load. |
 | v1.0 | Publish compatibility results, capacity measurements and tested recovery procedures. |
+| v1.1 | Pair Linux devices and manage their local libraries, playlists, schedules and standby assignments from Console. |
 
 The [v0.4–v1.0 verification report](docs/superpowers/plans/2027-01-02-release-evidence.md)
 includes a recovery matrix, tests with 64 listeners on each release
@@ -410,6 +411,16 @@ builds. For an existing installation, use [the maintenance procedure](#maintain-
    SQLite storage. The sample mounts it at `/srv/state`.
 
 ### Add a managed node
+
+For dashboard-managed Linux devices, start with
+[**Fleet → Connect device**](deploy/FLEET.md#connect-a-device). Prepare the
+local transport profile and TLS files or use an existing isolated release.
+Run the generated command, enter the invitation, then verify the device
+code in Console. Select the device in Library, Playlists or Programming.
+[Maintenance tasks](deploy/FLEET.md#request-a-maintenance-task) require
+separate approval on the administration host.
+
+For manual enrollment, follow these steps.
 
 1. Give the node a stable, resolvable `STATION_NODE_NAME` such as
    `edge@east`, its own XML and its own persistent playlists directory.

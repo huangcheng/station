@@ -1,7 +1,7 @@
 import { Outlet, createFileRoute, useLocation, useMatches, useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef } from "react"
 import { Loading } from "@/components/shell"
-import { useSession } from "@/session"
+import { useSession, DeviceSession, devicePage } from "@/session"
 
 /** Every page lives under this route. A session that is gone sends the
  * operator to sign-in and remembers where they were, so signing in
@@ -32,6 +32,15 @@ export const Route = createFileRoute("/_app")({
     }, [state, nav, restricted, destination])
 
     if (state !== "signed-in" || restricted) return <Loading />
-    return <Outlet />
+    const hash = path.split("#")[1] ?? ""
+    const programmable = devicePage(renderedPath ?? "")
+    const device = programmable && hash.startsWith("device-") ? hash.slice(7) : ""
+    if (programmable && hash.startsWith("device") && !/^[1-9][0-9]{0,14}$/.test(device))
+      return <p role="alert">Invalid device link. Open Fleet to select a device.</p>
+    return (
+      <DeviceSession key={device + (programmable ? renderedPath : "")} device={device}>
+        <Outlet />
+      </DeviceSession>
+    )
   },
 })

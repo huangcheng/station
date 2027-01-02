@@ -118,6 +118,18 @@ using published evidence.
   and rollback. Record listener impact and which changes require a restart.
 - Link the results and any unresolved limitations from the release notes.
 
+## v1.1 — Device management
+
+Pair a Linux device from Fleet and manage its media and broadcasts from
+the existing Console pages. Keep management outbound and preserve playback
+on standalone stations. Require explicit local consent for media access
+and host changes.
+
+[Device verification](docs/superpowers/plans/2027-01-02-device-control.md)
+covers the local workflow and remaining deployment checks. Release requires
+a clean installation on both CPU architectures and a supervised upgrade
+and rollback with listener verification.
+
 ## Tracking progress
 
 Keep release goals here and implementation steps in

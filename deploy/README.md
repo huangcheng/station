@@ -355,6 +355,10 @@ peer. Canceling that invitation leaves its connection open.
 To readmit a removed name, send a new invitation, enroll with a fresh
 agent state file and approve the request. Only approval lifts the exclusion.
 
+For the Linux installer, follow [Connect a device](FLEET.md#connect-a-device).
+The generated Docker configuration initiates distribution toward the
+gateway. Permit its address at the gateway and keep both management ports private.
+
 ### Distribution over public IPs
 
 Use [OTP 27 distribution over TLS](https://www.erlang.org/docs/27/apps/ssl/ssl_distribution.html)

@@ -32,12 +32,14 @@ const fleet = {
   },
   members: {
     [node]: {
+      id: 7,
       role: "hybrid",
       phase: "active",
       mode: "active",
       listeners: 2,
       seen: now,
       metrics: {
+        manage: true,
         rtt_ms: 35,
         peers: [network.node],
         cpu: 14,
@@ -86,7 +88,7 @@ async function run() {
   await new Promise((resolve) => streams.listen(0, "127.0.0.1", resolve))
   const origin = "http://127.0.0.1:" + streams.address().port
   try {
-    for (const width of [390, 1280]) {
+    for (const width of [360, 390, 1280]) {
       const page = await browser.newPage({
         viewport: { width, height: 900 },
         serviceWorkers: "block",
@@ -97,18 +99,48 @@ async function run() {
       served.length = 0
       let chosen = "/city"
       const scheduleRequests = []
+      const edits = []
+      const program = {
+        name: "dusk",
+        mount: "/dusk",
+        status: "playing",
+        tracks: 1,
+        listeners: 0,
+        revision: "v2",
+        order: "sorted",
+        entries: [{ type: "genre", value: "Jazz" }],
+      }
       page.on("pageerror", (e) => errors.push(e.message))
       page.on("requestfailed", (r) => console.log(r.url(), r.failure()?.errorText))
       page.setDefaultTimeout(9000)
       await page.route("**/*", async (r) => {
         const url = new URL(r.request().url())
         const p = url.pathname
+        if (p.startsWith("/api/devices/7/") && r.request().method() !== "GET") {
+          edits.push([p, r.request().method(), r.request().postDataJSON()])
+        }
         if (p.startsWith("/api/schedule") && r.request().method() !== "GET") {
           scheduleRequests.push([p, r.request().method(), r.request().postDataJSON()])
         }
         const data = {
           "/api/session": { authenticated: true, role: "operator" },
           "/api/fleet": fleet,
+          "/api/devices": [{ id: 7, label: "East", node, ready: true }],
+          "/api/playlists": [{ ...program, name: "gateway", mount: "/gateway" }],
+          "/api/devices/7/playlists": [program],
+          "/api/devices/7/playlists/dusk": program,
+          "/api/devices/7/playlists/preview": { tracks: 1, sample: [] },
+          "/api/devices/7/library/genres": ["Jazz"],
+          "/api/devices/7/library/roots": { roots: [], allowed: ["/media/tone"], revision: "r1" },
+          "/api/devices/7/library/tracks": [],
+          "/api/devices/7/schedule": { schedule: null, revision: 1, available: true, status: "Disabled" },
+          "/api/cluster": { network, members: [], events: [], persistent: true },
+          "/api/cluster/invite": {
+            node: "studio@studio",
+            token: "single-use-token",
+            expires: now + 900,
+            sha256: "a".repeat(64),
+          },
           "/api/fleet/history": Array.from({ length: 40 }, (_, i) => ({
             at: now - i * 5,
             rtt_ms: 18 + (i % 7),
@@ -196,6 +228,62 @@ async function run() {
         }
         await fit(slug)
       }
+      await page.goto(origin + "/console/fleet")
+      await page.getByRole("button", { name: /East/ }).click()
+      const broadcasts = page.getByRole("navigation", { name: "Manage broadcasts" })
+      await broadcasts.getByText("Playlists").click()
+      await page.getByRole("link", { name: "dusk", exact: true }).click()
+      await page.getByText("Skip track", { exact: true }).waitFor()
+      await page.waitForFunction(() => document.querySelector("select")?.value === "7")
+      await page.waitForSelector('button[type="submit"]:enabled')
+      await fit("device-editor")
+      page.once("dialog", (dialog) => dialog.accept())
+      await page.getByRole("button", { name: /save/i }).first().click()
+      await page.getByRole("link", { name: "dusk", exact: true }).waitFor()
+      assert.equal(edits.at(-1)[0], "/api/devices/7/playlists/dusk")
+      assert.equal(edits.at(-1)[2].revision, "v2")
+      const picker = page.getByRole("combobox", { name: "Device", exact: true })
+      await picker.selectOption("")
+      await page.getByRole("link", { name: "gateway", exact: true }).waitFor()
+      assert.equal(await page.getByRole("link", { name: "dusk", exact: true }).count(), 0)
+      await picker.selectOption("7")
+      await page.getByRole("link", { name: "dusk", exact: true }).waitFor()
+      assert.equal(await page.getByRole("link", { name: "gateway", exact: true }).count(), 0)
+      await page.goto(origin + "/library#device-error")
+      await page.getByText(/Invalid device link/).waitFor()
+      await page.goto(origin + "/library#device-7")
+      await page.getByLabel("Folder to mount").selectOption("/media/tone")
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().endsWith("/api/devices/7/library/roots") && r.request().method() === "PUT",
+        ),
+        page.getByRole("button", { name: "Mount", exact: true }).click(),
+      ])
+      assert.deepEqual(edits.at(-1), [
+        "/api/devices/7/library/roots",
+        "PUT",
+        { roots: ["/media/tone"], revision: "r1" },
+      ])
+      await fit("device-library")
+      await page.goto(origin + "/console/programming#device-7")
+      await page.getByText("Add time slot").waitFor()
+      assert.equal(await page.getByText("Publish labels and recent titles").count(), 0)
+      await fit("device-program")
+      await page.goto(origin + "/console/fleet")
+      await page.getByText("Connect device", { exact: true }).click()
+      await page.getByRole("dialog").waitFor()
+      await fit("device-connect")
+      await page.getByLabel("Node name", { exact: false }).fill("studio@studio")
+      await page.getByRole("button", { name: "Create invitation" }).click()
+      await page.getByText("Copy command").waitFor()
+      const command = await page.getByText(/curl -fsS/).textContent()
+      assert.ok(
+        command.includes("--manage") &&
+          command.includes("sha256sum") &&
+          !command.includes("single-use-token"),
+      )
+      assert.ok(await page.getByRole("dialog").evaluate((el) => el.scrollWidth <= el.clientWidth + 2))
+      await fit("device-command")
       await page.goto(origin + "/listen/~fm")
       await page.getByText("Compare regional servers").click()
       await page.getByText(/Selected for next listen/).waitFor()
@@ -219,7 +307,10 @@ async function run() {
         return latest?.title === "Second tone" && latest.channel === "City FM"
       })
       const heard = page.getByRole("region", { name: /Recently heard/ })
-      assert.deepEqual(await heard.locator(".radio-track-title").allTextContents(), ["Second tone", "First tone"])
+      assert.deepEqual(await heard.locator(".radio-track-title").allTextContents(), [
+        "Second tone",
+        "First tone",
+      ])
       assert.equal(await heard.locator("time").count(), 2)
       await page.getByText("Listening", { exact: true }).first().waitFor()
       assert.equal(requests.length, 2)

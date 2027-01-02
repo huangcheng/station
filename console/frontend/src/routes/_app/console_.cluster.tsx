@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, useLocation } from "@tanstack/react-router"
 import { useState } from "react"
 import { Copy, Plus, RefreshCw, Server, Waypoints, RadioTower, UserRoundCheck } from "lucide-react"
 import { ErrorFlash, Layout, Loading, Metrics } from "@/components/shell"
@@ -18,6 +18,7 @@ const roles = {
 }
 type Role = keyof typeof roles
 type Member = {
+  paired?: boolean
   role: Role
   id: number
   node: string
@@ -35,7 +36,7 @@ type Overview = {
   events: { id: number; node: string; action: string; actor: string; at: number }[]
   persistent: boolean
 }
-type Ticket = { node: string; expires: number; token: string }
+type Ticket = { sha256?: string; node: string; expires: number; token: string }
 
 const actions = {
   approve: [
@@ -53,7 +54,7 @@ const actions = {
   ],
 }
 type Action = keyof typeof actions
-type Prompt = { invite: string; role?: Role } | { action: Action; member: Member }
+type Prompt = { invite: string; role?: Role; paired?: boolean } | { action: Action; member: Member }
 const choices: Record<Member["phase"], Action[]> = {
   invited: ["revoke"],
   pending: ["approve", "revoke"],
@@ -85,7 +86,10 @@ function ClusterPage() {
   })
   const [removal, setRemoval] = useState<Removal | null>(null)
   const [notice, setNotice] = useState("")
-  const [prompt, setPrompt] = useState<Prompt | null>(null)
+  const connect = useLocation({ select: (s) => s.hash === "connect" })
+  const [prompt, setPrompt] = useState<Prompt | null>(
+    connect ? { invite: "", role: "hybrid", paired: true } : null,
+  )
   const network = data?.network
   const others = network?.peers.filter((p) => !data?.members.some((m) => m.node === p.node)) ?? []
   const invite = (node = "", role: Role = "edge") => {
@@ -557,6 +561,16 @@ function MembershipDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [copy, setCopy] = useState("Copy token")
+  const [commandLabel, setCommandLabel] = useState("Copy command")
+  const [code, setCode] = useState("")
+  const paired = "invite" in prompt && prompt.paired
+  const origin = "https://" + window.location.host
+  const command =
+    ticket?.sha256 &&
+    /^[a-f0-9]{64}$/.test(ticket.sha256) &&
+    /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(origin)
+      ? `(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsS ${origin}/api/edge/installer -o "$f"; echo "${ticket.sha256}  $f" | sha256sum -c -; sudo python3 "$f" ${origin} --apply --connect${role === "edge" ? "" : " --manage"})`
+      : ""
   const cancelInvite = change?.member.phase === "invited"
   const label = cancelInvite ? "Cancel invitation" : change ? actions[change.action][0] : "Create invitation"
   async function submit() {
@@ -567,10 +581,17 @@ function MembershipDialog({
       if (change) {
         await post("/api/cluster/" + change.member.id + "/" + change.action, {
           revision: change.member.revision,
+          ...(code ? { code } : {}),
         })
         close()
       } else {
-        setTicket(await post<Ticket>("/api/cluster/invite", { node: node.trim(), role }))
+        setTicket(
+          await post<Ticket>("/api/cluster/invite", {
+            node: node.trim(),
+            role,
+            ...(paired ? { paired } : {}),
+          }),
+        )
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the change.")
@@ -596,7 +617,9 @@ function MembershipDialog({
               ? "Cancel invitation?"
               : change
                 ? label + " node?"
-                : "Invite a node"
+                : paired
+                  ? "Connect device"
+                  : "Invite a node"
         }
         description={
           ticket
@@ -614,20 +637,50 @@ function MembershipDialog({
               <div className="font-mono break-all">{ticket.node}</div>
               <div className="text-muted-foreground">Expires {time(ticket.expires)}</div>
             </div>
+            {paired && <span className="text-sm font-medium">Single-use invitation</span>}
             <code className="rounded-lg bg-muted p-3 text-sm break-all select-all">{ticket.token}</code>
             <p className="text-sm text-muted-foreground">
-              Start the node with <code>STATION_MANAGED_ROLE={role}</code>. Run the agent on the node host
-              with its local admin password in <code>STATION_ADMIN_PASSWORD</code>. Adjust the port and
-              private state directory as needed.
+              {paired ? (
+                "Run this on the Linux host with systemd and its local transport settings ready."
+              ) : (
+                <>
+                  Start the node with <code>STATION_MANAGED_ROLE={role}</code>. Run the agent on the node host
+                  with its local admin password in <code>STATION_ADMIN_PASSWORD</code>. Adjust the port and
+                  private state directory as needed.
+                </>
+              )}
             </p>
             <code className="rounded-lg border p-3 text-xs wrap-anywhere select-all">
-              python3 scripts/station-edge.py https://{window.location.host} --port 9101 --state
-              /var/lib/station-agent/edge.json --claim
+              {paired ? (
+                command || "Use a supported HTTPS Console address."
+              ) : (
+                <>
+                  python3 scripts/station-edge.py https://{window.location.host} --port 9101 --state
+                  /var/lib/station-agent/edge.json --claim
+                </>
+              )}
             </code>
             <p className="text-sm text-muted-foreground">
               Paste the token at the hidden prompt, then return here to approve.
+              {paired && " Enter the eight digits printed by the device."}
             </p>
             <DialogFooter>
+              {command && (
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(command)
+                      setCommandLabel("Command copied")
+                    } catch {
+                      setCommandLabel("Select command manually")
+                    }
+                  }}
+                >
+                  <Copy />
+                  {commandLabel}
+                </Button>
+              )}
               <Button variant="outline" onClick={close}>
                 Done
               </Button>
@@ -662,6 +715,20 @@ function MembershipDialog({
                   <p className="text-sm">
                     <strong className="capitalize">{role}</strong> · {roles[role]}
                   </p>
+                  {change.member.paired && change.action === "approve" && (
+                    <label className="grid gap-2 text-sm">
+                      Pairing code from device
+                      <Input
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        inputMode="numeric"
+                        maxLength={8}
+                        required
+                        pattern="[0-9]{8}"
+                        autoComplete="off"
+                      />
+                    </label>
+                  )}
                   {!cancelInvite && role !== "edge" && change.action === "revoke" && (
                     <p className="text-sm text-warning">
                       Other nodes will lose access to this node’s sources.
@@ -675,12 +742,18 @@ function MembershipDialog({
                 <>
                   <label className="grid gap-2 text-sm font-medium">
                     Node name
+                    {paired && (
+                      <span className="font-normal text-muted-foreground">
+                        Use the exact name and role from the Linux host. Prepare distribution TLS and the
+                        local transport profile before installation.
+                      </span>
+                    )}
                     <Input
                       required
                       autoFocus
                       value={node}
                       onChange={(e) => setNode(e.target.value)}
-                      placeholder="edge@radio.example.com"
+                      placeholder={paired ? "studio@studio" : "edge@radio.example.com"}
                       pattern={/[A-Za-z0-9_\-]{1,64}@[A-Za-z0-9][A-Za-z0-9.\-]{0,126}/.source}
                       title="Use a node name such as edge@radio.example.com"
                     />

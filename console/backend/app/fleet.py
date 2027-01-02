@@ -13,6 +13,8 @@ MOUNT = r"^/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$"
 
 
 class Metrics(BaseModel):
+    manage: bool = False
+    hosted: int | None = Field(default=None, ge=0)
     cpu: float | None = Field(default=None, ge=0, le=100)
     memory_bytes: int | None = Field(default=None, ge=0)
     uptime: int | None = Field(default=None, ge=0)
@@ -66,10 +68,15 @@ def members(db, now):
 @router.get("")
 async def fleet(request: Request):
     from .cluster import snapshot
+    from .tasks import listing
     network = await snapshot(request)
     now = int(time.time())
     with request.app.state.store.transaction() as db:
-        return {"network": network, "profiles": profiles(db), "members": members(db, now), "at": now}
+        result = {"network": network, "profiles": profiles(db), "members": members(db, now), "at": now}
+        tasks = listing(db)
+        if tasks:
+            result["tasks"] = tasks
+        return result
 
 
 @router.get("/history")
