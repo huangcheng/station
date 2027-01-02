@@ -85,7 +85,17 @@ handle_info(catalog, S) ->
             {noreply, S};
         _ ->
             ok = playout_scanner:subscribe(self()),
-            handle_info({catalog, playout_scanner:catalog()}, S)
+            %% The first scan of a large library can outlast the default
+            %% call timeout. Ask again rather than crash the bridge and,
+            %% with it, the mounts.
+            try playout_scanner:catalog() of
+                Catalog ->
+                    handle_info({catalog, Catalog}, S)
+            catch
+                exit:{timeout, {gen_server, call, _}} ->
+                    erlang:send_after(1000, self(), catalog),
+                    {noreply, S}
+            end
     end;
 handle_info(subscribe, #state{subscribed = false} = S) ->
     case whereis(?STORE) of

@@ -126,9 +126,11 @@ on standalone stations. Require explicit local consent for media access
 and host changes.
 
 [Device verification](docs/superpowers/plans/2027-01-02-device-control.md)
-covers the local workflow and remaining deployment checks. Release requires
-a clean installation on both CPU architectures and a supervised upgrade
-and rollback with listener verification.
+covers the local workflow. The [reliability rehearsal](docs/superpowers/plans/2027-01-03-device-reliability.md)
+checks a warm library restart, a supervised agent switch and rollback with
+a live listener, and recovery from Console and gateway outages. Release still
+requires clean Linux installations on both target architectures and a staged
+host rollout with playback verification.
 
 ## Tracking progress
 

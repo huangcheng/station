@@ -1,6 +1,7 @@
 -module(playout_scanner_tests).
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("kernel/include/file.hrl").
 
 %% The rescan test waits for a rescan, which takes up to scan_ms; it
 %% gets more than eunit's default five seconds.
@@ -110,4 +111,98 @@ with_scanner(Fun) ->
     {ok, _} = playout_scanner:start_link(),
     try Fun()
     after gen_server:stop(playout_scanner)
+    end.
+
+persistent_index_test_() ->
+    {timeout, 25, fun persistent_index/0}.
+
+persistent_index() ->
+    Dir = playout_test_helpers:tmpdir("cache"),
+    Root = filename:join(Dir, "media"),
+    Track = filename:join(Root, "clip.flac"),
+    Other = filename:join(Root, "other.flac"),
+    ok = playout_test_helpers:make_flac(Track, "Artist", "Original"),
+    ok = playout_test_helpers:make_flac(Other, "Artist", "Other"),
+    %% Let the second-resolution stat timestamps settle.
+    timer:sleep(1100),
+    Read = fun(Expected) ->
+        with_scanner(fun() ->
+            playout_scanner ! {library_roots, [Root], Dir},
+            ok = ice_test_helpers:await(fun() ->
+                [maps:get(title, T) || T <- playout_scanner:catalog()]
+            end, Expected, 250)
+        end)
+    end,
+    Path = os:getenv("PATH"),
+    try
+        Read(["Original", "Other"]),
+        ?assertEqual(2, map_size(playout_tag_cache:load(Dir))),
+        %% A cold scan without ffprobe can only return the filename.
+        true = os:putenv("PATH", Dir),
+        Read(["Original", "Other"]),
+        true = os:putenv("PATH", Path),
+        Replacement = filename:join(Dir, "replacement.flac"),
+        ok = playout_test_helpers:make_flac(Replacement, "Artist", "Replaced"),
+        ok = file:rename(Replacement, Track),
+        ok = file:delete(Other),
+        timer:sleep(1100),
+        Read(["Replaced"]),
+        ?assertEqual([Track], maps:keys(playout_tag_cache:load(Dir))),
+        ok = file:write_file(filename:join(Dir, "playout-tags.cache"), <<"truncated">>),
+        ?assertEqual(#{}, playout_tag_cache:load(Dir)),
+        Read(["Replaced"]),
+        ?assertEqual([Track], maps:keys(playout_tag_cache:load(Dir)))
+    after
+        os:putenv("PATH", Path),
+        file:del_dir_r(Dir)
+    end.
+
+unmount_during_probe_test_() ->
+    {timeout, 12, fun() ->
+        Dir = playout_test_helpers:tmpdir("probe"),
+        Path = os:getenv("PATH"),
+        Flag = filename:join(Dir, "started"),
+        Probe = filename:join(Dir, "ffprobe"),
+        ok = file:write_file(Probe, ["#!/bin/sh\ntouch '", Flag, "'\nsleep 1\necho sample_rate=44100\necho TAG:title=Stale\n"]),
+        ok = file:change_mode(Probe, 8#700),
+        ok = file:write_file(filename:join(Dir, "media.flac"), <<>>),
+        try
+            os:putenv("PATH", Dir ++ ":" ++ Path),
+            with_scanner(fun() ->
+                ok = playout_scanner:subscribe(self()),
+                playout_scanner ! {library_roots, [Dir]},
+                ok = ice_test_helpers:await(fun() -> filelib:is_file(Flag) end, true, 150),
+                playout_scanner ! {library_roots, []},
+                ?assertEqual([], gen_server:call(playout_scanner, catalog, 500)),
+                receive {catalog, [_ | _]} -> ?assert(false) after 1400 -> ok end,
+                ?assertEqual([], playout_scanner:catalog())
+            end)
+        after
+            os:putenv("PATH", Path),
+            file:del_dir_r(Dir)
+        end
+    end}.
+
+cache_timestamp_and_retry_test() ->
+    Dir = playout_test_helpers:tmpdir("stat"),
+    File = filename:join(Dir, "tone.flac"),
+    try
+        ok = playout_test_helpers:make_flac(File, "Artist", "Original"),
+        {ok, Info} = file:read_file_info(File, [{time, posix}]),
+        %% Deterministic stat fixtures for equal size and modification time.
+        %% A time in the future also covers clock skew on remote mounts.
+        Old = Info#file_info{ctime = 10, mtime = 10},
+        Recent = Old#file_info{ctime = erlang:system_time(second) + 10},
+        {#{title := "Original"}, Unstable} = playout_tag_cache:lookup(File, Recent, #{}, #{}),
+        ?assertEqual(#{}, Unstable),
+        {_, Cache} = playout_tag_cache:lookup(File, Old, #{}, #{}),
+        ok = file:write_file(File, <<"partial file">>),
+        New = Old#file_info{ctime = 11},
+        ?assertEqual({#{}, #{}}, playout_tag_cache:lookup(File, New, Cache, #{})),
+        ok = file:delete(File),
+        ok = playout_test_helpers:make_flac(File, "Artist", "Replaced"),
+        {#{title := "Replaced"}, Retried} = playout_tag_cache:lookup(File, New, Cache, #{}),
+        ?assertNotEqual(Cache, Retried)
+    after
+        file:del_dir_r(Dir)
     end.

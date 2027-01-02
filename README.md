@@ -54,7 +54,11 @@ weekly schedules, public labels and offline program rendering.
 | v0.8 | Verify the optional studio on mobile and desktop. |
 | v0.9 | Measure compatibility and sustained load. |
 | v1.0 | Publish compatibility results, capacity measurements and tested recovery procedures. |
-| v1.1 | Pair Linux devices and manage their local libraries, playlists, schedules and standby assignments from Console. |
+| v1.1 | Pair Linux devices, manage their libraries, playlists and schedules, and switch locally staged agent builds from Fleet. |
+
+The [device reliability checks](docs/superpowers/plans/2027-01-03-device-reliability.md)
+cover warm library restarts, agent rollback and listener recovery on
+disposable nodes. Clean installs on both target architectures remain a release check.
 
 The [v0.4–v1.0 verification report](docs/superpowers/plans/2027-01-02-release-evidence.md)
 includes a recovery matrix, tests with 64 listeners on each release
@@ -416,7 +420,13 @@ For dashboard-managed Linux devices, start with
 [**Fleet → Connect device**](deploy/FLEET.md#connect-a-device). Prepare the
 local transport profile and TLS files or use an existing isolated release.
 Run the generated command, enter the invitation, then verify the device
-code in Console. Select the device in Library, Playlists or Programming.
+code in Console. Select the active device in **Library** and mount a
+folder the host has approved. On the same device in **Playlists**, create a
+playlist with a unique name, preview the track count and save. A playlist
+named `morning` broadcasts on `/morning`. Verify its owner in **Network**
+and listen through the gateway. Schedule changes in **Programming**.
+Leave `PLAYOUT_DIR` unset on devices that use only Console playlists.
+
 [Maintenance tasks](deploy/FLEET.md#request-a-maintenance-task) require
 separate approval on the administration host.
 
@@ -488,6 +498,43 @@ return HTTP 200. Test fallback with generated audio in a rehearsal environment.
 | Investigate lost membership | Check `systemctl status station-agent`, local API reachability and HTTPS access to Console. Agents renew every five seconds. After 20 seconds without a grant, a managed node disconnects peers and closes local listeners. A Console outage can trigger this across the fleet. |
 | Check a broadcast | Confirm the mount owner in **Network** and the channel selection in **Routing**. A routed player may reconnect during a switch. Direct listeners rely on the source mount's Icecast fallback chain. |
 
+### Update the agent from Fleet
+
+An agent switch leaves the Station release and media in place. Update
+Console first. For an older installation, follow the
+[one-time adoption steps](deploy/FLEET.md#supervised-agent-updates).
+From a trusted checkout of the desired release, stage its agent locally
+on one device as root.
+
+```sh
+python3 scripts/install-agent.py https://radio.example.com --apply --stage
+```
+
+1. In **Fleet**, select the active, connected device. Compare the staged
+   build with the printed SHA-256 digest. Choose **Upgrade agent**.
+2. Wait for **Confirmed**. Check the current build, heartbeat, peer link,
+   source ownership and playback before switching the next device.
+3. Choose **Roll back agent** to restore the previous working build.
+   **Restored** means the trial failed and the prior agent reported back.
+   For **Unconfirmed**, check `journalctl -u station-agent` and the current
+   build before retrying. A lost acknowledgement can hide a successful switch.
+
+### Recover playback and the library
+
+A network break or a lost origin can move an existing listener to a
+configured fallback on a surviving server. A gateway restart closes its
+sockets. Station Radio retries after 1, 2, 4 and 8 seconds, using the gateway
+for routed retries. Other clients control their own reconnection. If retries
+run out, reconnect the player and verify the selected mount. When Console
+returns after lease expiry, an approved agent renews automatically. Check
+the active report, peer connection and mount before sending listeners back.
+
+For a managed library, keep the playlists directory on persistent storage.
+The first scan reads the tags. Later scans and restarts walk the selected
+folders and reuse unchanged file metadata from `playout-tags.cache`.
+Station rebuilds a missing or damaged cache. Keep it private because it
+contains paths and tags. A cold scan can delay the first broadcast.
+
 ### Update or roll back one node
 
 1. Record the running image and configuration. Back up [Console SQLite](deploy/README.md#restore-a-console-backup),
@@ -510,8 +557,9 @@ return HTTP 200. Test fallback with generated audio in a rehearsal environment.
    ```
 
    The sample edge shares the gateway image. Recreate `station-b` separately
-   only if you run that edge. Update Console and the agent script from the
-   matching revision, preserving agent credentials.
+   only if you run that edge. Use compatible Console and agent builds,
+   preserving credentials. The [agent switch](#update-the-agent-from-fleet)
+   is a separate operation.
 4. Verify the image, heartbeat, owners and audio through a serving peer.
    **Resume** the node, check direct playback and end maintenance before
    moving on. If verification fails, keep traffic away, restore the previous

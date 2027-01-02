@@ -55,6 +55,12 @@ handle_cast(_Msg, S) -> {noreply, S}.
 handle_info({catalog, Catalog}, S) when is_list(Catalog) ->
     ok = ice_playlists_store:set_tracks(from_scan(Catalog)),
     {noreply, S};
+handle_info(roots_changed, S) ->
+    case whereis(?SCANNER) of
+        undefined -> ok;
+        Scanner -> send_roots(Scanner)
+    end,
+    {noreply, S};
 handle_info(subscribe, S) ->
     case whereis(?SCANNER) of
         undefined ->
@@ -62,9 +68,7 @@ handle_info(subscribe, S) ->
             {noreply, S};
         Pid ->
             erlang:monitor(process, Pid),
-            %% A message, not a call, and the only one: ice_ext does not
-            %% depend on playout, which may not be on this node. The
-            %% scanner answers a subscription with the catalog as it is.
+            send_roots(Pid),
             Pid ! {subscribe, self()},
             {noreply, S}
     end;
@@ -74,6 +78,10 @@ handle_info({'DOWN', _Ref, process, _Pid, _}, S) ->
     erlang:send_after(?RETRY_MS, self(), subscribe),
     {noreply, S};
 handle_info(_Info, S) -> {noreply, S}.
+
+send_roots(Scanner) ->
+    {ok, Roots} = ice_playlists_store:roots(),
+    Scanner ! {library_roots, Roots, ice_library:dir()}.
 
 terminate(_Reason, _S) -> ok.
 

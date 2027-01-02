@@ -14,7 +14,8 @@ instance_test_() ->
      {timeout, 40, {"current track finishes on replace", fun current_track_finishes_on_replace/0}},
      {timeout, 60, {"with PLAYOUT_DIR set, the single mount and a playlist's mount are both on air",
                     fun single_and_playlist_both_on_air/0}},
-     {timeout, 40, {"skip through the bridge changes the track", fun skip_through_the_bridge_changes_the_track/0}}].
+     {timeout, 40, {"skip through the bridge changes the track", fun skip_through_the_bridge_changes_the_track/0}},
+     {timeout, 20, {"a slow catalog leaves the bridge running", fun slow_catalog_leaves_the_bridge_running/0}}].
 
 %% Two playlists over distinct tracks: two mounts, each streaming, and
 %% the two streams are not the same audio.
@@ -247,6 +248,24 @@ skip_through_the_bridge_changes_the_track() ->
             {'DOWN', Mon, process, Decoder, Reason} -> ?assertEqual(normal, Reason)
         after 3000 -> error({skip_did_not_stop_the_decoder, Ref0})
         end
+    end).
+
+%% A library scan can outlast the bridge's catalog call. The bridge must
+%% stay the same process and keep answering; a crash would drop every
+%% playlist mount while the scanner is still reading tags.
+slow_catalog_leaves_the_bridge_running() ->
+    with_playlists(fun(_Port, _Dir) ->
+        Pid = whereis(playout_instances),
+        ?assert(is_pid(Pid)),
+        ok = sys:suspend(playout_scanner),
+        try
+            Pid ! catalog,
+            timer:sleep(7000),
+            ?assertEqual(Pid, whereis(playout_instances))
+        after
+            sys:resume(playout_scanner)
+        end,
+        ?assertEqual([], playout_instances:which_children())
     end).
 
 the_decoder(Name) ->

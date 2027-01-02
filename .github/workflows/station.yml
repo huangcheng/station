@@ -15,10 +15,15 @@ jobs:
       - run: python3 scripts/test-schedule.py
       - run: python3 scripts/test-render-program.py
       - run: python3 scripts/test-fleet-tools.py
+      - name: Verify the supervised agent unit
+        run: |
+          python3 scripts/install-agent.py https://radio.example.com --manage --allow-root /media/library-1 > "$RUNNER_TEMP/station-agent.service"
+          systemd-analyze verify "$RUNNER_TEMP/station-agent.service"
       - name: Start the Erlang port mapper for local distribution tests
         run: epmd -address 127.0.0.1 -daemon
       - run: rebar3 eunit
       - run: rebar3 xref
+      - run: python3 scripts/check-library-cache.py --tracks 12
       - run: rebar3 as core release
       - run: rebar3 as prod release
       - name: Measure both releases with generated MP3 listeners

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Enroll a provisioned Station release and run its agent under systemd."""
 import argparse
+import hashlib
 import ipaddress
 import json
 import secrets
@@ -9,7 +10,7 @@ import time
 import os
 from pathlib import Path
 import re
-import shutil
+import tempfile
 import subprocess
 import sys
 
@@ -33,7 +34,12 @@ StartLimitBurst=5
 DynamicUser=yes
 LoadCredential=admin:/etc/station-agent/admin
 LoadCredential=membership:/etc/station-agent/membership
-ExecStart=/usr/bin/python3 /usr/local/lib/station-agent/agent.py {origin} --port {port} --state %d/membership{flags}
+RuntimeDirectory=station-agent-private
+RuntimeDirectoryMode=0700
+StateDirectory=station-agent-rollout
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/install -m 0600 %d/membership %t/station-agent-private/membership
+ExecStart=/usr/bin/python3 /usr/local/lib/station-agent/agent-runner.py {origin} --port {port} --state %t/station-agent-private/membership{flags}
 Restart=on-failure
 RestartSec=8
 RestartPreventExitStatus=1
@@ -144,6 +150,28 @@ PLAYOUT_SCAN_MS=5000
     sys.exit("Station failed to start. Check docker logs station-device before enrolling.")
 
 
+def write_atomic(path, contents, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        output.write(contents)
+        output.flush()
+        os.fchmod(output.fileno(), mode)
+        os.fsync(output.fileno())
+    os.replace(output.name, path)
+
+
+def stage(root, source):
+    # Only the administrator can add code. Console can select this exact
+    # build or the previous build without any access to the installation.
+    if not (root / "agent-runner.py").is_file():
+        sys.exit("Install the supervised agent before staging an update")
+    data = source.read_bytes()
+    compile(data, "station-edge.py", "exec")
+    target = hashlib.sha256(data).hexdigest()
+    write_atomic(root / (target + ".py"), data, 0o644)
+    write_atomic(root / "staged", target.encode(), 0o644)
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin")
@@ -152,7 +180,12 @@ def main():
     parser.add_argument("--manage", action="store_true")
     parser.add_argument("--connect", action="store_true", help="Bootstrap from local transport settings if needed")
     parser.add_argument("--allow-root", action="append", default=[])
+    change = parser.add_mutually_exclusive_group()
+    change.add_argument("--stage", action="store_true", help="Stage this package's agent for Fleet")
+    change.add_argument("--adopt", action="store_true", help="Upgrade an existing installer unit, retaining membership")
     args = parser.parse_args()
+    if (args.stage or args.adopt) and (not args.apply or args.connect):
+        parser.error("Use --apply without --connect for existing installations")
     origin = args.origin.rstrip("/")
     service = unit(origin, args.port, args.manage, args.allow_root)
     if not args.apply:
@@ -170,7 +203,23 @@ def main():
     if (base.is_symlink() or not base.is_dir() or base.stat().st_uid or base.stat().st_mode & 0o022
             or root.is_symlink() or (root.exists() and (root.stat().st_uid or root.stat().st_mode & 0o022))):
         sys.exit("Use root-owned agent directories without group or public write access")
-    if any(x.exists() or x.is_symlink() for x in (membership, system, agent)):
+    source = Path(__file__).with_name("station-edge.py")
+    runner = root / "agent-runner.py"
+    if args.stage:
+        print("Staged agent", stage(root, source))
+        return
+    if args.adopt:
+        if (runner.exists() or runner.is_symlink() or not agent.is_file() or agent.is_symlink()
+                or not system.is_file() or system.is_symlink() or not membership.is_file()
+                or membership.is_symlink() or membership.stat().st_mode & 0o077 or membership.stat().st_uid
+                or (base / "legacy.service").exists() or (base / "legacy.py").exists()
+                or Path(str(system) + ".d").exists()):
+            sys.exit("Check the legacy installation, backups and service overrides before adoption")
+        old = next((line for line in system.read_text().splitlines() if line.startswith("ExecStart=")), "")
+        expected = next(line for line in service.splitlines() if line.startswith("ExecStart="))
+        if old != expected.replace("agent-runner.py", "agent.py").replace("%t/station-agent-private", "%d"):
+            sys.exit("Preserve the exact origin, port, management flags and approved folders")
+    elif any(x.exists() or x.is_symlink() for x in (membership, system, agent, runner)):
         sys.exit("Existing installation found. Preserve its credentials and upgrade separately.")
     if args.connect:
         if not admin.exists() and not admin.is_symlink():
@@ -182,15 +231,22 @@ def main():
         sys.exit("Provide the local management password in root-only /etc/station-agent/admin")
     root.mkdir(mode=0o755, parents=True, exist_ok=True)
     root.chmod(0o755)
-    source = Path(__file__).with_name("station-edge.py")
-    subprocess.run(["/usr/bin/python3", source, origin, "--port", str(args.port),
-                    "--state", membership, "--claim-only"], check=True,
-                   env=dict(os.environ, CREDENTIALS_DIRECTORY=str(base)))
-    shutil.copyfile(source, agent)
-    agent.chmod(0o755)
-    system.write_text(service)
-    system.chmod(0o644)
+    runner_data = Path(__file__).with_name("agent-runner.py").read_bytes()
+    if args.adopt:
+        write_atomic(base / "legacy.service", system.read_bytes(), 0o600)
+        write_atomic(base / "legacy.py", agent.read_bytes(), 0o600)
+    else:
+        subprocess.run(["/usr/bin/python3", source, origin, "--port", str(args.port),
+                        "--state", membership, "--claim-only"], check=True,
+                       env=dict(os.environ, CREDENTIALS_DIRECTORY=str(base)))
+    write_atomic(agent, source.read_bytes(), 0o755)
+    write_atomic(runner, runner_data, 0o755)
+    write_atomic(system, service.encode(), 0o644)
     subprocess.run(["systemctl", "daemon-reload"], check=True)
+    if args.adopt:
+        subprocess.run(["systemctl", "restart", "station-agent.service"], check=True)
+        print("Confirm the agent build and heartbeat in Fleet.")
+        return
     subprocess.run(["systemctl", "enable", "--now", "station-agent.service"], check=True)
     print("Check the pending member and approve its role in Station Console.")
 

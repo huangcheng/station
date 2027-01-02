@@ -18,7 +18,16 @@ type Profile = {
   capacity: number | null
   maintenance_until: number
 }
+type Agent = { current: string; staged?: string | null; previous?: string | null }
+type AgentUpdate = {
+  member_id: number
+  action: "upgrade" | "rollback"
+  target: string
+  status: "Queued" | "Checking" | "Confirmed" | "Restored" | "Unconfirmed"
+  requested: number
+}
 type Metrics = {
+  agent?: Agent | null
   manage?: boolean
   memory_bytes?: number
   cpu?: number
@@ -33,6 +42,7 @@ type Metrics = {
 }
 type FleetTask = { member_id: number; label: string; kind: string; status: string; revision: string }
 type Snapshot = {
+  agent_updates?: AgentUpdate[]
   tasks?: FleetTask[]
   network:
     | (Omit<Metrics, "peers"> & {
@@ -45,6 +55,7 @@ type Snapshot = {
     string,
     {
       id: number
+      revision: number
       metrics: Metrics | null
       mode: string | null
       phase: string
@@ -278,6 +289,9 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
             </Button>
           </nav>
         )}
+        {member && !local && (
+          <AgentBuilds key={member.id} member={member} node={node} data={data} refresh={refresh} />
+        )}
         {data.tasks
           ?.filter((task) => task.member_id === member?.id)
           .map((task) => (
@@ -365,6 +379,111 @@ function Details({ data, node, refresh }: { data: Snapshot; node: string; refres
           <span role="status">{message}</span>
         </div>
       </form>
+    </section>
+  )
+}
+
+function AgentBuilds({
+  member,
+  node,
+  data,
+  refresh,
+}: {
+  member: Snapshot["members"][string]
+  node: string
+  data: Snapshot
+  refresh: () => Promise<void>
+}) {
+  const { post } = useSession()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const agent = member.metrics?.agent
+  const updates = data.agent_updates ?? []
+  const latest = updates.find((item) => item.member_id === member.id)
+  const pending = updates.find((item) => item.status === "Queued" || item.status === "Checking")
+  const connected = data.network?.peers.some((p) => p.node === node && p.connected)
+  const ready = connected && member.phase === "active" && member.mode === "active"
+  if (!agent && !latest) return null
+
+  async function change(action: AgentUpdate["action"], target: string) {
+    const verb = action === "upgrade" ? "Upgrade" : "Roll back"
+    if (
+      !agent ||
+      !window.confirm(
+        verb +
+          " the agent on " +
+          node +
+          "?\n\nTarget SHA-256\n" +
+          target +
+          "\n\nOnly the agent restarts. If renewal fails for 20 seconds, the device disconnects.",
+      )
+    )
+      return
+    setBusy(true)
+    setError("")
+    try {
+      await post("/api/fleet/" + member.id + "/agent", {
+        action,
+        revision: member.revision,
+        current: agent.current,
+        target,
+      })
+      await refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Refresh to check the agent before retrying.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-label="Agent builds" className="my-4 space-y-2 border-t pt-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-medium">Agent build</h3>
+        <code title={agent?.current} className="text-sm">
+          {agent?.current.slice(0, 12) ?? "No fresh report"}
+        </code>
+      </div>
+      {(["upgrade", "rollback"] as const).map((action) => {
+        const upgrade = action === "upgrade"
+        const target = upgrade ? agent?.staged : agent?.previous
+        if (!target || (!upgrade && target === agent?.staged)) return null
+        return (
+          <div key={action} className="flex items-center justify-between gap-2">
+            <span className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
+              {upgrade ? "Staged" : "Previous"} <code title={target}>{target.slice(0, 12)}</code>
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || !!pending || !ready}
+              onClick={() => change(action, target)}
+            >
+              {upgrade ? "Upgrade agent" : "Roll back agent"}
+            </Button>
+          </div>
+        )
+      })}
+      {latest && (
+        <p role="status" className="text-sm">
+          {latest.status === "Restored" ? (
+            <>
+              Restored the previous agent after <code>{latest.target.slice(0, 12)}</code> failed its checks.
+            </>
+          ) : (
+            <>
+              {latest.status} · {latest.action} to <code>{latest.target.slice(0, 12)}</code>
+              {latest.status === "Confirmed" && " · Check playback"}
+              {latest.status === "Unconfirmed" && " · Check the service and current build before retrying"}
+            </>
+          )}
+        </p>
+      )}
+      {pending && pending.member_id !== member.id && <p>Another agent switch is in progress.</p>}
+      {!ready && (agent?.staged || agent?.previous) && (
+        <p>Reconnect and resume the device to switch builds.</p>
+      )}
+      {error && <ErrorFlash message={error} />}
     </section>
   )
 }

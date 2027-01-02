@@ -36,6 +36,18 @@ directory across restarts and upgrades (a volume, in Docker); it holds
 the playlists. Mnesia records the node name in the schema, so `-sname`
 must not change while the directory is in use.
 
+### Scanner and agent rollout
+
+The persistent tag cache adds a playout module and changes scanner state.
+Use a fresh release or a replacement image for this upgrade. Keep the
+playlists volume and node identity. The first scan probes files and writes
+`playout-tags.cache` beside the playlist database. This file contains private
+metadata and is disposable. A rollback to a release without caching ignores it.
+
+[Supervised agent updates](FLEET.md#supervised-agent-updates) switch the
+outbound Python agent separately. They leave the OTP release and its data
+directory in place.
+
 ### Playlists: the schema
 
 Playlists are kept by Mnesia in `<playlists><dir>`, with a schema version

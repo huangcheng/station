@@ -36,7 +36,7 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then export UV_INDEX_URL="$PIP_INDEX_URL"; fi \
 COPY console/backend/ ./
 RUN if [ -n "$PIP_INDEX_URL" ]; then export UV_INDEX_URL="$PIP_INDEX_URL"; fi \
     && uv sync --frozen --no-dev
-COPY scripts/install-agent.py scripts/station-edge.py /srv/scripts/
+COPY scripts/install-agent.py scripts/station-edge.py scripts/agent-runner.py /srv/scripts/
 COPY --from=app /app/dist ./dist
 RUN groupadd -r console --gid 10002 && useradd -r -g console -u 10002 -d /nonexistent console \
     && mkdir -p /srv/state && chown -R console:console /srv

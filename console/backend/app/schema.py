@@ -1,4 +1,9 @@
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_updates (
+    member_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, job TEXT NOT NULL UNIQUE,
+    action TEXT NOT NULL, current TEXT NOT NULL, target TEXT NOT NULL,
+    status TEXT NOT NULL, requested INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS fleet_tasks (
     member_id INTEGER, label TEXT, kind TEXT, revision TEXT, status TEXT,
     requested INTEGER, membership_revision INTEGER, PRIMARY KEY(member_id,label)

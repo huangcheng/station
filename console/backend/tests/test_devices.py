@@ -195,3 +195,63 @@ def test_standby_reconciles_using_device_revision(station, tmp_path, monkeypatch
         assert c.put("/api/devices/1/playlists/spare", json={}).status_code == 409
         c.post("/api/cluster/1/revoke", json=dict(revision=3)).raise_for_status()
         assert devices.schedule(state, 1)["revision"] == 0
+
+
+def test_agent_switch_is_scoped_expires_and_requires_acknowledgement(station, tmp_path):
+    settings = settings_for(station.url)
+    settings.database = str(tmp_path / "updates.db")
+    station.network.update(node="a@radio", peers=[dict(NODE, connected=True, configured=True)])
+    path = "/api/fleet/1/agent"
+    old, new = "a" * 64, "b" * 64
+    change = dict(action="upgrade", current=old, target=new, revision=3)
+
+    def report(**info):
+        body = dict(NODE, mode="active", listeners=0, metrics=dict(agent=info))
+        return c.post("/api/edge/heartbeat", headers=key, json=body).raise_for_status().json()
+
+    def status():
+        return c.get("/api/fleet").raise_for_status().json()["agent_updates"][0]["status"]
+
+    with TestClient(create_app(settings)) as c:
+        key = approve(c)
+        assert c.post(path, json=change).status_code == 409
+        report(current=old, staged=new)
+        for field in (dict(revision=1), dict(current=new), dict(target="c"*64), dict(action="rollback")):
+            assert c.post(path, json=dict(change, **field)).status_code == 409
+        assert c.post(path, json=dict(change, target="../run")).status_code == 422
+        station.network["peers"][0]["connected"] = False
+        assert c.post(path, json=change).status_code == 409
+        station.network["peers"][0]["connected"] = True
+        c.post(path, json=change).raise_for_status()
+        assert status() == "Queued"
+        assert c.post(path, json=change).status_code == 409
+        assert "agent" not in report(current=old, staged="c"*64)
+        assert status() == "Unconfirmed"
+        report(current=old, staged=new)
+        c.post(path, json=change).raise_for_status()
+    with TestClient(create_app(settings)) as c:
+        login(c)
+        job = report(current=old, staged=new)["agent"]
+        assert job["current"] == old and job["target"] == new
+        assert "agent" not in report(current=old, staged=new)
+        assert c.post(path, json=change).status_code == 409
+        report(current=new, previous=old, applied="0"*32)
+        assert status() == "Checking"
+        report(current=new, previous=old, applied=job["id"])
+        assert status() == "Confirmed"
+        back = dict(change, current=new, target=old, action="rollback")
+        c.post(path, json=back).raise_for_status()
+        job = report(current=new, previous=old)["agent"]
+        report(current=new, previous=old, failed=job["id"])
+        assert status() == "Restored"
+        c.post(path, json=back).raise_for_status()
+        with c.app.state.store.transaction() as db:
+            db.execute("UPDATE agent_updates SET requested=requested-61")
+        assert "agent" not in report(current=new, previous=old)
+        assert status() == "Unconfirmed"
+        c.post(path, json=back).raise_for_status()
+        c.post("/api/cluster/1/drain", json=dict(revision=3)).raise_for_status()
+        assert "agent" not in report(current=new, previous=old)
+        assert status() == "Unconfirmed"
+        c.post("/api/cluster/1/revoke", json=dict(revision=4)).raise_for_status()
+        assert "agent_updates" not in c.get("/api/fleet").json()

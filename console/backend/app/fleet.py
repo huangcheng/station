@@ -5,6 +5,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from . import agent_updates
 from .auth import require_session
 
 router = APIRouter(prefix="/api/fleet", dependencies=[Depends(require_session)])
@@ -13,6 +14,7 @@ MOUNT = r"^/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$"
 
 
 class Metrics(BaseModel):
+    agent: agent_updates.Agent | None = None
     manage: bool = False
     hosted: int | None = Field(default=None, ge=0)
     cpu: float | None = Field(default=None, ge=0, le=100)
@@ -51,7 +53,7 @@ def profiles(db):
 
 
 def members(db, now):
-    rows = db.execute("""SELECT id,node,role,phase,seen,mode,listeners,
+    rows = db.execute("""SELECT id,node,role,revision,phase,seen,mode,listeners,
         (SELECT data FROM reports WHERE member_id=m.id AND at>=? ORDER BY at DESC LIMIT 1) AS metrics
         FROM membership m ORDER BY node""", (now - 19,))
     result = {}
@@ -73,6 +75,9 @@ async def fleet(request: Request):
     now = int(time.time())
     with request.app.state.store.transaction() as db:
         result = {"network": network, "profiles": profiles(db), "members": members(db, now), "at": now}
+        updates = agent_updates.listing(db, now)
+        if updates:
+            result["agent_updates"] = updates
         tasks = listing(db)
         if tasks:
             result["tasks"] = tasks
@@ -99,3 +104,16 @@ async def save_profile(request: Request, body: Profile):
                 raise HTTPException(404, "Unknown node")
             db.execute("INSERT OR REPLACE INTO profiles VALUES(?,?)", (body.node, body.model_dump_json()))
     return body
+
+
+@router.post("/{member_id}/agent")
+async def switch_agent(member_id: int, body: agent_updates.Switch, request: Request):
+    from .cluster import snapshot
+    state = request.app.state
+    async with state.membership_lock:
+        network = await snapshot(request)
+        with state.store.transaction() as db:
+            member = next((m for m in members(db, int(time.time())).values() if m["id"] == member_id), None)
+            agent_updates.enqueue(db, member, body, network)
+    request.state.operation = f"Agent {body.action} on device {member_id} to {body.target[:12]}"
+    return {"status": "Queued"}

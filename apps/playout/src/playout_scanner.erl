@@ -34,13 +34,13 @@ start_link() ->
 %% of every zip, recursively, sorted by title. Never raises.
 -spec scan(file:filename()) -> [track()].
 scan(Dir) ->
-    lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end, tracks(Dir, [])).
+    {Tracks, _} = scan_roots([Dir], #{}),
+    Tracks.
 
-%% The catalog of several directories, as one library.
--spec scan_roots([file:filename()]) -> [track()].
-scan_roots(Roots) ->
-    lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end,
-               lists:append([tracks(R, []) || R <- Roots])).
+scan_roots(Roots, Cache) ->
+    {Tracks, Next} = lists:foldl(fun(Root, Acc) -> tracks(Root, Cache, Acc) end,
+                                 {[], #{}}, Roots),
+    {lists:sort(fun(A, B) -> maps:get(title, A) =< maps:get(title, B) end, Tracks), Next}.
 
 %% The last catalog the scanner handed to the queue.
 -spec catalog() -> [track()].
@@ -48,7 +48,8 @@ catalog() ->
     gen_server:call(?SERVER, catalog).
 
 init([]) ->
-    {ok, #{catalog => [], roots => roots_from_env(), subs => [], next_scan => now_ms()}, 0}.
+    {ok, #{catalog => [], roots => roots_from_env(), subs => [],
+           dir => undefined, cache => undefined, next_scan => now_ms()}, 0}.
 
 roots_from_env() ->
     case playout_env:get(dir) of
@@ -76,9 +77,26 @@ handle_cast({subscribe, Pid}, S) ->
     {noreply, S#{subs => lists:usort([Pid | maps:get(subs, S)])}, until_scan(S)};
 handle_cast(_Msg, S) -> {noreply, S, until_scan(S)}.
 
-handle_info(timeout, S) ->
-    Roots = maps:get(roots, S),
-    Cat = scan_roots(Roots),
+%% Only the scanner publishes. A linked, single-use worker does slow
+%% filesystem and probe work while catalog reads keep returning promptly.
+handle_info(timeout, #{worker := _} = S) -> {noreply, S};
+handle_info(timeout, #{roots := Roots, dir := Dir, cache := Cached} = S) ->
+    Parent = self(),
+    Worker = spawn_link(fun() ->
+        Old = case Cached of
+                  undefined -> playout_tag_cache:load(Dir);
+                  _ -> Cached
+              end,
+        {Tracks, Next} = scan_roots(Roots, Old),
+        Parent ! {scanned, self(), Roots, Dir, Tracks, Next, Next =/= Old}
+    end),
+    {noreply, S#{worker => Worker}};
+handle_info({scanned, Pid, Roots, Dir, Cat, Cache, Changed},
+            #{worker := Pid, roots := Roots, dir := Dir} = S) ->
+    case Changed of
+        true -> playout_tag_cache:save(Dir, Cache);
+        false -> ok
+    end,
     [case filelib:is_dir(R) of
          false -> warn_once({missing_dir, R}, "playout: directory ~ts does not exist; waiting", [R]);
          true -> clear_warning({missing_dir, R})
@@ -95,52 +113,70 @@ handle_info(timeout, S) ->
             end,
             [P ! {catalog, Cat} || P <- maps:get(subs, S)]
     end,
-    {noreply, S#{catalog => Cat, next_scan => now_ms() + scan_ms()}, scan_ms()};
-%% The library roots, sent when the <playlists> config is loaded. A config
-%% without it sends nothing, so PLAYOUT_DIR keeps applying.
+    Ready = maps:remove(worker, S),
+    {noreply, Ready#{catalog => Cat, cache => Cache, next_scan => now_ms() + scan_ms()}, scan_ms()};
+handle_info({library_roots, Roots, Dir}, S) when is_list(Roots) ->
+    Effective = case Roots of [] -> roots_from_env(); _ -> Roots end,
+    change_roots(Effective, Dir, S);
 handle_info({library_roots, Roots}, S) when is_list(Roots) ->
-    {noreply, S#{roots => Roots, next_scan => now_ms()}, 0};
+    change_roots(Roots, maps:get(dir, S), S);
 %% A subscription by plain message, from a process in another app that
 %% must not call into this one. Answered like the cast.
 handle_info({subscribe, Pid}, S) when is_pid(Pid) ->
     handle_cast({subscribe, Pid}, S);
 handle_info(_Info, S) -> {noreply, S, until_scan(S)}.
 
+change_roots(Roots, Dir, #{roots := Roots, dir := Dir, worker := _} = S) ->
+    {noreply, S};
+change_roots(Roots, Dir, #{worker := Pid} = S) ->
+    %% Stop probing a removed folder immediately. A late result from this
+    %% worker cannot match the new worker's pid.
+    stop_scan(Pid),
+    change_roots(Roots, Dir, maps:remove(worker, S));
+change_roots(Roots, Dir, S) ->
+    Cache = case maps:get(dir, S) of Dir -> maps:get(cache, S); _ -> undefined end,
+    Next = S#{roots => Roots, dir => Dir, cache => Cache, next_scan => now_ms()},
+    {noreply, Next, until_scan(Next)}.
+
 %% How often the roots are rescanned, and how long until the next one.
 scan_ms() -> playout_env:get(scan_ms, 5000).
 
+until_scan(#{worker := _}) -> infinity;
 until_scan(S) -> max(0, maps:get(next_scan, S) - now_ms()).
 
 now_ms() -> erlang:monotonic_time(millisecond).
 
+stop_scan(Pid) -> unlink(Pid), exit(Pid, shutdown), ok.
+
+terminate(_Reason, #{worker := Pid}) -> stop_scan(Pid);
 terminate(_Reason, _S) -> ok.
 
 code_change(_OldVsn, S, _Extra) -> {ok, S}.
 
 %% ------------------------------------------------------------------
 
-tracks(Dir, Acc) ->
+tracks(Dir, Cache, Acc) ->
     case file:list_dir(Dir) of
         {ok, Names} ->
-            lists:foldl(fun(Name, A) -> entry(filename:join(Dir, Name), Name, A) end, Acc, Names);
+            lists:foldl(fun(Name, A) -> entry(filename:join(Dir, Name), Name, Cache, A) end, Acc, Names);
         {error, _} ->
             Acc
     end.
 
-entry(Path, Name, Acc) ->
-    case file:read_file_info(Path) of
+entry(Path, Name, Cache, {Found, Next} = Acc) ->
+    case file:read_file_info(Path, [{time, posix}]) of
         {ok, #file_info{type = directory}} ->
-            tracks(Path, Acc);
-        {ok, #file_info{type = regular}} ->
+            tracks(Path, Cache, Acc);
+        {ok, Info = #file_info{type = regular}} ->
             case filename:extension(string:lowercase(Name)) of
-                ".zip" -> zip_members(Path) ++ Acc;
+                ".zip" -> {zip_members(Path) ++ Found, Next};
                 Ext ->
                     case playout_audio:is_audio(Name) of
                         true ->
                             Abs = filename:absname(Path),
-                            Tags = playout_audio:tags(Abs),
+                            {Tags, Updated} = playout_tag_cache:lookup(Abs, Info, Cache, Next),
                             %% The title tag when the file has one, else the stem.
-                            Title = case maps:get(title, Tags) of
+                            Title = case maps:get(title, Tags, undefined) of
                                         undefined -> filename:basename(Name, Ext);
                                         T -> T
                                     end,
@@ -148,12 +184,12 @@ entry(Path, Name, Acc) ->
                             %% on: the directory keeps an album whole and in
                             %% track order, the name is the file's own. The
                             %% tag fields are what the library index selects on.
-                            [#{ref => Abs, title => Title, kind => file,
+                            {[#{ref => Abs, title => Title, kind => file,
                                album => filename:dirname(Abs), name => Name,
-                               artist => maps:get(artist, Tags),
-                               album_tag => maps:get(album, Tags),
-                               genre => maps:get(genre, Tags),
-                               track_no => maps:get(track_no, Tags)} | Acc];
+                               artist => maps:get(artist, Tags, undefined),
+                               album_tag => maps:get(album, Tags, undefined),
+                               genre => maps:get(genre, Tags, undefined),
+                               track_no => maps:get(track_no, Tags, undefined)} | Found], Updated};
                         false -> Acc
                     end
             end;

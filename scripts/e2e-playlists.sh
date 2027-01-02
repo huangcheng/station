@@ -111,6 +111,10 @@ json_num() { grep -oE "\"$1\": *[0-9]+" "$WORK/api-body.json" | head -1 | grep -
 
 say "build the release"
 (cd "$ROOT" && rebar3 as prod release >/dev/null)
+# The daemon and relx control VM must start with the same test cookie.
+export HOME="$WORK/home"
+mkdir -m 700 "$HOME"
+(umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' > "$HOME/.erlang.cookie")
 cp -r "$ROOT/_build/prod/rel/station" "$WORK/rel"
 sed -i.bak "s/^-sname .*/-sname testplaylists@localhost/" "$WORK/rel"/releases/*/vm.args
 
@@ -379,12 +383,26 @@ say "7. a wrong name is refused, and so is a duplicate"
 [[ "$(api POST /playlists '{"name":"calm","entries":[]}')" == "409" ]] || die "a duplicate was accepted"
 ok "400 and 409"
 
-say "restart the release with the restored file and persistent playlist"
+say "restart with a warm index and verify unchanged files need no probes"
+# Allow the restored file to age past the filesystem timestamp bucket
+# and one complete scan before stopping the first VM.
+sleep 3
+[[ -s "$WORK/playlists/playout-tags.cache" ]] || die "missing tag index"
 (cd "$WORK/rel" && ./bin/station stop)
-start_station
+mkdir "$WORK/no-probes"
+cat > "$WORK/no-probes/ffprobe" <<'PROBE'
+#!/bin/sh
+echo probe >> "$PROBE_LOG"
+exit 1
+PROBE
+chmod 700 "$WORK/no-probes/ffprobe"
+export PROBE_LOG="$WORK/probes.log"
+PATH="$WORK/no-probes:$PATH" start_station
 mount_up calm || die "no /calm after restart"
 [[ "$(api GET /playlists)" == "200" && "$(json_tracks calm)" == 1 ]] || die "missing persisted playlist"
 curl -fs --max-time 4 "http://127.0.0.1:$PORT/calm" -o "$WORK/restart.mp3" || [[ $? == 28 ]]
 python3 "$ROOT/scripts/check-tone.py" "$WORK/restart.mp3" 880
+[[ ! -e "$PROBE_LOG" ]] || die "warm restart probed unchanged files"
+[[ "$(api GET /library/genres)" == "200" ]] && grep -q ambient "$WORK/api-body.json" || die "lost cached genre"
 
 printf '\nall checks passed\n'

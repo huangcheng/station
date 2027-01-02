@@ -33,6 +33,7 @@ const fleet = {
   members: {
     [node]: {
       id: 7,
+      revision: 3,
       role: "hybrid",
       phase: "active",
       mode: "active",
@@ -40,6 +41,7 @@ const fleet = {
       seen: now,
       metrics: {
         manage: true,
+        agent: { current: "a".repeat(64), staged: "b".repeat(64), previous: "c".repeat(64) },
         rtt_ms: 35,
         peers: [network.node],
         cpu: 14,
@@ -72,7 +74,7 @@ const rules = {
   ],
 }
 async function run() {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ executablePath: process.env.STATION_CHROMIUM })
   const served = []
   // Chromium follows the redirect directly, outside the Playwright route.
   const streams = require("node:http").createServer((req, res) => {
@@ -116,6 +118,10 @@ async function run() {
       await page.route("**/*", async (r) => {
         const url = new URL(r.request().url())
         const p = url.pathname
+        if (p === "/api/fleet/7/agent") {
+          edits.push([p, r.request().method(), r.request().postDataJSON()])
+          return r.fulfill({ json: { status: "Queued" } })
+        }
         if (p.startsWith("/api/devices/7/") && r.request().method() !== "GET") {
           edits.push([p, r.request().method(), r.request().postDataJSON()])
         }
@@ -211,7 +217,32 @@ async function run() {
       ]) {
         await page.goto(origin + "/console/" + slug)
         await page.getByText(text, { exact: true }).first().waitFor()
-        if (slug === "fleet") await page.getByRole("button", { name: /East/ }).click()
+        if (slug === "fleet") {
+          await page.getByRole("button", { name: /East/ }).click()
+          for (const [name, action, build] of [
+            ["Upgrade agent", "upgrade", "b"],
+            ["Roll back agent", "rollback", "c"],
+          ]) {
+            page.once("dialog", (dialog) => {
+              assert.ok(dialog.message().includes(build.repeat(64)))
+              return dialog.accept()
+            })
+            await Promise.all([
+              page.waitForResponse((r) => r.url().endsWith("/api/fleet/7/agent")),
+              page.getByRole("button", { name }).click(),
+            ])
+            assert.deepEqual(edits.at(-1), [
+              "/api/fleet/7/agent",
+              "POST",
+              {
+                action,
+                current: "a".repeat(64),
+                target: build.repeat(64),
+                revision: 3,
+              },
+            ])
+          }
+        }
         if (slug === "routing") {
           await page.getByText(/can use/).waitFor()
           await page.getByRole("button", { name: "Edit" }).click()

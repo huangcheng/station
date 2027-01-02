@@ -6,7 +6,7 @@
 %%%-------------------------------------------------------------------
 -module(playout_audio).
 
--export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0, title/1, tags/1]).
+-export([pcm_bytes_per_sec/0, is_audio/1, open_decoder/1, open_encoder/1, close/1, extensions/0, title/1, tags/1, probe_tags/1]).
 
 -define(RATE, 44100).
 -define(CHANNELS, 2).
@@ -88,15 +88,30 @@ close(Port) ->
       album => string() | undefined, genre => string() | undefined,
       track_no => pos_integer() | undefined}.
 tags(Path) ->
+    case probe_tags(Path) of
+        {ok, Tags} -> Tags;
+        error -> blank()
+    end.
+
+%% Failed probes are retried on the next scan. A successful probe without
+%% tags can be cached, just like a successful probe with tags.
+-spec probe_tags(file:filename()) -> {ok, map()} | error.
+probe_tags(Path) ->
     case os:find_executable("ffprobe") of
-        false -> blank();
+        false -> error;
         Probe ->
-            Args = ["-v", "error", "-show_entries", "format_tags=title,artist,album,genre,track",
+            Args = ["-v", "error", "-select_streams", "a:0", "-show_entries",
+                    "stream=sample_rate:format_tags=title,artist,album,genre,track",
                     "-of", "default=nw=1", unicode:characters_to_binary(Path)],
             try open_port({spawn_executable, unicode:characters_to_binary(Probe)},
-                          [{args, Args}, binary, exit_status, stderr_to_stdout, eof]) of
-                Port -> parse_tags(probe(Port, <<>>))
-            catch error:_ -> blank()
+                          [{args, Args}, binary, exit_status, stderr_to_stdout]) of
+                Port -> probe(Port, <<>>)
+            catch
+                error:badarg -> error;
+                error:enoent -> error;
+                error:eacces -> error;
+                error:eagain -> error;
+                error:system_limit -> error
             end
     end.
 
@@ -141,12 +156,13 @@ text(S) -> string:trim(S).
 probe(Port, Acc) ->
     receive
         {Port, {data, Data}} -> probe(Port, <<Acc/binary, Data/binary>>);
-        {Port, eof} ->
-            port_close(Port),
-            Acc
-    after 5000 -> collect_port(Port), undefined
+        {Port, {exit_status, 0}} ->
+            %% A partial FLAC can yield exit status zero and a guessed
+            %% stream with sample_rate=0. Retry it after the copy completes.
+            case re:run(Acc, <<"^sample_rate=[1-9][0-9]*$">>, [multiline, {capture, none}]) of
+                match -> {ok, parse_tags(Acc)};
+                nomatch -> error
+            end;
+        {Port, {exit_status, _}} -> error
+    after 5000 -> close(Port), error
     end.
-
-collect_port(Port) ->
-    receive {Port, _} -> collect_port(Port)
-    after 100 -> ok end.

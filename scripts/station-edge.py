@@ -213,6 +213,39 @@ def control_loop(state, console, local, port, password, allowed, standby):
             time.sleep(2)
 
 
+def agent_info(build):
+    info = {"current": build}
+    if "STATION_RUNNER_FD" not in os.environ:
+        return info
+    root = Path(os.environ["STATION_AGENT_ROOT"])
+    staged = root / "staged"
+    state = Path(os.environ["STATE_DIRECTORY"]) / "selection.json"
+    if state.is_file():
+        saved = json.loads(state.read_text())
+        if saved["current"] == build:
+            info.update(saved)
+    if staged.is_file():
+        target = staged.read_text().strip()
+        if target != build and re.fullmatch("[0-9a-f]{64}", target):
+            info["staged"] = target
+    return info
+
+
+def notify_runner(info, decision):
+    if "STATION_RUNNER_FD" not in os.environ:
+        return False
+    fd = int(os.environ["STATION_RUNNER_FD"])
+    job = decision.get("agent")
+    if (job and decision["mode"] == "active" and job["current"] == info["current"]
+            and job["target"] and job["target"] in (info.get("staged"), info.get("previous"))
+            and job["id"] not in (info.get("applied"), info.get("failed"))):
+        os.write(fd, json.dumps(job).encode())
+        return True
+    if decision["mode"] == "active":
+        os.write(fd, b"+")
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("console", help="https://radio.example.com")
@@ -287,6 +320,7 @@ def main():
             mirror_result = "Sync failed"
         print("Standby playlist", mirror_result, flush=True)
 
+    build = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     previous = rtt = expiry = None
     check_cert = 0
     while True:
@@ -303,6 +337,7 @@ def main():
             metrics = measurements(info, previous, sample, rtt, expiry)
             metrics["mirror"] = mirror_result
             metrics["manage"] = managed
+            metrics["agent"] = agent_info(build)
             previous = sample
             try:
                 started = time.monotonic()
@@ -313,6 +348,8 @@ def main():
                 local("isolated")
                 sys.exit("Membership revoked or expired")
             local(decision["mode"], decision.get("removed"))
+            if notify_runner(metrics["agent"], decision):
+                return
             if managed and decision["mode"] == "active" and (not controller or not controller.is_alive()):
                 controller = threading.Thread(target=control_loop, daemon=True, args=(
                     state, console, local, args.port, password, set(args.allow_root), standby))

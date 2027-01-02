@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .auth import require_session
-from . import fleet
+from . import agent_updates, fleet
 
 operator = APIRouter(prefix="/api/cluster", dependencies=[Depends(require_session)])
 agent = APIRouter(prefix="/api/edge")
@@ -43,11 +43,12 @@ def installer():
         scripts = Path(__file__).resolve().parents[3] / "scripts"
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        for name in ("install-agent.py", "station-edge.py"):
+        for name in ("install-agent.py", "station-edge.py", "agent-runner.py"):
             archive.writestr(zipfile.ZipInfo(name), (scripts / name).read_bytes())
         archive.writestr(zipfile.ZipInfo("__main__.py"), """import runpy, sys, tempfile, zipfile
 with tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(sys.argv[0]) as archive:
     archive.extract('station-edge.py', folder)
+    archive.extract('agent-runner.py', folder)
     runpy.run_path(archive.extract('install-agent.py', folder), run_name='__main__')
 """)
     return buffer.getvalue()
@@ -189,14 +190,15 @@ def heartbeat(body: Report, request: Request, response: Response, authorization:
     with request.app.state.store.transaction() as db:
         row = db.execute("""UPDATE membership SET seen=?,mode=?,listeners=?
                           WHERE node=? AND role=? AND credential=? AND phase IN ('pending','active','draining')
-                          RETURNING phase,id""", (now, body.mode, body.listeners, body.node, body.role, key)).fetchone()
+                          RETURNING phase,id,revision""", (now, body.mode, body.listeners, body.node, body.role, key)).fetchone()
         if not row:
             raise HTTPException(401, "Node access unavailable")
         fleet.record(db, row["id"], body.metrics, now)
+        switch = agent_updates.heartbeat(db, row, body, now)
         removed = [r[0] for r in db.execute("SELECT node FROM removed_nodes WHERE node!=? ORDER BY node",
                                              (body.node,))]
     response.headers["Cache-Control"] = "no-store"
-    return {"mode": "isolated" if row[0] == "pending" else row[0], "removed": removed}
+    return {"mode": "isolated" if row[0] == "pending" else row[0], "removed": removed, **switch}
 
 
 async def update_gateway(request, name, removed):
@@ -237,6 +239,7 @@ async def remove(body: Removal, request: Request):
     if exclude:
         await update_gateway(request, body.node, True)
     with request.app.state.store.transaction() as db:
+        db.execute("DELETE FROM agent_updates WHERE member_id=?", (body.member_id,))
         db.execute("DELETE FROM fleet_tasks WHERE member_id=?", (body.member_id,))
         db.execute("DELETE FROM device_programs WHERE member_id=?", (body.member_id,))
         db.execute("DELETE FROM pairings WHERE member_id=?", (body.member_id,))
@@ -277,6 +280,7 @@ async def change(member_id: int, action: str, body: Action, request: Request):
             db.execute("DELETE FROM removed_nodes WHERE node=?", (row["node"],))
         db.execute("DELETE FROM pairings WHERE member_id=?", (member_id,))
         if phase == "revoked":
+            db.execute("DELETE FROM agent_updates WHERE member_id=?", (member_id,))
             db.execute("DELETE FROM fleet_tasks WHERE member_id=?", (member_id,))
             db.execute("DELETE FROM device_programs WHERE member_id=?", (member_id,))
             db.execute("UPDATE membership SET credential=NULL,ticket=NULL WHERE id=?", (member_id,))

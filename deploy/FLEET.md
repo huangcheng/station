@@ -95,14 +95,87 @@ and backed up. Never rename a running node or reuse its database on a new identi
    Configure listener failover separately in **Routing**. Disable automation
    before editing its target. Keep file-based standby assignments separate.
 
-For an already enrolled agent, update the script and add `--manage` and
-one `--allow-root PATH` per approved directory to its service command.
+For a manually enrolled agent, use `--manage` and one `--allow-root PATH`
+per approved directory in its service command. For installer-managed nodes
+see [supervised agent updates](#supervised-agent-updates).
 Preserve the existing credentials. Remote programming uses outbound HTTPS
 independently of lease renewal. It cannot upload or delete tracks, execute
 commands or browse arbitrary paths. A stale report, drain or revoked grant
 blocks new operations. A timeout after a change may mean the response was
 lost. Reload before retrying. Revision checks protect against stale Console
 drafts. Concurrent edits directly through the node API bypass that protection.
+
+## Supervised agent updates
+
+Fleet identifies agent builds by SHA-256. The **Release** value is the
+Station server version. Changing agents leaves the server running.
+A standalone script can report its build. Switching requires the
+unprivileged runner installed with the current package. Deploy Console
+first and keep the previous server image during a rolling update.
+
+### Adopt an earlier installer unit
+
+Skip this step for fresh installations. Use an administrator-reviewed
+checkout with all three scripts or the verified installer archive.
+Save the unit, its overrides, scripts and private credentials before
+changing anything. Inspect `systemctl cat station-agent` locally. The
+installer requires a matching original command with the same origin,
+port, management setting and allowed roots in the same order.
+
+If the only override copied the membership into a private runtime
+directory for systemd, archive that drop-in directory outside the unit
+search path before adoption. The new unit already performs that copy.
+Preserve other customizations and review them separately. Adoption
+refuses an existing drop-in directory. For a custom service or a different
+credential layout, keep the existing service until you have a compatible
+host-specific migration.
+
+Run as root on the enrolled device, substituting its actual options.
+
+```sh
+python3 scripts/install-agent.py https://radio.example.com --apply --adopt \
+    --port 9101 --manage --allow-root /media/library-1
+systemctl is-active station-agent
+```
+
+Adoption saves `legacy.service` and `legacy.py` in `/etc/station-agent`
+and restarts the agent using its existing membership. It has no previous
+supervised build yet. If adoption fails, restore the saved unit, script
+and overrides to their original locations with their original permissions,
+reload systemd and restart the agent. Check a fresh report before proceeding.
+
+### Stage and switch a build
+
+1. From the trusted target checkout, run the following as root on the device.
+
+   ```sh
+   python3 scripts/install-agent.py https://radio.example.com --apply --stage
+   ```
+
+   This stages only the agent under `/usr/local/lib/station-agent`.
+   The launcher and unit have a separate administrator-controlled lifecycle.
+   Keep the initial, selected, previous and staged files. The dynamic user
+   records its committed selection in the systemd state directory
+   `station-agent-rollout`. Staging alone has no effect on playback.
+2. Compare the digest with **Fleet → Agent build**. Choose **Upgrade agent**
+   on a connected, active member. Only one agent may be queued or checking
+   across the fleet. The request binds the member revision and both digests.
+   The next matching heartbeat receives it once. There is no remote shell,
+   file upload or arbitrary executable selection.
+3. The runner verifies the local digest and starts the trial. Two successful
+   renewals with local lease updates must arrive within 12 seconds. A failed
+   launch or timeout returns to the last committed build. The 20-second
+   isolation deadline still applies during the switch.
+4. **Confirmed** requires a subsequent report from the committed build.
+   **Restored** requires the prior agent to report its return. A change of
+   membership or missing confirmation can leave **Unconfirmed** after
+   60 seconds. Check the current build, service logs, live connection and
+   playback before issuing another request. Never infer success from a timeout.
+5. For a manual rollback, select **Roll back agent** and verify the previous
+   digest and playback. If the same build is staged again after rollback,
+   **Upgrade agent** switches back to it. Verify the selected build on each
+   host before proceeding. Use the [Compose rollout](#controlled-changes)
+   for changes to the Station release.
 
 ## Request a maintenance task
 
@@ -142,8 +215,8 @@ data paths are recorded locally for administrator-managed replacement.
    Keep the management API on loopback. Set the managed role before boot.
 2. In **Fleet → Cluster**, invite the exact Erlang name and role. On
    Linux with systemd, put the local management password in the root-owned
-   mode 0600 file `/etc/station-agent/admin`. Copy the installer and
-   `station-edge.py` together. Run the following on that node as root.
+   mode 0600 file `/etc/station-agent/admin`. Copy `install-agent.py`,
+   `station-edge.py` and `agent-runner.py` together. Run the following on that node as root.
 
    ```sh
    python3 scripts/install-agent.py https://radio.example.com --port 9101 --apply

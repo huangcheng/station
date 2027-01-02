@@ -1,6 +1,8 @@
 """Full loopback Console → HTTPS agent → OTP test for scripts/e2e-cluster.sh."""
 from contextlib import contextmanager
+import hashlib
 import os
+import signal
 from pathlib import Path
 import secrets
 import ssl
@@ -38,7 +40,13 @@ def wait_for(check):
     raise TimeoutError("Cluster failed to converge")
 
 
-def exercise(c):
+def tone(name, data, *tones):
+    capture = work / (name + ".mp3")
+    capture.write_bytes(data)
+    subprocess.run([sys.executable, Path(__file__).with_name("check-tone.py"), capture, *tones], check=True)
+
+
+def exercise(c, console):
     wait_for(lambda: c.get("/api/health").status_code == 200)
     c.post("/api/login", json={"username": "admin", "password": password}).raise_for_status()
     assert c.post("/api/cluster/invite", json={"node": "a@localhost"}).status_code == 409
@@ -60,7 +68,10 @@ def exercise(c):
     env = dict(os.environ, STATION_ADMIN_PASSWORD=password, SSL_CERT_FILE=str(cert))
     claim = subprocess.run([sys.executable, *command, "--claim-only"], stdout=subprocess.PIPE, env=env, check=True, timeout=15,
                    input=(ticket["token"] + "\n").encode())
-    with process(command, env=env) as child:
+    runner = work / "agent-runner.py"
+    runner.write_bytes(agent.with_name("agent-runner.py").read_bytes())
+    (work / "agent.py").write_bytes(agent.read_bytes())
+    with process([runner, *command[1:]], env=dict(env, STATE_DIRECTORY=str(work))) as child:
         wait_for(lambda: member()["mode"] == "isolated")
         assert member()["phase"] == "pending" and state.stat().st_mode & 0o777 == 0o600
         assert member()["paired"]
@@ -123,6 +134,73 @@ def exercise(c):
         rule = c.get("/api/routes").raise_for_status().json()["rules"][0]
         assert rule["recovery"] == {"owner": "b@localhost", "target": "/playout", "reason": "Standby"}
         assert destination() == "/album"
+        def fleet():
+            return c.get("/api/fleet").raise_for_status().json()
+
+        def current():
+            return fleet()["members"]["b@localhost"]["metrics"]["agent"]
+
+        def stage(data):
+            build = hashlib.sha256(data).hexdigest()
+            (work / (build + ".py")).write_bytes(data)
+            (work / "staged").write_text(build)
+            wait_for(lambda: current().get("staged") == build)
+            return build
+
+        def switch(action, target, expected):
+            old = current()["current"]
+            body = dict(revision=member()["revision"], action=action, current=old, target=target)
+            with httpx.stream("GET", "http://127.0.0.1:18001/album", timeout=6) as response:
+                listener = response.raise_for_status().iter_bytes(chunk_size=8192)
+                capture = bytearray(next(listener))
+                c.post(f"/api/fleet/{device['id']}/agent", json=body).raise_for_status()
+                deadline = time.monotonic() + 28
+                while True:
+                    capture.extend(next(listener))
+                    assert time.monotonic() < deadline
+                    update = fleet()["agent_updates"][0]
+                    assert update["target"] == target
+                    if update["status"] == expected:
+                        break
+                    assert update["status"] in ("Queued", "Checking")
+                assert current()["current"] == (target if expected == "Confirmed" else old)
+                assert member()["mode"] == "active"
+                assert observed()["/album"] == ("b@localhost", 1)
+                tone("agent-" + action, capture, "880")
+            print("Agent", action, expected, "while listening", flush=True)
+
+        base = current()["current"]
+        switch("upgrade", stage(agent.read_bytes() + b"\n# Test release\n"), "Confirmed")
+        switch("rollback", base, "Confirmed")
+        switch("upgrade", stage(b"raise SystemExit(2)\n"), "Restored")
+        switch("upgrade", stage(b"import time\ntime.sleep(60)\n"), "Restored")
+        assert child.poll() is None
+
+        # Hold the test Console longer than the lease. Renewals time out,
+        # local listeners close and the gateway listener moves to fallback.
+        with httpx.stream("GET", "http://127.0.0.1:18001/album", timeout=8) as response:
+            audio = response.raise_for_status().iter_bytes(chunk_size=16384)
+            capture = bytearray(next(audio))
+            console.send_signal(signal.SIGSTOP)
+            try:
+                end = time.monotonic() + 24
+                while time.monotonic() < end:
+                    capture.extend(next(audio))
+                local = httpx.get("http://127.0.0.1:18022/network",
+                                  headers={"Authorization": "Bearer " + password}).raise_for_status().json()
+                assert local["edge"]["mode"] == "isolated"
+                assert not any(p["connected"] for p in local["peers"])
+                for _ in range(5):
+                    capture.extend(next(audio))
+                tone("console-outage", capture, "880", "440")
+            finally:
+                console.send_signal(signal.SIGCONT)
+        wait_for(lambda: member()["mode"] == "active" and destination() == "/album"
+                 and observed().get("/album") == ("b@localhost", 0))
+        with httpx.stream("GET", "http://127.0.0.1:18001" + destination(), timeout=8) as recovered:
+            tone("restored-route", next(recovered.raise_for_status().iter_bytes(chunk_size=48000)), "880")
+        print("Lease expired and routed playback recovered after Console outage", flush=True)
+
         change("drain")
         wait_for(lambda: member()["mode"] == "draining")
         with httpx.stream("GET", "http://127.0.0.1:18002/playout") as refused:
@@ -231,6 +309,6 @@ with process(["-m", "uvicorn", "app.main:create_app", "--factory", "--host", "12
              env=dict(os.environ, STATION_URL="http://127.0.0.1:18021", STATION_ADMIN_PASSWORD=password,
                       SESSION_SECRET=secrets.token_urlsafe(32), CONSOLE_USERNAME="admin",
                       CONSOLE_DATABASE=str(work / "console.db"), CONSOLE_ACCOUNTS="[]",
-                      CONSOLE_ADMIN_TOTP="", OTEL_EXPORTER_OTLP_ENDPOINT="")):
+                      CONSOLE_ADMIN_TOTP="", OTEL_EXPORTER_OTLP_ENDPOINT="")) as console:
     with httpx.Client(base_url=url, timeout=22, verify=ssl.create_default_context(cafile=str(cert))) as client:
-        exercise(client)
+        exercise(client, console)

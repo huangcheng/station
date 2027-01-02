@@ -301,6 +301,24 @@ if [[ "${STATION_TEST_RECOVERY:-}" == 1 ]]; then
     [[ "$(remote_count)" == "1" ]] || die "missing registration after abrupt loss"
     curl -fsS --max-time 4 "http://127.0.0.1:$PORT_B/playout" -o "$WORK/fresh.mp3" || [[ $? == 28 ]]
     python3 "$ROOT/scripts/check-tone.py" "$WORK/fresh.mp3" 440
+
+    say "9. restart the listening gateway with active listeners on both nodes"
+    python3 "$ROOT/scripts/check-gateway.py" "$WORK"
+    start_peer_node
+    registered=0
+    for _ in $(seq 1 50); do
+        if curl -fsS --max-time 3 "http://127.0.0.1:$PORT_B/status-json.xsl" 2>/dev/null |
+            python3 -c 'import json,sys
+data=sys.stdin.read()
+rows=json.loads(data)["icestats"]["source"] if data else []
+rows=rows if isinstance(rows,list) else [rows]
+sys.exit(sum(1 for row in rows if row and row.get("mount")=="/playout") != 1)'
+        then registered=1; break; fi
+        sleep 0.5
+    done
+    [[ "$registered" == 1 ]] || die "expected exactly one /playout after gateway restart"
+    curl -fsS --max-time 4 "http://127.0.0.1:$PORT_B/playout" -o "$WORK/recovered.mp3" || [[ $? == 28 ]]
+    python3 "$ROOT/scripts/check-tone.py" "$WORK/recovered.mp3" 440
 fi
 
 echo "ALL CHECKS PASSED"

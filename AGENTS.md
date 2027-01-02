@@ -88,6 +88,16 @@ use what OTP is good at, not simulate a single-threaded C server.
   the release, Console and agent during a rolling update. A managed node
   starts isolated. Preserve lease expiry and test loss of Console access.
   Keep one scheduler and monitoring worker per persistent Console database.
+- Keep the [agent runner](scripts/agent-runner.py), installer, Console
+  package and Docker image aligned. The systemd unit copies the membership
+  into a mode 0600 file under a private runtime directory. Test both 0400
+  and 0440 source credentials. Preserve the agent's owner-only file check.
+- Agent switches are operator-only, one at a time. Bind a request to the
+  current membership revision and exact build digests. Only the host
+  administrator stages code. Keep the runner unprivileged and never
+  accept a download URL, path or command from Console. Confirm the selected
+  build through renewed leases. Exercise failure, timeout and interruption
+  before changing the [rollout protocol](deploy/FLEET.md#supervised-agent-updates).
 - Treat membership, the latest agent report and observed Erlang connectivity
   as separate facts. A revoked credential can coexist with a live peer.
   For removal, verify the membership revision and hosted mounts, persistent
@@ -111,6 +121,18 @@ use what OTP is good at, not simulate a single-threaded C server.
   reports, mount owners and playback before proceeding. Report separately
   what ran on fixtures and what was verified on the deployed hosts.
 
+## Library reliability
+
+- Keep scanning off the catalog request path. The scanner publishes only
+  results for the current roots and worker. Redeliver roots on subscription.
+- Treat `playout-tags.cache` as disposable private metadata in the playlists
+  directory. Only a fresh directory walk determines which files exist.
+  Cache successful probes of stable files. Test replacement, deletion,
+  failed probes and corrupt cache recovery with generated media.
+- When changing scanner state or the module set, follow the fresh release
+  procedure in [UPGRADES.md](deploy/UPGRADES.md). Keep the playlists volume
+  and node name stable.
+
 ## Toolchain
 
 - Target **Erlang/OTP 27** and run release checks on 27. Avoid syntax and
@@ -132,11 +154,12 @@ use what OTP is good at, not simulate a single-threaded C server.
 | `rebar3 as prod release` | Release builds: the core and the extensions |
 | `rebar3 as core release` | The core alone builds and is a complete Icecast server |
 | `scripts/e2e-cluster.sh` | Cross-node audio, statistics and fallback in two release processes |
-| `STATION_TEST_RECOVERY=1 scripts/e2e-cluster.sh` | Existing sockets, distribution loss, abrupt exit and recovery on disposable loopback nodes |
+| `STATION_TEST_RECOVERY=1 scripts/e2e-cluster.sh` | Decode fallback after link loss and abrupt exit, then check socket closure and reconnection after gateway restart |
 | `python3 scripts/check-capacity.py --listeners 64 --seconds 300` | Generated MP3 load and a decoded capture per assembled core and prod release |
-| `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh` | Managed membership, TLS, drain, removal, fallback audio and reapproval |
-| `python3 scripts/test-fleet-tools.py` | Local fixtures for enrollment tooling, counters, media, certificates and simulated rollout rollback |
-| `scripts/e2e-playlists.sh` | Playlist management and streaming through real mounts |
+| `STATION_TEST_AGENT=1 scripts/e2e-cluster.sh` | TLS membership and playback through agent upgrade, rollback, failed trials, Console outage, drain, removal and reapproval |
+| `python3 scripts/test-fleet-tools.py` | Installer, credential modes, staging, interrupted trials, counters, media, certificates and simulated Compose rollback |
+| `python3 scripts/check-library-cache.py --tracks 1150` | Cold and warm scan times and actual FFprobe calls in separate VMs using generated files |
+| `scripts/e2e-playlists.sh` | Playlist management, streaming and warm restart without reprobing unchanged tracks |
 | `PLAYOUT_CROSSFADE_MS=500 PLAYOUT_NORMALIZE=1 scripts/e2e-playlists.sh` | Decoded live overlap with FFmpeg supporting `-readrate_initial_burst` |
 | `scripts/test-console.sh` | Console backend tests, frontend tests and production build |
 | `scripts/e2e-console.sh` | Console authentication and API behavior against a running station |
